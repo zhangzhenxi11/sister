@@ -9,7 +9,7 @@ export default function Profile() {
   const { token, user, clearAuth } = useAuthStore();
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-pink-50 to-purple-50">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
       <header className="bg-white shadow-sm px-4 py-3 flex items-center gap-3">
         <Link to="/" className="p-2 hover:bg-gray-100 rounded-full">
           <ArrowLeft className="w-5 h-5 text-gray-600" />
@@ -22,7 +22,7 @@ export default function Profile() {
         {token && user ? (
           <div className="bg-white rounded-2xl shadow-lg p-6">
             <div className="flex items-center gap-4">
-              <div className="w-16 h-16 bg-gradient-to-br from-pink-400 to-purple-500 rounded-full flex items-center justify-center flex-shrink-0">
+              <div className="w-16 h-16 bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-full flex items-center justify-center flex-shrink-0">
                 <User className="w-8 h-8 text-white" />
               </div>
               <div className="flex-1 min-w-0">

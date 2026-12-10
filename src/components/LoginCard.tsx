@@ -48,7 +48,7 @@ export default function LoginCard() {
   return (
     <div className="bg-white rounded-2xl p-6 shadow-lg space-y-4">
       <div className="flex items-center gap-2 text-gray-800">
-        <LogIn className="w-5 h-5 text-pink-500" />
+        <LogIn className="w-5 h-5 text-indigo-600" />
         <h2 className="font-semibold">手机号登录</h2>
       </div>
       <p className="text-xs text-gray-400">登录后分析记录自动同步到账号；不登录也可匿名使用</p>
@@ -58,7 +58,7 @@ export default function LoginCard() {
         placeholder="手机号"
         value={phone}
         onChange={e => setPhone(e.target.value)}
-        className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
+        className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
       />
       <div className="flex gap-2">
         <input
@@ -67,12 +67,12 @@ export default function LoginCard() {
           placeholder="6 位验证码"
           value={code}
           onChange={e => setCode(e.target.value)}
-          className="flex-1 rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-pink-300"
+          className="flex-1 rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
         />
         <button
           onClick={handleSend}
           disabled={busy === 'send' || countdown > 0 || phone.length !== 11}
-          className="px-4 rounded-xl bg-pink-100 text-pink-600 text-sm font-medium disabled:opacity-40 whitespace-nowrap"
+          className="px-4 rounded-xl bg-indigo-100 text-indigo-700 text-sm font-medium disabled:opacity-40 whitespace-nowrap"
         >
           {countdown > 0 ? `${countdown}s` : '发送验证码'}
         </button>
@@ -84,7 +84,7 @@ export default function LoginCard() {
       <button
         onClick={handleLogin}
         disabled={busy === 'login' || code.length !== 6}
-        className="w-full py-3 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
+        className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
       >
         {busy === 'login' && <Loader2 className="w-4 h-4 animate-spin" />}
         登录

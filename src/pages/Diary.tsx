@@ -19,7 +19,7 @@ const moodColors: Record<DiaryEntry['mood'], string> = {
   anxious: 'bg-red-100 text-red-700',
   excited: 'bg-orange-100 text-orange-700',
   calm: 'bg-green-100 text-green-700',
-  confused: 'bg-purple-100 text-purple-700',
+  confused: 'bg-indigo-100 text-indigo-800',
 };
 
 export default function Diary() {
@@ -76,7 +76,7 @@ export default function Diary() {
           key={day}
           onClick={() => setSelectedDate(new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day))}
           className={`h-10 rounded-lg flex items-center justify-center text-sm relative ${
-            isSelected ? 'bg-pink-500 text-white' : 'hover:bg-gray-100'
+            isSelected ? 'bg-indigo-600 text-white' : 'hover:bg-gray-100'
           }`}
         >
           {day}
@@ -93,7 +93,7 @@ export default function Diary() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-pink-50 to-purple-50">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
       <header className="bg-white shadow-sm px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <Link to="/" className="p-2 hover:bg-gray-100 rounded-full">
@@ -103,7 +103,7 @@ export default function Diary() {
         </div>
         <button
           onClick={() => setShowEditor(true)}
-          className="p-2 bg-pink-500 text-white rounded-full"
+          className="p-2 bg-indigo-600 text-white rounded-full"
         >
           <Plus className="w-5 h-5" />
         </button>
@@ -187,7 +187,7 @@ export default function Diary() {
                     key={m}
                     onClick={() => setMood(m)}
                     className={`px-4 py-2 rounded-full flex items-center gap-2 ${
-                      mood === m ? 'bg-pink-500 text-white' : 'bg-gray-100 text-gray-700'
+                      mood === m ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-700'
                     }`}
                   >
                     <span>{moodEmojis[m]}</span>
@@ -208,13 +208,13 @@ export default function Diary() {
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="记录今天的心情..."
-              className="w-full h-32 bg-gray-100 rounded-xl p-4 text-gray-700 resize-none focus:outline-none focus:ring-2 focus:ring-pink-300"
+              className="w-full h-32 bg-gray-100 rounded-xl p-4 text-gray-700 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300"
             />
 
             <button
               onClick={handleSave}
               disabled={!content.trim()}
-              className="w-full mt-4 bg-gradient-to-r from-pink-500 to-purple-500 text-white py-3 rounded-xl font-medium disabled:opacity-50"
+              className="w-full mt-4 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white py-3 rounded-xl font-medium disabled:opacity-50"
             >
               保存日记
             </button>

@@ -13,7 +13,7 @@ import type { AnalysisResult } from '../../api/services/analysis/types';
 const STRATEGY_STYLES: Record<string, { badge: string; bg: string; label: string }> = {
   advance: { badge: 'bg-emerald-100 text-emerald-700', bg: 'from-emerald-50 to-teal-50 border-emerald-200', label: '进攻' },
   hold: { badge: 'bg-amber-100 text-amber-700', bg: 'from-amber-50 to-yellow-50 border-amber-200', label: '观察' },
-  retreat_unload: { badge: 'bg-rose-100 text-rose-700', bg: 'from-rose-50 to-pink-50 border-rose-200', label: '退 · 卸防' },
+  retreat_unload: { badge: 'bg-rose-100 text-rose-700', bg: 'from-rose-50 to-indigo-50 border-rose-200', label: '退 · 卸防' },
   retreat_freeze: { badge: 'bg-red-100 text-red-700', bg: 'from-red-50 to-rose-50 border-red-200', label: '退 · 冷冻' },
 };
 
@@ -62,7 +62,7 @@ function ResultView({ result }: { result: AnalysisResult }) {
         <div className="flex items-center justify-between">
           <h3 className="font-semibold text-gray-800">识别到的对话</h3>
           <div className="flex gap-1.5">
-            <span className="text-[10px] bg-pink-50 text-pink-600 px-2 py-0.5 rounded-full">
+            <span className="text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full">
               {result.dialog.turns.length} 条
             </span>
             {result.dialog.sourceImageCount ? (
@@ -73,7 +73,7 @@ function ResultView({ result }: { result: AnalysisResult }) {
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs text-gray-500">
-          <span className="text-pink-500">{result.dialog.userAlias}</span>
+          <span className="text-indigo-600">{result.dialog.userAlias}</span>
           <span>×</span>
           <span>{result.dialog.rivalAlias}</span>
           {result.dialog.turns.some(t => t.speaker === 'unknown') && (
@@ -85,7 +85,7 @@ function ResultView({ result }: { result: AnalysisResult }) {
             <div key={i} className={`flex ${t.speaker === 'user' ? 'justify-end' : 'justify-start'}`}>
               <span className={`text-xs px-3 py-1.5 rounded-xl max-w-[80%] ${
                 t.speaker === 'user'
-                  ? 'bg-pink-100 text-pink-800'
+                  ? 'bg-indigo-100 text-indigo-800'
                   : t.speaker === 'rival'
                     ? 'bg-gray-100 text-gray-700'
                     : 'bg-amber-50 text-amber-700'
@@ -125,14 +125,14 @@ function ResultView({ result }: { result: AnalysisResult }) {
       <div className="bg-white rounded-2xl p-5 shadow-lg space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="font-semibold text-gray-800">关系阶段</h3>
-          <span className="text-sm font-medium text-purple-600">{result.stage}</span>
+          <span className="text-sm font-medium text-indigo-700">{result.stage}</span>
         </div>
         <p className="text-xs text-gray-500">{result.stageReason}</p>
         <hr className="border-gray-100" />
         <h3 className="font-semibold text-gray-800">对方侧写</h3>
         <div className="flex flex-wrap gap-1.5">
           {result.profile.traits.map(t => (
-            <span key={t} className="text-xs bg-purple-50 text-purple-600 px-2.5 py-1 rounded-full">{t}</span>
+            <span key={t} className="text-xs bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full">{t}</span>
           ))}
           <span className="text-xs bg-gray-100 text-gray-500 px-2.5 py-1 rounded-full">
             {DEFENSE_LABELS[result.profile.defenseLevel] || result.profile.defenseLevel}
@@ -174,8 +174,8 @@ function ResultView({ result }: { result: AnalysisResult }) {
         <div className="bg-white rounded-2xl p-5 shadow-lg space-y-2">
           <h3 className="font-semibold text-gray-800">九术依据</h3>
           {result.tactics.map((t, i) => (
-            <div key={i} className="bg-purple-50/60 rounded-xl p-3">
-              <p className="text-xs font-medium text-purple-700">{t.name}</p>
+            <div key={i} className="bg-indigo-50/60 rounded-xl p-3">
+              <p className="text-xs font-medium text-indigo-800">{t.name}</p>
               <p className="text-[11px] text-gray-500 mt-0.5 line-clamp-2">{t.source}</p>
             </div>
           ))}
@@ -284,7 +284,7 @@ export default function Analyze() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-pink-50 to-purple-50">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
       <div className="max-w-md mx-auto px-4 py-6 pb-28">
         {/* 头部 */}
         <div className="flex items-center justify-between mb-5">
@@ -292,7 +292,7 @@ export default function Analyze() {
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <h1 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-            <ScanLine className="w-5 h-5 text-pink-500" />
+            <ScanLine className="w-5 h-5 text-indigo-600" />
             截图分析
           </h1>
           <div className="w-9" />
@@ -348,7 +348,7 @@ export default function Analyze() {
                 {files.length < MAX_IMAGES && (
                   <button
                     onClick={() => fileRef.current?.click()}
-                    className="h-24 rounded-xl border-2 border-dashed border-pink-200 flex flex-col items-center justify-center text-pink-300"
+                    className="h-24 rounded-xl border-2 border-dashed border-indigo-200 flex flex-col items-center justify-center text-indigo-300"
                   >
                     <ImagePlus className="w-6 h-6" />
                     <span className="text-[10px] mt-1">继续添加</span>
@@ -362,7 +362,7 @@ export default function Analyze() {
           ) : (
             <button
               onClick={() => fileRef.current?.click()}
-              className="w-full border-2 border-dashed border-pink-200 rounded-xl py-10 flex flex-col items-center gap-2 text-pink-400"
+              className="w-full border-2 border-dashed border-indigo-200 rounded-xl py-10 flex flex-col items-center gap-2 text-indigo-500"
             >
               <ImagePlus className="w-10 h-10" />
               <span className="text-sm">点击选择聊天截图（可多选）</span>
@@ -378,14 +378,14 @@ export default function Analyze() {
             <div className="mt-4 bg-gray-50 rounded-xl p-3 space-y-2">
               {uploading && steps.length === 0 && (
                 <div className="flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-pink-500 flex-shrink-0" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 flex-shrink-0" />
                   <span className="text-xs text-gray-700">压缩上传中…</span>
                 </div>
               )}
               {steps.map(s => (
                 <div key={s.step} className="flex items-center gap-2">
                   {s.status === 'running' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-pink-500 flex-shrink-0" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 flex-shrink-0" />
                   ) : (
                     <Check className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
                   )}
@@ -400,7 +400,7 @@ export default function Analyze() {
           <button
             onClick={() => void runAnalysis()}
             disabled={files.length === 0 || uploading}
-            className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
+            className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
           >
             {uploading && <Loader2 className="w-4 h-4 animate-spin" />}
             {uploading ? '分析中（可切换页面）' : '开始分析'}
@@ -425,7 +425,7 @@ export default function Analyze() {
                     <p className="text-xs text-gray-700">{h.rivalAlias} · {h.stage}</p>
                     <p className="text-[10px] text-gray-400">{new Date(h.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
                   </div>
-                  <span className="text-xs text-purple-600">{h.strategyLabel}</span>
+                  <span className="text-xs text-indigo-700">{h.strategyLabel}</span>
                 </button>
               ))}
             </div>

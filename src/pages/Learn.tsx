@@ -17,7 +17,7 @@ const typeColors: Record<LearningMaterial['type'], string> = {
   video: 'bg-red-100 text-red-600',
   audio: 'bg-blue-100 text-blue-600',
   image: 'bg-green-100 text-green-600',
-  text: 'bg-purple-100 text-purple-600',
+  text: 'bg-indigo-100 text-indigo-700',
   pdf: 'bg-orange-100 text-orange-600',
 };
 
@@ -215,7 +215,7 @@ export default function Learn() {
   const completedMaterials = materials.filter(m => m.status === 'completed');
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-pink-50 to-purple-50 pb-20">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50 pb-20">
       <header className="bg-white shadow-sm px-4 py-3 flex items-center justify-between sticky top-0 z-10">
         <div className="flex items-center gap-3">
           <Link to="/" className="p-2 hover:bg-gray-100 rounded-full">
@@ -223,7 +223,7 @@ export default function Learn() {
           </Link>
           <h1 className="font-semibold text-gray-800">多模态学习</h1>
         </div>
-        <Link to="/chat" className="px-4 py-2 bg-gradient-to-r from-pink-500 to-purple-500 text-white rounded-full text-sm font-medium">
+        <Link to="/chat" className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-full text-sm font-medium">
           开始聊天
         </Link>
       </header>
@@ -231,13 +231,13 @@ export default function Learn() {
       <div className="max-w-md mx-auto p-4 space-y-4">
         <div className="bg-white rounded-2xl shadow-lg p-4">
           <h2 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
-            <Brain className="w-5 h-5 text-purple-500" />
+            <Brain className="w-5 h-5 text-indigo-600" />
             人格塑造流程
           </h2>
           
           <div className="space-y-3">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 bg-pink-100 rounded-full flex items-center justify-center text-pink-600 font-bold text-sm">1</div>
+              <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-700 font-bold text-sm">1</div>
               <div className="flex-1">
                 <p className="text-sm font-medium text-gray-800">上传学习资料</p>
                 <p className="text-xs text-gray-500">视频/语音/文章/图片/PDF</p>
@@ -245,7 +245,7 @@ export default function Learn() {
             </div>
             
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 bg-purple-100 rounded-full flex items-center justify-center text-purple-600 font-bold text-sm">2</div>
+              <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-700 font-bold text-sm">2</div>
               <div className="flex-1">
                 <p className="text-sm font-medium text-gray-800">选择资料创建人格</p>
                 <p className="text-xs text-gray-500">AI分析内容，生成专属人格</p>
@@ -275,7 +275,7 @@ export default function Learn() {
 
           <div
             onClick={() => fileInputRef.current?.click()}
-            className="border-2 border-dashed border-gray-200 rounded-xl p-6 text-center hover:border-pink-300 transition-colors cursor-pointer"
+            className="border-2 border-dashed border-gray-200 rounded-xl p-6 text-center hover:border-indigo-300 transition-colors cursor-pointer"
           >
             <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
             <p className="text-gray-600 text-sm">点击上传学习资料</p>
@@ -286,7 +286,7 @@ export default function Learn() {
             <div className="mt-4">
               <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
                 <div 
-                  className="h-full bg-gradient-to-r from-pink-500 to-purple-500 transition-all"
+                  className="h-full bg-gradient-to-r from-indigo-600 to-indigo-700 transition-all"
                   style={{ width: `${uploadProgress}%` }}
                 />
               </div>
@@ -323,7 +323,7 @@ export default function Learn() {
         {completedMaterials.length > 0 && (
           <div className="bg-white rounded-2xl shadow-lg p-4">
             <h2 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
-              <FileText className="w-5 h-5 text-purple-500" />
+              <FileText className="w-5 h-5 text-indigo-600" />
               可用的学习资料
               <span className="ml-auto text-xs text-gray-400">勾选后创建人格</span>
             </h2>
@@ -337,7 +337,7 @@ export default function Learn() {
                     onClick={() => toggleMaterialSelection(material.id)}
                     className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-all ${
                       selectedMaterials.includes(material.id) 
-                        ? 'bg-pink-50 ring-2 ring-pink-500' 
+                        ? 'bg-indigo-50 ring-2 ring-indigo-600' 
                         : 'bg-gray-50 hover:bg-gray-100'
                     }`}
                   >
@@ -351,7 +351,7 @@ export default function Learn() {
                       )}
                     </div>
                     {selectedMaterials.includes(material.id) ? (
-                      <Check className="w-5 h-5 text-pink-500 flex-shrink-0" />
+                      <Check className="w-5 h-5 text-indigo-600 flex-shrink-0" />
                     ) : (
                       <div className="w-5 h-5 rounded-full border-2 border-gray-300" />
                     )}
@@ -363,7 +363,7 @@ export default function Learn() {
             {selectedMaterials.length > 0 && (
               <button
                 onClick={() => setShowCreatePersona(true)}
-                className="w-full mt-4 py-3 bg-gradient-to-r from-pink-500 to-purple-500 text-white rounded-xl font-medium flex items-center justify-center gap-2"
+                className="w-full mt-4 py-3 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl font-medium flex items-center justify-center gap-2"
               >
                 <Sparkles className="w-5 h-5" />
                 一键AI分析创建人格
@@ -387,18 +387,18 @@ export default function Learn() {
                   key={persona.id}
                   className={`p-4 rounded-xl transition-all ${
                     persona.isActive 
-                      ? 'bg-gradient-to-r from-pink-500 to-purple-500 text-white' 
+                      ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white' 
                       : 'bg-gray-50'
                   }`}
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
-                      <div className={`p-2 rounded-lg ${persona.isActive ? 'bg-white/20' : 'bg-purple-100'}`}>
-                        <Brain className={`w-5 h-5 ${persona.isActive ? 'text-white' : 'text-purple-600'}`} />
+                      <div className={`p-2 rounded-lg ${persona.isActive ? 'bg-white/20' : 'bg-indigo-100'}`}>
+                        <Brain className={`w-5 h-5 ${persona.isActive ? 'text-white' : 'text-indigo-700'}`} />
                       </div>
                       <div>
                         <h3 className="font-semibold">{persona.name}</h3>
-                        <p className={`text-xs mt-1 ${persona.isActive ? 'text-pink-100' : 'text-gray-500'}`}>
+                        <p className={`text-xs mt-1 ${persona.isActive ? 'text-indigo-100' : 'text-gray-500'}`}>
                           {persona.description?.slice(0, 50) || '暂无描述'}...
                         </p>
                       </div>
@@ -408,7 +408,7 @@ export default function Learn() {
                       {!persona.isActive && (
                         <button
                           onClick={() => handleActivatePersona(persona)}
-                          className="px-3 py-1 bg-purple-500 text-white text-xs rounded-full"
+                          className="px-3 py-1 bg-indigo-600 text-white text-xs rounded-full"
                         >
                           应用
                         </button>
@@ -423,7 +423,7 @@ export default function Learn() {
 
                   {persona.materialIds && persona.materialIds.length > 0 && (
                     <div className={`mt-3 pt-3 border-t ${persona.isActive ? 'border-white/20' : 'border-gray-200'}`}>
-                      <p className={`text-xs ${persona.isActive ? 'text-pink-100' : 'text-gray-500'}`}>
+                      <p className={`text-xs ${persona.isActive ? 'text-indigo-100' : 'text-gray-500'}`}>
                         已学习 {persona.materialIds.length} 个资料
                       </p>
                     </div>
@@ -463,7 +463,7 @@ export default function Learn() {
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl w-full max-w-md p-6">
             <h3 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-pink-500" />
+              <Sparkles className="w-5 h-5 text-indigo-600" />
               AI分析创建人格
             </h3>
             
@@ -482,9 +482,9 @@ export default function Learn() {
                 })}
               </div>
 
-              <div className="bg-gradient-to-r from-pink-50 to-purple-50 p-4 rounded-xl">
+              <div className="bg-gradient-to-r from-slate-100 to-slate-50 p-4 rounded-xl">
                 <p className="text-xs text-gray-600">
-                  <Sparkles className="w-4 h-4 inline text-pink-500 mr-1" />
+                  <Sparkles className="w-4 h-4 inline text-indigo-600 mr-1" />
                   AI将自动生成：人格名称、性格描述、说话风格、对话规则
                 </p>
               </div>
@@ -504,7 +504,7 @@ export default function Learn() {
               <button
                 onClick={handleCreatePersona}
                 disabled={isCreating}
-                className="flex-1 bg-gradient-to-r from-pink-500 to-purple-500 text-white py-3 rounded-xl font-medium disabled:opacity-50 flex items-center justify-center gap-2"
+                className="flex-1 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white py-3 rounded-xl font-medium disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {isCreating ? (
                   <>
@@ -530,7 +530,7 @@ export default function Learn() {
               <Check className="w-8 h-8 text-green-500" />
             </div>
             <h3 className="text-xl font-semibold text-gray-800 mb-2">创建成功！</h3>
-            <p className="text-gray-600 mb-2">人格 <span className="font-semibold text-pink-500">{createdPersonaName}</span> 已创建</p>
+            <p className="text-gray-600 mb-2">人格 <span className="font-semibold text-indigo-600">{createdPersonaName}</span> 已创建</p>
             <p className="text-sm text-gray-500 mb-4">已自动应用该人格</p>
             <div className="flex gap-3">
               <button
@@ -542,7 +542,7 @@ export default function Learn() {
               <Link
                 to="/chat"
                 onClick={() => setShowSuccessPopup(false)}
-                className="flex-1 py-3 bg-gradient-to-r from-pink-500 to-purple-500 text-white rounded-xl font-medium text-center"
+                className="flex-1 py-3 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl font-medium text-center"
               >
                 开始聊天
               </Link>

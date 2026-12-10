@@ -57,34 +57,58 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
-/* ---------- 绘制：粉紫渐变 + 白色爱心 ---------- */
-// 爱心隐函数：(x²+y²-1)³ - x²·y³ < 0（坐标归一化，y 向上）
-function heartCoverage(x, y) {
-  const a = x * x + y * y - 1;
-  const v = a * a * a - x * x * y * y * y;
-  // 近似抗锯齿：按隐函数值在边界 ±0.08 内渐变
-  const aa = 0.08;
-  if (v < -aa) return 1;
-  if (v > aa) return 0;
-  return (aa - v) / (2 * aa);
+/* ---------- 绘制：靛蓝渐变 + 参数方程白色爱心（扫描线填充，边缘锐利） ---------- */
+// 经典参数方程：x=16sin³t，y=13cos t−5cos2t−2cos3t−cos4t
+const HEART_N = 256;
+const HEART = [];
+for (let i = 0; i < HEART_N; i++) {
+  const t = (i / HEART_N) * Math.PI * 2;
+  const x = 16 * Math.pow(Math.sin(t), 3);
+  const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+  // 归一化到 [-1,1]：纵向半幅约 17，横向约 16；整体缩放 0.44，中心上移 0.03
+  HEART.push([(x / 16) * 0.44, (-y / 17) * 0.44 + 0.03]);
+}
+
+/** 在 S×S 分辨率上渲染爱心二值掩码（扫描线奇偶填充） */
+function heartMask(S) {
+  const mask = new Uint8Array(S * S);
+  for (let j = 0; j < S; j++) {
+    const ny = ((j + 0.5) / S) * 2 - 1; // 该行中心的归一化 y（向下为正）
+    const xs = [];
+    for (let i = 0; i < HEART_N; i++) {
+      const [x1, y1] = HEART[i];
+      const [x2, y2] = HEART[(i + 1) % HEART_N];
+      if ((y1 <= ny) !== (y2 <= ny)) {
+        const x = x1 + ((ny - y1) / (y2 - y1)) * (x2 - x1);
+        xs.push(x);
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const xa = Math.max(0, Math.round(((xs[k] + 1) / 2) * S));
+      const xb = Math.min(S, Math.round(((xs[k + 1] + 1) / 2) * S));
+      for (let i = xa; i < xb; i++) mask[j * S + i] = 1;
+    }
+  }
+  return mask;
 }
 
 function render(size) {
   const px = Buffer.alloc(size * size * 4);
-  const c1 = [236, 72, 153];   // #ec4899 粉
-  const c2 = [147, 51, 234];   // #9333ea 紫
-  const ss = 4;                // 每像素 4x4 采样抗锯齿
+  const c1 = [79, 70, 229];    // #4f46e5 靛蓝（沉稳主色）
+  const c2 = [30, 58, 138];    // #1e3a8a 深蓝
+  const SS = 2;                // 2x 超采样抗锯齿
+  const mask = heartMask(size * SS);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
+      // 2×2 盒式降采样得到覆盖率
       let cover = 0;
-      for (let sy = 0; sy < ss; sy++) {
-        for (let sx = 0; sx < ss; sx++) {
-          const nx = ((x + (sx + 0.5) / ss) / size) * 2 - 1;
-          const ny = 1 - ((y + (sy + 0.5) / ss) / size) * 2; // y 翻转
-          cover += heartCoverage(nx / 0.46, (ny + 0.08) / 0.46);
+      for (let sy = 0; sy < SS; sy++) {
+        for (let sx = 0; sx < SS; sx++) {
+          cover += mask[(y * SS + sy) * size * SS + (x * SS + sx)];
         }
       }
-      cover /= ss * ss;
+      cover /= SS * SS;
       const t = (x + y) / (2 * size); // 对角渐变
       const r = Math.round(c1[0] + (c2[0] - c1[0]) * t);
       const g = Math.round(c1[1] + (c2[1] - c1[1]) * t);

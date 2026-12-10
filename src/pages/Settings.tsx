@@ -47,7 +47,7 @@ export default function Settings() {
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-pink-50 to-purple-50">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
       <header className="bg-white shadow-sm px-4 py-3 flex items-center gap-3">
         <Link to="/" className="p-2 hover:bg-gray-100 rounded-full">
           <ArrowLeft className="w-5 h-5 text-gray-600" />
@@ -75,7 +75,7 @@ export default function Settings() {
               value={keyInput}
               onChange={e => setKeyInput(e.target.value)}
               placeholder="sk-..."
-              className="w-full px-4 py-2.5 bg-gray-100 rounded-xl pr-11 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-pink-300"
+              className="w-full px-4 py-2.5 bg-gray-100 rounded-xl pr-11 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-300"
             />
             <button
               onClick={() => setShowKey(!showKey)}
@@ -91,7 +91,7 @@ export default function Settings() {
             value={baseUrlInput}
             onChange={e => setBaseUrlInput(e.target.value)}
             placeholder="https://api.deepseek.com/v1"
-            className="w-full px-4 py-2.5 bg-gray-100 rounded-xl text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-pink-300 mb-3"
+            className="w-full px-4 py-2.5 bg-gray-100 rounded-xl text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-300 mb-3"
           />
 
           <label className="block text-xs text-gray-500 mb-1">模型名（可选）</label>
@@ -100,14 +100,14 @@ export default function Settings() {
             value={modelInput}
             onChange={e => setModelInput(e.target.value)}
             placeholder="deepseek-chat / gpt-4o-mini ..."
-            className="w-full px-4 py-2.5 bg-gray-100 rounded-xl text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-pink-300 mb-3"
+            className="w-full px-4 py-2.5 bg-gray-100 rounded-xl text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-300 mb-3"
           />
 
           <div className="flex gap-2">
             <button
               onClick={handleSaveLlm}
               className={`flex-1 py-2.5 rounded-xl text-sm font-medium text-white transition-colors ${
-                saved ? 'bg-emerald-500' : 'bg-gradient-to-r from-pink-500 to-purple-500'
+                saved ? 'bg-emerald-500' : 'bg-gradient-to-r from-indigo-600 to-indigo-700'
               }`}
             >
               {saved ? '已保存' : '保存配置'}
@@ -130,8 +130,8 @@ export default function Settings() {
 
         <div className="bg-white rounded-2xl shadow-lg p-4">
           <div className="flex items-center gap-3 mb-4">
-            <div className="w-10 h-10 bg-pink-100 rounded-xl flex items-center justify-center">
-              <Heart className="w-5 h-5 text-pink-500" />
+            <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center">
+              <Heart className="w-5 h-5 text-indigo-600" />
             </div>
             <h2 className="font-semibold text-gray-800">恋爱状态</h2>
           </div>
@@ -143,7 +143,7 @@ export default function Settings() {
                 onClick={() => setPreferences({ relationshipStatus: option.value })}
                 className={`py-2 px-3 rounded-xl text-sm font-medium transition-colors ${
                   preferences.relationshipStatus === option.value
-                    ? 'bg-pink-500 text-white'
+                    ? 'bg-indigo-600 text-white'
                     : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                 }`}
               >
@@ -155,8 +155,8 @@ export default function Settings() {
 
         <div className="bg-white rounded-2xl shadow-lg p-4">
           <div className="flex items-center gap-3 mb-4">
-            <div className="w-10 h-10 bg-purple-100 rounded-xl flex items-center justify-center">
-              <Sparkles className="w-5 h-5 text-purple-500" />
+            <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center">
+              <Sparkles className="w-5 h-5 text-indigo-600" />
             </div>
             <h2 className="font-semibold text-gray-800">兴趣话题</h2>
           </div>
@@ -175,7 +175,7 @@ export default function Settings() {
                   }}
                   className={`py-2 px-3 rounded-xl text-sm font-medium transition-colors ${
                     isSelected
-                      ? 'bg-purple-500 text-white'
+                      ? 'bg-indigo-600 text-white'
                       : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                   }`}
                 >
@@ -188,8 +188,8 @@ export default function Settings() {
 
         <div className="bg-white rounded-2xl shadow-lg p-4">
           <div className="flex items-center gap-3 mb-4">
-            <div className="w-10 h-10 bg-violet-100 rounded-xl flex items-center justify-center">
-              <MessageCircle className="w-5 h-5 text-violet-500" />
+            <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center">
+              <MessageCircle className="w-5 h-5 text-indigo-600" />
             </div>
             <h2 className="font-semibold text-gray-800">AI性格</h2>
           </div>
@@ -201,14 +201,14 @@ export default function Settings() {
                 onClick={() => setPreferences({ aiStyle: option.value as 'gentle' | 'rational' | 'humorous' })}
                 className={`w-full p-3 rounded-xl text-left transition-colors ${
                   preferences.aiStyle === option.value
-                    ? 'bg-gradient-to-r from-pink-500 to-purple-500 text-white'
+                    ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white'
                     : 'bg-gray-50 hover:bg-gray-100'
                 }`}
               >
                 <p className={`font-medium ${preferences.aiStyle === option.value ? 'text-white' : 'text-gray-800'}`}>
                   {option.label}
                 </p>
-                <p className={`text-xs ${preferences.aiStyle === option.value ? 'text-pink-100' : 'text-gray-500'}`}>
+                <p className={`text-xs ${preferences.aiStyle === option.value ? 'text-indigo-100' : 'text-gray-500'}`}>
                   {option.desc}
                 </p>
               </button>

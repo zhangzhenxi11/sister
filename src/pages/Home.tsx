@@ -3,10 +3,10 @@ import { MessageCircle, BookOpen, Heart, Settings, User, Brain, ScanLine } from 
 
 export default function Home() {
   return (
-    <div className="min-h-screen bg-gradient-to-br from-pink-50 to-purple-50">
+    <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
       <div className="max-w-md mx-auto px-4 py-8">
         <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold bg-gradient-to-r from-pink-500 to-purple-600 bg-clip-text text-transparent mb-2">
+          <h1 className="text-3xl font-bold text-slate-800 mb-2">
             情感AI伴侣
           </h1>
           <p className="text-gray-600">你的私人情感顾问</p>
@@ -18,7 +18,7 @@ export default function Home() {
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
           >
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-fuchsia-400 to-pink-600 rounded-2xl flex items-center justify-center">
+              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
                 <ScanLine className="w-7 h-7 text-white" />
               </div>
               <div>
@@ -33,7 +33,7 @@ export default function Home() {
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
           >
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-pink-400 to-pink-600 rounded-2xl flex items-center justify-center">
+              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
                 <MessageCircle className="w-7 h-7 text-white" />
               </div>
               <div>
@@ -48,7 +48,7 @@ export default function Home() {
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
           >
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-purple-400 to-purple-600 rounded-2xl flex items-center justify-center">
+              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
                 <Brain className="w-7 h-7 text-white" />
               </div>
               <div>
@@ -63,7 +63,7 @@ export default function Home() {
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
           >
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-rose-400 to-rose-600 rounded-2xl flex items-center justify-center">
+              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
                 <BookOpen className="w-7 h-7 text-white" />
               </div>
               <div>
@@ -78,7 +78,7 @@ export default function Home() {
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
           >
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-violet-400 to-violet-600 rounded-2xl flex items-center justify-center">
+              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
                 <Settings className="w-7 h-7 text-white" />
               </div>
               <div>
@@ -93,7 +93,7 @@ export default function Home() {
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
           >
             <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-indigo-400 to-indigo-600 rounded-2xl flex items-center justify-center">
+              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
                 <User className="w-7 h-7 text-white" />
               </div>
               <div>
@@ -105,7 +105,7 @@ export default function Home() {
         </div>
 
         <div className="mt-8 text-center">
-          <Heart className="w-6 h-6 text-pink-400 mx-auto mb-2" />
+          <Heart className="w-6 h-6 text-indigo-500 mx-auto mb-2" />
           <p className="text-xs text-gray-400">用AI赋能你的情感成长</p>
         </div>
       </div>
