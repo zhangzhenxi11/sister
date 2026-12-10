@@ -7,9 +7,9 @@ export default function Home() {
       <div className="max-w-md mx-auto px-4 py-8">
         <div className="text-center mb-8">
           <h1 className="text-3xl font-bold text-slate-800 mb-2">
-            情感AI伴侣
+            观澜
           </h1>
-          <p className="text-gray-600">你的私人情感顾问</p>
+          <p className="text-gray-500 text-sm">观水有术，必观其澜</p>
         </div>
 
         <div className="space-y-4">

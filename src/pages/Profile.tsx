@@ -94,7 +94,7 @@ export default function Profile() {
         </div>
 
         <p className="text-center text-xs text-gray-400 mt-4">
-          情感AI伴侣 v1.0.0
+          观澜 v1.0.0
         </p>
       </div>
     </div>

@@ -1,6 +1,6 @@
 {
-  "name": "情感AI伴侣",
-  "short_name": "情感AI",
+  "name": "观澜",
+  "short_name": "观澜",
   "description": "上传聊天截图，识别 IOI/IOD 信号并获得回复策略建议",
   "start_url": "/",
   "scope": "/",

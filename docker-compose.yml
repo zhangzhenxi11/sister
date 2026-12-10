@@ -1,4 +1,4 @@
-# 情感AI伴侣 —— 单机部署编排
+# 观澜 —— 单机部署编排
 #
 # 用法：
 #   首次/更新后构建并启动   docker compose up -d --build
@@ -14,7 +14,7 @@
 services:
   app:
     build: .
-    container_name: emo-companion
+    container_name: guanlan-app
     ports:
       - "80:3001"
     volumes:
@@ -29,7 +29,7 @@ services:
   # 可选：HTTPS 终结（有域名后启用）
   caddy:
     image: caddy:2-alpine
-    container_name: emo-caddy
+    container_name: guanlan-caddy
     profiles: ["tls"]
     ports:
       - "80:80"
