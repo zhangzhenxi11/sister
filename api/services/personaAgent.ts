@@ -1,5 +1,7 @@
 import { default as OpenAI } from 'openai';
 import { getLlmOverride } from './llmContext.js';
+import { errorMessage } from './errors.js';
+import { isRecord, pickArray, pickNumber, pickString } from './json.js';
 
 function getOpenAI() {
   const override = getLlmOverride();
@@ -65,7 +67,7 @@ export interface ProcessingContext {
   userProfile?: {
     relationshipStatus: string;
     interests: string[];
-    preferences: Record<string, any>;
+    preferences: Record<string, unknown>;
   };
   useRag: boolean;
 }
@@ -154,7 +156,7 @@ class PersonaAgent {
       '情感': ['情感', '感情', '情绪', '感觉'],
     };
     
-    for (const [key, values] of Object.entries(semanticKeywords)) {
+    for (const values of Object.values(semanticKeywords)) {
       if (values.some(v => queryLower.includes(v))) {
         keywords.push(...values);
       }
@@ -261,7 +263,7 @@ ${context.userMessage}
 
 # 知识库（唯一知识来源）
 ${contextInfo || '【无知识库】'}
-
+${rulesContent ? `\n# 人格规则（按优先级从高到低）\n${rulesContent}\n` : ''}
 # 回答规则（必须遵守）
 1. 直接讲述知识库中的内容，不添加任何解释
 2. 禁止说"我觉得"、"你应该"、"要尊重"之类的建议
@@ -299,8 +301,8 @@ ${contextInfo || '【无知识库】'}
         confidence: 0.8,
         usedKnowledge: this.persona.knowledgeGraph?.slice(0, 3).map(k => k.id) || [],
       };
-    } catch (error: any) {
-      console.error('Execute error:', error.message);
+    } catch (error) {
+      console.error('Execute error:', errorMessage(error));
       throw error;
     }
   }
@@ -499,7 +501,7 @@ ${contentSummary}
 3. rules要体现资料中的核心理念
 `;
 
-  let parsed: any;
+  let parsed: Record<string, unknown>;
   
   try {
     const response = await openai.chat.completions.create({
@@ -517,7 +519,8 @@ ${contentSummary}
     
     const jsonMatch = content.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
-      parsed = JSON.parse(jsonMatch[0]);
+      const raw: unknown = JSON.parse(jsonMatch[0]);
+      parsed = isRecord(raw) ? raw : {};
     } else {
       throw new Error('No JSON found');
     }
@@ -543,17 +546,17 @@ ${contentSummary}
   }));
 
   return {
-    name: parsed.name || customName || 'AI伴侣',
-    description: parsed.description || '',
+    name: pickString(parsed, 'name') || customName || 'AI伴侣',
+    description: pickString(parsed, 'description'),
     style: 'custom',
-    systemPrompt: parsed.systemPrompt || '',
+    systemPrompt: pickString(parsed, 'systemPrompt'),
     knowledgeGraph,
-    rules: (parsed.rules || []).map((r: any, i: number) => ({
+    rules: pickArray(parsed, 'rules').map((r, i) => ({
       id: `rule-${i}`,
-      name: r.name || '',
-      description: r.description || '',
-      priority: r.priority || i + 1,
-      action: r.action || '',
+      name: pickString(r, 'name'),
+      description: pickString(r, 'description'),
+      priority: pickNumber(r, 'priority', i + 1),
+      action: pickString(r, 'action'),
     })),
     stats: {
       totalConversations: 0,

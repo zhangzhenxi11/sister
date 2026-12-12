@@ -5,6 +5,7 @@
  * 评分与连续 IOD 计数由本模块确定性计算（决策输入），不允许 LLM 直接给结论分。
  */
 import { chatJSON } from './llm.js';
+import { pick, pickArray, pickNumber, pickString } from '../json.js';
 import type { ChatTurn, ParsedDialog, Signal, SignalSummary } from './types.js';
 
 /** LLM 按轮次输出的信号标签 */
@@ -47,22 +48,22 @@ const MOCK_TAGS: TurnSignalTag[] = [
 
 const MOCK_ASSESSMENT = '对方连续敷衍短回、未接邀约，IOD 信号明显，近期不宜推进';
 
-function normalizeTag(raw: any, turns: ChatTurn[]): TurnSignalTag | null {
-  const index = Number(raw?.index);
+function normalizeTag(raw: unknown, turns: ChatTurn[]): TurnSignalTag | null {
+  const index = Number(pick(raw, 'index'));
   if (!Number.isInteger(index) || index < 0 || index >= turns.length) {
     return null;
   }
-  const label = ['ioi', 'iod', 'neutral'].includes(raw?.label) ? raw.label : 'neutral';
-  const signals: Signal[] = Array.isArray(raw?.signals)
-    ? raw.signals
-        .filter((s: any) => s && SIGNAL_TYPES.includes(s.type))
-        .map((s: any) => ({
-          type: s.type,
-          direction: String(s.type).startsWith('ioi') ? ('ioi' as const) : ('iod' as const),
-          evidence: String(s.evidence ?? '').slice(0, 120),
-          weight: Math.min(3, Math.max(1, Number(s.weight) || 1)),
-        }))
-    : [];
+  const label = ['ioi', 'iod', 'neutral'].includes(pickString(raw, 'label'))
+    ? (pickString(raw, 'label') as TurnSignalTag['label'])
+    : 'neutral';
+  const signals: Signal[] = pickArray(raw, 'signals')
+    .filter(s => s && SIGNAL_TYPES.includes(pickString(s, 'type')))
+    .map(s => ({
+      type: pickString(s, 'type') as Signal['type'],
+      direction: pickString(s, 'type').startsWith('ioi') ? ('ioi' as const) : ('iod' as const),
+      evidence: pickString(s, 'evidence').slice(0, 120),
+      weight: Math.min(3, Math.max(1, pickNumber(s, 'weight', 1))),
+    }));
   return { index, label, signals };
 }
 

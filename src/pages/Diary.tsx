@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, Calendar, Clock, Trash2, Edit, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowLeft, Plus, Trash2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useDiaryStore, type DiaryEntry } from '@/stores/diaryStore';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -23,7 +23,6 @@ const moodColors: Record<DiaryEntry['mood'], string> = {
 };
 
 export default function Diary() {
-  const navigate = useNavigate();
   const { diaries, addDiary, deleteDiary } = useDiaryStore();
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [currentMonth, setCurrentMonth] = useState(new Date());

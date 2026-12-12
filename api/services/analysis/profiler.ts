@@ -3,6 +3,7 @@
  * 基于对方消息 → RivalProfile（特质/需求/防御等级/沟通风格）
  */
 import { chatJSON } from './llm.js';
+import { pick, pickArray, pickString } from '../json.js';
 import type { ParsedDialog, RivalProfile } from './types.js';
 
 const DEFAULT_PROFILE: RivalProfile = {
@@ -21,14 +22,17 @@ const MOCK_PROFILE: RivalProfile = {
   confidence: 0.72,
 };
 
-function normalizeProfile(raw: any): RivalProfile {
-  const defense = ['low', 'medium', 'high'].includes(raw?.defenseLevel) ? raw.defenseLevel : 'medium';
-  const confidence = Number(raw?.confidence);
+function normalizeProfile(raw: unknown): RivalProfile {
+  const defenseRaw = pickString(raw, 'defenseLevel', 'medium');
+  const defense = ['low', 'medium', 'high'].includes(defenseRaw) ? defenseRaw : 'medium';
+  const confidence = Number(pick(raw, 'confidence'));
+  const traits = pickArray(raw, 'traits').map(String).slice(0, 6);
+  const needs = pickArray(raw, 'needs').map(String).slice(0, 4);
   return {
-    traits: Array.isArray(raw?.traits) ? raw.traits.map(String).slice(0, 6) : DEFAULT_PROFILE.traits,
-    needs: Array.isArray(raw?.needs) ? raw.needs.map(String).slice(0, 4) : DEFAULT_PROFILE.needs,
+    traits: traits.length > 0 ? traits : DEFAULT_PROFILE.traits,
+    needs: needs.length > 0 ? needs : DEFAULT_PROFILE.needs,
     defenseLevel: defense as RivalProfile['defenseLevel'],
-    communicationStyle: String(raw?.communicationStyle ?? DEFAULT_PROFILE.communicationStyle),
+    communicationStyle: pickString(raw, 'communicationStyle', DEFAULT_PROFILE.communicationStyle),
     confidence: Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : DEFAULT_PROFILE.confidence,
   };
 }

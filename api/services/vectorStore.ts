@@ -1,6 +1,7 @@
 import { QdrantClient } from '@qdrant/js-client-rest';
 import { getMaterials } from '../data/store.js';
 import { getLlmOverride } from './llmContext.js';
+import { errorMessage } from './errors.js';
 
 const qdrantHost = process.env.QDRANT_HOST || '127.0.0.1';
 const qdrantPort = parseInt(process.env.QDRANT_PORT || '6333');
@@ -73,7 +74,7 @@ export async function searchSimilar(
       content: (r.payload as { content?: string }).content || '',
       score: r.score,
     }));
-  } catch (error) {
+  } catch {
     console.log('searchSimilar: Qdrant failed, using simple fallback');
     return simpleSearch(query, limit);
   }
@@ -146,8 +147,8 @@ async function getEmbedding(text: string): Promise<number[]> {
     }
     
     throw new Error('Invalid embedding response');
-  } catch (error: any) {
-    console.error('Embedding error:', error.message || error);
+  } catch (error) {
+    console.error('Embedding error:', errorMessage(error, String(error)));
     
     console.log('Using simple hash-based embedding as fallback');
     return simpleHashEmbedding(text);

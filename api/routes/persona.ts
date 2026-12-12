@@ -1,8 +1,9 @@
 import express, { type Request, type Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import { createPersonaAgent, generatePersonaFromMaterials, type UserFeedback } from '../services/personaAgent.js';
+import { createPersonaAgent, generatePersonaFromMaterials } from '../services/personaAgent.js';
 import type { Persona } from '../data/store.js';
-import { getMaterials, getPersonas, addPersona, updatePersona, deletePersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
+import { getMaterials, getPersonas, addPersona, deletePersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
+import { errorMessage } from '../services/errors.js';
 
 const router = express.Router();
 
@@ -154,7 +155,7 @@ router.delete('/persona/:id', (req: Request, res: Response): void => {
 
 router.post('/persona/:id/feedback', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const { feedback, comment, messageId, conversationId } = req.body;
+  const { feedback } = req.body;
 
   const personas = getPersonas();
   const persona = personas.find(p => p.id === id);
@@ -206,6 +207,7 @@ router.post('/persona/:id/reflect', async (req: Request, res: Response): Promise
     const reflection = await agent.reflect();
     res.json({ success: true, data: reflection });
   } catch (error) {
+    console.error('Reflect error:', error);
     res.status(500).json({ success: false, error: 'Reflection failed' });
   }
 });
@@ -250,9 +252,9 @@ router.post('/persona/:id/chat', async (req: Request, res: Response): Promise<vo
       },
       error: response.error,
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Persona chat error:', error);
-    res.status(500).json({ success: false, error: error.message || 'Chat failed' });
+    res.status(500).json({ success: false, error: errorMessage(error, 'Chat failed') });
   }
 });
 

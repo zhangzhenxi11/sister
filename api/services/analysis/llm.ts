@@ -6,6 +6,7 @@
  */
 import { default as OpenAI } from 'openai';
 import { getLlmOverride } from '../llmContext.js';
+import { errorMessage } from '../errors.js';
 
 export const MOCK_MODE = process.env.MOCK_LLM === 'true';
 
@@ -86,8 +87,8 @@ export async function chatJSON<T>(opts: JSONCallOptions<T>): Promise<JSONCallRes
       throw new Error('LLM 未返回合法 JSON');
     }
     return { data: parsed as T, mock: false };
-  } catch (error: any) {
-    console.error(`[${opts.label}] LLM 调用失败，降级为 mock 数据:`, error?.message || error);
+  } catch (error) {
+    console.error(`[${opts.label}] LLM 调用失败，降级为 mock 数据:`, errorMessage(error, String(error)));
     return { data: opts.mock, mock: true };
   }
 }
@@ -136,8 +137,8 @@ export async function visionJSON<T>(opts: VisionJSONOptions<T>): Promise<JSONCal
       console.warn(`[${opts.label}] 输出被 max_tokens 截断（maxTokens=${opts.maxTokens}）`);
     }
     return { data: parsed as T, mock: false };
-  } catch (error: any) {
-    console.error(`[${opts.label}] 视觉调用失败，降级为 mock 数据:`, error?.message || error);
+  } catch (error) {
+    console.error(`[${opts.label}] 视觉调用失败，降级为 mock 数据:`, errorMessage(error, String(error)));
     return { data: opts.mock, mock: true };
   }
 }

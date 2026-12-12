@@ -11,6 +11,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { sendCode, verifyCode } from '../services/auth/sms.js';
 import { signToken } from '../services/auth/token.js';
 import { requireAuth } from '../middleware/auth.js';
+import { errorMessage } from '../services/errors.js';
 import { addUser, findUserByPhone, findUserById, touchUserLogin } from '../data/store.js';
 
 const router = Router();
@@ -44,8 +45,8 @@ router.post('/sms/send', (req: Request, res: Response): void => {
         ...(result.devCode ? { devCode: result.devCode } : {}),
       },
     });
-  } catch (error: any) {
-    res.status(429).json({ success: false, error: error?.message || '发送失败' });
+  } catch (error) {
+    res.status(429).json({ success: false, error: errorMessage(error, '发送失败') });
   }
 });
 

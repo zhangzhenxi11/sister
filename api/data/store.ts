@@ -1,6 +1,8 @@
 import path from 'path';
 import fs from 'fs';
 import type { AnalysisFeedback, AnalysisResult } from '../services/analysis/types.js';
+import type { KnowledgeNode, PersonaRule, PersonaStats } from '../services/personaAgent.js';
+import { isRecord } from '../services/json.js';
 
 const dataDir = path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
@@ -24,15 +26,31 @@ export interface Material {
 
 let materialsCache: Material[] = [];
 
+/**
+ * 安全读取 JSON 数据文件，返回对象数组。
+ * 文件缺失/损坏/非数组时返回空数组，避免调用方用 any 强转。
+ */
+function readJsonArray(file: string): Record<string, unknown>[] {
+  if (!fs.existsSync(file)) return [];
+  const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf-8'));
+  return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
+}
+
+/** 把 JSON 中的日期字段字符串恢复为 Date */
+function toDate(value: unknown, fallback = new Date()): Date {
+  const d = new Date(value as string);
+  return Number.isNaN(d.getTime()) ? fallback : d;
+}
+
 export function loadMaterials(): Material[] {
   try {
     console.log('loadMaterials called, file exists:', fs.existsSync(materialsFile));
     if (fs.existsSync(materialsFile)) {
-      const data = JSON.parse(fs.readFileSync(materialsFile, 'utf-8'));
+      const data = readJsonArray(materialsFile);
       console.log('Loaded materials from file:', data.length);
-      materialsCache = data.map((m: any) => ({
-        ...m,
-        createdAt: new Date(m.createdAt),
+      materialsCache = data.map(m => ({
+        ...(m as unknown as Material),
+        createdAt: toDate(m.createdAt),
       }));
     } else {
       console.log('No materials file found, starting fresh');
@@ -74,12 +92,13 @@ export interface Persona {
   description: string;
   style: string;
   systemPrompt: string;
-  knowledgeGraph: any[];
-  rules: any[];
+  /** 知识节点（与 personaAgent 的 KnowledgeNode 对齐，避免 any 泄漏到调用方） */
+  knowledgeGraph: KnowledgeNode[];
+  rules: PersonaRule[];
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
-  stats: any;
+  stats: PersonaStats;
   materialIds?: string[];
 }
 
@@ -88,11 +107,10 @@ let personasCache: Persona[] = [];
 export function loadPersonas(): Persona[] {
   try {
     if (fs.existsSync(personasFile)) {
-      const data = JSON.parse(fs.readFileSync(personasFile, 'utf-8'));
-      personasCache = data.map((p: any) => ({
-        ...p,
-        createdAt: new Date(p.createdAt),
-        updatedAt: new Date(p.updatedAt),
+      personasCache = readJsonArray(personasFile).map(p => ({
+        ...(p as unknown as Persona),
+        createdAt: toDate(p.createdAt),
+        updatedAt: toDate(p.updatedAt),
       }));
     }
   } catch (error) {
@@ -143,16 +161,14 @@ export function deletePersona(id: string): void {
 const analysesFile = path.join(dataDir, 'analyses.json');
 let analysesCache: AnalysisResult[] | null = null;
 
-function reviveAnalysis(a: any): AnalysisResult {
-  return { ...a, createdAt: new Date(a.createdAt) };
+function reviveAnalysis(a: Record<string, unknown>): AnalysisResult {
+  return { ...(a as unknown as AnalysisResult), createdAt: toDate(a.createdAt) };
 }
 
 export function getAnalyses(): AnalysisResult[] {
   if (analysesCache === null) {
     try {
-      analysesCache = fs.existsSync(analysesFile)
-        ? (JSON.parse(fs.readFileSync(analysesFile, 'utf-8')) as any[]).map(reviveAnalysis)
-        : [];
+      analysesCache = fs.existsSync(analysesFile) ? readJsonArray(analysesFile).map(reviveAnalysis) : [];
     } catch (error) {
       console.error('Failed to load analyses:', error);
       analysesCache = [];
@@ -194,9 +210,9 @@ export function getFeedback(): AnalysisFeedback[] {
   if (feedbackCache === null) {
     try {
       feedbackCache = fs.existsSync(feedbackFile)
-        ? (JSON.parse(fs.readFileSync(feedbackFile, 'utf-8')) as any[]).map((f: any) => ({
-            ...f,
-            createdAt: new Date(f.createdAt),
+        ? readJsonArray(feedbackFile).map(f => ({
+            ...(f as unknown as AnalysisFeedback),
+            createdAt: toDate(f.createdAt),
           }))
         : [];
     } catch (error) {
@@ -220,13 +236,25 @@ export function addFeedback(feedback: AnalysisFeedback): void {
 /* 会话持久化（重启不丢）                                               */
 /* ------------------------------------------------------------------ */
 
+/**
+ * 会话消息
+ *
+ * 只存文本。图片一律不落库：仅在当轮请求内存中用于识图，用完即弃。
+ * 图片里提取到的信息以文字形式并入 content。
+ */
 export interface StoredMessage {
   role: string;
   content: string;
+  /** 消息时间（ISO 字符串，便于 JSON 往返） */
+  createdAt?: string;
 }
 
 export interface StoredConversation {
   id: string;
+  /** 归属用户；未登录会话为 'anonymous' */
+  userId?: string;
+  /** 归属人物档案；为空表示未绑定具体的人（如通用咨询） */
+  personId?: string;
   title: string;
   messages: StoredMessage[];
   personaId?: string;
@@ -241,10 +269,10 @@ export function getConversations(): StoredConversation[] {
   if (conversationsCache === null) {
     try {
       conversationsCache = fs.existsSync(conversationsFile)
-        ? (JSON.parse(fs.readFileSync(conversationsFile, 'utf-8')) as any[]).map((c: any) => ({
-            ...c,
-            createdAt: new Date(c.createdAt),
-            updatedAt: new Date(c.updatedAt),
+        ? readJsonArray(conversationsFile).map(c => ({
+            ...(c as unknown as StoredConversation),
+            createdAt: toDate(c.createdAt),
+            updatedAt: toDate(c.updatedAt),
           }))
         : [];
     } catch (error) {
@@ -283,10 +311,10 @@ export function getUsers(): User[] {
   if (usersCache === null) {
     try {
       usersCache = fs.existsSync(usersFile)
-        ? (JSON.parse(fs.readFileSync(usersFile, 'utf-8')) as any[]).map((u: any) => ({
-            ...u,
-            createdAt: new Date(u.createdAt),
-            lastLoginAt: new Date(u.lastLoginAt),
+        ? readJsonArray(usersFile).map(u => ({
+            ...(u as unknown as User),
+            createdAt: toDate(u.createdAt),
+            lastLoginAt: toDate(u.lastLoginAt),
           }))
         : [];
     } catch (error) {

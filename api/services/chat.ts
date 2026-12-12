@@ -79,6 +79,111 @@ const DEFAULT_SYSTEM_PROMPT = `你是一个情感AI助手，专门为用户提�
 
 你现在的角色是用户的情感顾问朋友。`;
 
+/* ---------------- 多模态对话（豆包式 Agent） ---------------- */
+
+/**
+ * 参与对话的历史消息。
+ *
+ * 注意：历史里**不含图片**（图片不落库），只有文本。
+ * 图片仅在本轮请求中临时传给模型，用完即弃。
+ */
+export interface AgentHistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+interface ContentPart {
+  type: 'text' | 'image_url';
+  text?: string;
+  image_url?: { url: string };
+}
+
+/**
+ * 把历史消息转成 OpenAI 消息。
+ * 历史无图，因此一律是纯字符串；只有本轮用户消息可能带图。
+ */
+function toApiContent(m: AgentHistoryMessage): string {
+  return m.content || '';
+}
+
+export interface AgentReplyOptions {
+  history: AgentHistoryMessage[];
+  userMessage: string;
+  /** 本轮新上传的图片 data URI（仅内存使用，不持久化） */
+  image?: string;
+  /** 自定义系统提示词（人格），缺省用默认情感顾问 */
+  systemPrompt?: string;
+  /** 最多带多少条历史 */
+  historyLimit?: number;
+  useRag?: boolean;
+  /** 该人物的画像摘要，作为背景注入让回答更贴合对象 */
+  personContext?: string;
+}
+
+/**
+ * 多模态多轮对话。
+ *
+ * 历史只带文本；本轮图片以 image_url 形式临时附在最后一条用户消息上。
+ */
+export async function generateAgentReply(opts: AgentReplyOptions): Promise<string> {
+  const { history, userMessage, image, systemPrompt, historyLimit = 12, useRag = false, personContext } = opts;
+
+  let system = systemPrompt || DEFAULT_SYSTEM_PROMPT;
+
+  // 人物画像作为背景，让回复贴合"跟谁聊"
+  if (personContext) {
+    system += `\n\n# 对话对象画像\n${personContext}`;
+  }
+
+  // 可选：把学习资料作为背景注入
+  if (useRag) {
+    try {
+      const similar = await simpleSearchSimilar(userMessage || '图片', 3);
+      if (similar.length > 0) {
+        system += `\n\n# 可参考的学习资料\n${similar.map(s => `- ${s.content}`).join('\n')}`;
+      }
+    } catch {
+      /* RAG 失败不影响主流程 */
+    }
+  }
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string | ContentPart[] }> = [
+    { role: 'system', content: system },
+    ...history.slice(-historyLimit).map(h => ({ role: h.role, content: toApiContent(h) })),
+  ];
+
+  // 本轮：有图则图文一起发，无图纯文本
+  if (image) {
+    const parts: ContentPart[] = [];
+    if (userMessage.trim()) parts.push({ type: 'text', text: userMessage });
+    parts.push({ type: 'image_url', image_url: { url: image } });
+    messages.push({ role: 'user', content: parts });
+  } else {
+    messages.push({ role: 'user', content: userMessage });
+  }
+
+  const openai = getOpenAI();
+  const response = await openai.chat.completions.create({
+    model: getModelName(),
+    // SDK 对多模态 content 的联合类型较严格，这里按协议结构传入
+    messages: messages as unknown as Parameters<typeof openai.chat.completions.create>[0]['messages'],
+    temperature: 0.6,
+    max_tokens: 1200,
+  });
+
+  const raw = response.choices[0]?.message?.content || '';
+  if (!raw) {
+    throw new Error('模型未返回内容');
+  }
+  return filterMoralContent(raw);
+}
+
+/** 当前模型名（与各服务保持一致） */
+function getModelName(): string {
+  const override = getLlmOverride();
+  return override.model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+}
+
 export async function generateResponse(
   userMessage: string,
   conversationHistory: ChatMessage[],
@@ -97,7 +202,7 @@ export async function generateResponse(
       if (similarContent.length > 0) {
         context = `\n\n相关学习资料：\n${similarContent.map(c => `- ${c.content}`).join('\n')}`;
       }
-    } catch (error) {
+    } catch {
       console.log('Vector search failed, using simple search');
       const simpleResult = await simpleSearchSimilar(userMessage, ragLimit);
       if (simpleResult.length > 0) {
@@ -122,7 +227,7 @@ export async function generateResponse(
 
   const response = await openai.chat.completions.create({
     model: model,
-    messages: messages as any,
+    messages: messages.map(m => ({ role: m.role, content: m.content })),
     temperature: 0.2,
     max_tokens: 1000,
   });

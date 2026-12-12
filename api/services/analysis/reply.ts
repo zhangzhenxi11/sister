@@ -5,6 +5,7 @@
  * 7. LLM 生成 2-3 条候选话术；requireCitation 时强制每条话术携带九术条目编号。
  */
 import { chatJSON } from './llm.js';
+import { pickArray, pickString } from '../json.js';
 import { searchSimilar } from '../vectorStore.js';
 import type {
   ParsedDialog,
@@ -67,14 +68,13 @@ async function matchTactics(decision: StrategyDecision): Promise<TacticMatch[]> 
   return matches;
 }
 
-function normalizeSuggestions(raw: any, citationIds: string[], requireCitation: boolean): ReplySuggestion[] {
-  if (!Array.isArray(raw?.suggestions)) return [];
-  return raw.suggestions
+function normalizeSuggestions(raw: unknown, citationIds: string[], requireCitation: boolean): ReplySuggestion[] {
+  return pickArray(raw, 'suggestions')
     .slice(0, 3)
-    .map((s: any) => {
-      const tactics = Array.isArray(s?.tactics) ? s.tactics.map(String) : [];
-      const text = String(s?.text ?? '').trim();
-      const risk = String(s?.risk ?? '').trim();
+    .map(s => {
+      const tactics = pickArray(s, 'tactics').map(String);
+      const text = pickString(s, 'text').trim();
+      const risk = pickString(s, 'risk').trim();
       if (!text) return null;
       // 强制溯源：缺引用时补齐命中的九术条目编号
       if (requireCitation && tactics.length === 0 && citationIds.length > 0) {
@@ -82,7 +82,7 @@ function normalizeSuggestions(raw: any, citationIds: string[], requireCitation: 
       }
       return { text, risk, tactics };
     })
-    .filter((s: ReplySuggestion | null): s is ReplySuggestion => s !== null);
+    .filter((s): s is ReplySuggestion => s !== null);
 }
 
 /** 第 7 步：候选话术生成 */

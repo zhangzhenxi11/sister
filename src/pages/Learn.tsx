@@ -1,9 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Upload, FileText, Video, Music, Image, Trash2, Brain, Play, Check, Sparkles, File, RefreshCw, FolderOpen, Clock, CheckCircle, XCircle } from 'lucide-react';
+import { ArrowLeft, Upload, FileText, Video, Music, Image, Brain, Check, Sparkles, File, RefreshCw, FolderOpen, Clock, CheckCircle } from 'lucide-react';
 import { authFetch } from '@/stores/authStore';
 import { useLearnStore, type LearningMaterial, type Persona } from '@/stores/learnStore';
-import { v4 as uuidv4 } from 'uuid';
 
 const typeIcons: Record<LearningMaterial['type'], typeof FileText> = {
   video: Video,
@@ -22,7 +21,7 @@ const typeColors: Record<LearningMaterial['type'], string> = {
 };
 
 export default function Learn() {
-  const { materials, personas, activePersonaId, addMaterial, updateMaterial, removeMaterial, addPersona, setActivePersona, updatePersona } = useLearnStore();
+  const { materials, personas, addMaterial, addPersona, setActivePersona } = useLearnStore();
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [localFiles, setLocalFiles] = useState<Array<{name: string; size: number; uploadedAt: Date}>>([]);
@@ -31,14 +30,15 @@ export default function Learn() {
   const [showPersonaDetail, setShowPersonaDetail] = useState<string | null>(null);
   const [showSuccessPopup, setShowSuccessPopup] = useState(false);
   const [createdPersonaName, setCreatedPersonaName] = useState('');
-  const [personaName, setPersonaName] = useState('');
-  const [personaDesc, setPersonaDesc] = useState('');
   const [selectedMaterials, setSelectedMaterials] = useState<string[]>([]);
   const [isCreating, setIsCreating] = useState(false);
 
+  // 挂载时拉取一次本地文件与资料列表；两个 fetch 函数定义在下方且不依赖外部状态，
+  // 故意只在挂载时执行一次，避免重复请求。
   useEffect(() => {
     fetchLocalFiles();
     fetchMaterials();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchLocalFiles = async () => {
@@ -57,8 +57,8 @@ export default function Learn() {
     try {
       const response = await authFetch('/api/learn/materials');
       const data = await response.json();
-      if (data.success && data.data) {
-        data.data.forEach((m: any) => {
+      if (data.success && Array.isArray(data.data)) {
+        (data.data as Array<LearningMaterial & { createdAt: string }>).forEach(m => {
           if (!materials.find(existing => existing.id === m.id)) {
             addMaterial({
               id: m.id,
@@ -175,8 +175,6 @@ export default function Learn() {
     }
 
     setShowCreatePersona(false);
-    setPersonaName('');
-    setPersonaDesc('');
     setSelectedMaterials([]);
     setIsCreating(false);
   };
@@ -550,6 +548,73 @@ export default function Learn() {
           </div>
         </div>
       )}
+
+      {/* 人格详情弹窗 */}
+      {showPersonaDetail && (() => {
+        const p = personas.find(x => x.id === showPersonaDetail);
+        if (!p) return null;
+        const related = materials.filter(m => (p.materialIds || []).includes(m.id));
+        return (
+          <div
+            className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+            onClick={() => setShowPersonaDetail(null)}
+          >
+            <div
+              className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between">
+                <div>
+                  <h3 className="font-semibold text-gray-800 flex items-center gap-2">
+                    <Brain className="w-5 h-5 text-indigo-600" />
+                    {p.name}
+                  </h3>
+                  {p.isActive && (
+                    <span className="text-[10px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full mt-1 inline-block">
+                      当前使用中
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => setShowPersonaDetail(null)}
+                  className="text-gray-400 hover:text-gray-600 text-sm"
+                >
+                  关闭
+                </button>
+              </div>
+
+              <div>
+                <p className="text-xs text-gray-400 mb-1">人格描述</p>
+                <p className="text-sm text-gray-700 leading-relaxed">
+                  {p.description || '（暂无描述）'}
+                </p>
+              </div>
+
+              <div>
+                <p className="text-xs text-gray-400 mb-1">风格</p>
+                <p className="text-sm text-gray-700">{p.style || '自定义'}</p>
+              </div>
+
+              <div>
+                <p className="text-xs text-gray-400 mb-1">
+                  基于 {related.length} 份学习资料
+                </p>
+                {related.length > 0 ? (
+                  <ul className="space-y-1">
+                    {related.map(m => (
+                      <li key={m.id} className="text-xs text-gray-600 bg-gray-50 rounded-lg px-3 py-1.5 truncate">
+                        {m.title}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-gray-400">（未关联资料或资料已删除）</p>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -25,8 +25,8 @@ export default function LoginCard() {
       const data = await sendSmsCode(phone);
       setCountdown(60);
       if (data.devCode) setDevCode(data.devCode);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '操作失败');
     } finally {
       setBusy(null);
     }
@@ -38,8 +38,8 @@ export default function LoginCard() {
     try {
       const data = await verifySmsCode(phone, code);
       setAuth(data.token, data.user);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '操作失败');
     } finally {
       setBusy(null);
     }

@@ -7,7 +7,9 @@
  *       LLM 失败时降级启发式（逐行 unknown，保住原始文字）。
  */
 import Tesseract from 'tesseract.js';
-import { chatJSON, MOCK_MODE } from './llm.js';
+import { chatJSON, visionJSON, MOCK_MODE } from './llm.js';
+import { errorMessage } from '../errors.js';
+import { pick, pickString } from '../json.js';
 import type { ChatTurn, ParsedDialog } from './types.js';
 
 const MOCK_DIALOG: ParsedDialog = {
@@ -25,13 +27,15 @@ const MOCK_DIALOG: ParsedDialog = {
   ],
 };
 
-function normalizeTurn(t: any): ChatTurn {
-  const speaker = t?.speaker === 'user' || t?.speaker === 'rival' ? t.speaker : 'unknown';
+function normalizeTurn(t: unknown): ChatTurn {
+  const speakerRaw = pickString(t, 'speaker');
+  const speaker = speakerRaw === 'user' || speakerRaw === 'rival' ? speakerRaw : 'unknown';
+  const timeHint = pickString(t, 'timeHint');
   return {
     speaker,
-    text: String(t?.text ?? '').trim(),
-    timeHint: t?.timeHint ? String(t.timeHint) : undefined,
-    isMedia: Boolean(t?.isMedia),
+    text: pickString(t, 'text').trim(),
+    timeHint: timeHint || undefined,
+    isMedia: Boolean(pick(t, 'isMedia')),
   };
 }
 
@@ -67,6 +71,95 @@ function heuristicDialog(ocrBlocks: string[]): ParsedDialog {
   };
 }
 
+/**
+ * 视觉直读：把截图直接交给多模态模型识别成结构化对话。
+ *
+ * 相比本地 tesseract，视觉模型能理解聊天气泡布局、深色模式、头像与昵称，
+ * 对 12-14px 的中文小字识别质量高得多。这是首选的识图路径。
+ */
+async function visionParse(
+  imagesBase64: string[],
+): Promise<{ dialog: ParsedDialog; mock: boolean } | null> {
+  // visionJSON 一次只带一张图，多图时逐张识别后合并，避免超出上下文
+  const perImage: string[] = [];
+  for (let i = 0; i < imagesBase64.length; i++) {
+    const { data, mock } = await visionJSON<Record<string, unknown>>({
+      label: `analysis/vision ${i + 1}/${imagesBase64.length}`,
+      system: '你是聊天截图识别器。你会看到一张聊天界面截图，请把其中的每条消息准确转录出来。只输出 JSON。',
+      user: `这是第 ${i + 1} 张（共 ${imagesBase64.length} 张，按时间顺序）聊天截图。请逐条转录，严格输出 JSON：
+{
+  "userAlias": "我方（右侧气泡）的昵称/备注名，看不到则填 我方",
+  "rivalAlias": "对方（左侧气泡）的昵称/备注名，看不到则填 对方",
+  "turns": [
+    { "speaker": "user|rival|unknown", "text": "消息原文（不要改写、不要润色）", "timeHint": "该消息附近可见的时间，无则空字符串", "isMedia": false }
+  ]
+}
+要求：
+1. 严格按截图中从上到下的顺序转录，不要遗漏、不要编造；
+2. 右侧气泡是我方（user），左侧气泡是对方（rival），系统提示/居中文字用 unknown；
+3. 图片、表情包、语音用 isMedia=true，text 写简短说明（如 "[表情包]"、"[语音]"）；
+4. 输入框、电量、状态栏、导航栏等界面元素不要转录；
+5. 文字按截图原样保留，即使有错别字也不要纠正；
+6. 只输出 JSON。`,
+      imageBase64: imagesBase64[i],
+      temperature: 0.1,
+      maxTokens: 3000,
+      mock: null,
+    });
+    if (mock || !data) {
+      return null; // 任何一张失败就整体回落到 OCR，避免半残结果
+    }
+    const turns = Array.isArray(data.turns)
+      ? data.turns.map(normalizeTurn).filter(t => t.text)
+      : [];
+    perImage.push(
+      `【截图 ${i + 1}】我方=${String(data.userAlias ?? '我方')} 对方=${String(data.rivalAlias ?? '对方')}\n` +
+      turns.map(t => `[${t.speaker}] ${t.text}${t.timeHint ? ` (${t.timeHint})` : ''}`).join('\n'),
+    );
+    console.log(`[analysis] vision image ${i + 1}/${imagesBase64.length}: ${turns.length} turns`);
+  }
+
+  const combined = perImage.join('\n\n');
+
+  // 多图时再做一次合并去重（衔接处常有重复消息）
+  const { data, mock } = await chatJSON<Record<string, unknown>>({
+    label: 'analysis/vision-merge',
+    system: '你是对话合并器。输入是多张按时间顺序排列的聊天截图转录结果，可能有重复消息。只输出 JSON。',
+    user: `以下是 ${imagesBase64.length} 张截图的转录（按时间顺序）：
+${combined}
+
+请合并为一份完整对话，严格输出 JSON：
+{
+  "userAlias": "我方备注名",
+  "rivalAlias": "对方备注名",
+  "turns": [ { "speaker": "user|rival|unknown", "text": "消息原文", "timeHint": "", "isMedia": false } ]
+}
+要求：
+1. 按时间顺序合并；相邻截图衔接处的重复消息只保留一次；
+2. 不要改写任何消息文字；
+3. 只输出 JSON。`,
+    temperature: 0.1,
+    maxTokens: 3000,
+    mock: null,
+  });
+
+  if (mock || !data) return null;
+
+  const turns = Array.isArray(data.turns) ? data.turns.map(normalizeTurn).filter(t => t.text) : [];
+  if (turns.length === 0) return null;
+
+  return {
+    dialog: {
+      userAlias: String(data.userAlias ?? '我方'),
+      rivalAlias: String(data.rivalAlias ?? '对方'),
+      rawText: combined,
+      sourceImageCount: imagesBase64.length,
+      turns,
+    },
+    mock: false,
+  };
+}
+
 export async function parseScreenshots(
   imagesBase64: string[],
 ): Promise<{ dialog: ParsedDialog; mock: boolean }> {
@@ -79,15 +172,28 @@ export async function parseScreenshots(
     return { dialog: { ...MOCK_DIALOG, sourceImageCount: imagesBase64.length }, mock: true };
   }
 
-  // 1. 逐图本地 OCR
+  // ── 首选：多模态模型直接读图 ──
+  // 配置了视觉模型时质量远高于本地 OCR；失败则无缝回落到 OCR，不影响可用性。
+  try {
+    const vision = await visionParse(imagesBase64);
+    if (vision) {
+      console.log('[analysis] 识图路径：视觉模型');
+      return vision;
+    }
+    console.warn('[analysis] 视觉识图不可用，回落到本地 OCR');
+  } catch (error) {
+    console.error('[analysis] 视觉识图异常，回落到本地 OCR:', errorMessage(error));
+  }
+
+  // ── 兜底：逐图本地 OCR ──
   const ocrBlocks: string[] = [];
   for (let i = 0; i < imagesBase64.length; i++) {
     try {
       const text = await ocrImage(imagesBase64[i]);
       ocrBlocks.push(text);
       console.log(`[analysis] OCR image ${i + 1}/${imagesBase64.length}: ${text.length} chars`);
-    } catch (error: any) {
-      console.error(`[analysis] OCR image ${i + 1} failed:`, error?.message);
+    } catch (error) {
+      console.error(`[analysis] OCR image ${i + 1} failed:`, errorMessage(error));
       ocrBlocks.push('');
     }
   }

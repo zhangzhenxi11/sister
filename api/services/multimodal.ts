@@ -5,6 +5,7 @@ import { default as Tesseract } from 'tesseract.js';
 import { default as OpenAI } from 'openai';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import { getLlmOverride } from './llmContext.js';
+import { errorMessage } from './errors.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
 
@@ -205,8 +206,8 @@ export async function analyzeImage(imageData: string, prompt: string): Promise<s
     });
 
     return response.choices[0].message.content || '';
-  } catch (error: any) {
-    console.error('Image analysis failed:', error.message);
+  } catch (error) {
+    console.error('Image analysis failed:', errorMessage(error));
     return '[图片分析失败]';
   }
 }

@@ -11,16 +11,13 @@ import cors from 'cors'
 import path from 'path'
 import fs from 'fs'
 import dotenv from 'dotenv'
-import { fileURLToPath } from 'url'
 import authRoutes from './routes/auth.js'
 import learnRoutes from './routes/learn.js'
 import personaRoutes from './routes/persona.js'
 import chatRoutes from './routes/chat.js'
 import analyzeRoutes from './routes/analyze.js'
+import { optionalAuth } from './middleware/auth.js'
 import { withLlmOverride } from './services/llmContext.js'
-
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
 
 dotenv.config()
 
@@ -29,8 +26,9 @@ const app: express.Application = express()
 app.use(cors())
 app.use(express.json({
   limit: '25mb',
-  verify: (req: any, _res, buf) => {
-    req.rawBody = buf;
+  verify: (req: Request, _res, buf) => {
+    // rawBody 供签名校验等场景使用（部分 SDK 需要原始字节）
+    (req as Request & { rawBody?: Buffer }).rawBody = buf;
   }
 }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
@@ -65,8 +63,9 @@ app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 app.use('/api/auth', authRoutes)
 app.use('/api/learn', learnRoutes)
 app.use('/api/learn', personaRoutes)
-app.use('/api/chat', chatRoutes)
-app.use('/api/analyze', analyzeRoutes)
+// optionalAuth：有 token 则挂载 req.user（用于按用户隔离会话），无则匿名放行
+app.use('/api/chat', optionalAuth, chatRoutes)
+app.use('/api/analyze', optionalAuth, analyzeRoutes)
 
 /**
  * 生产模式：Express 直接托管前端构建产物（单容器部署形态）。
@@ -85,7 +84,7 @@ if (fs.existsSync(distDir)) {
  */
 app.use(
   '/api/health',
-  (req: Request, res: Response, next: NextFunction): void => {
+  (_req: Request, res: Response): void => {
     res.status(200).json({
       success: true,
       message: 'ok',
@@ -95,8 +94,11 @@ app.use(
 
 /**
  * error handler middleware
+ * 注意：Express 依靠 4 个形参识别错误处理器，next 不能省略。
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((error: Error, req: Request, res: Response, next: NextFunction) => {
+  console.error('Unhandled error:', error);
   res.status(500).json({
     success: false,
     error: 'Server internal error',
