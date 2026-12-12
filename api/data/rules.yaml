@@ -15,37 +15,102 @@ version: 1
 rules:
   - id: iod-streak-retreat
     priority: 100
-    description: 连续 IOD ≥ 3，进入冷冻
+    description: 连续 IOD ≥ 3 且整体为负，进入冷冻
     when:
       all:
         - { fact: iodStreak, op: gte, value: 3 }
+        - { fact: netScore, op: lte, value: 0 }
     then:
       strategy: retreat_freeze
       tactics: [冷冻, 稀缺展示]
       action: 断联冷冻 48-72h，停止一切主动，仅做自我展示
 
-  - id: iod-weak-unload
-    priority: 90
-    description: 净评分为负但未达冷冻线，卸防撤退
+  - id: streak-cold-unload
+    priority: 95
+    description: 连续 IOD ≥ 3 但整体未为负（前期有积累），先卸防而非直接冷冻
     when:
       all:
-        - { fact: netScore, op: lte, value: -1 }
+        - { fact: iodStreak, op: gte, value: 3 }
+        - { fact: netScore, op: gt, value: 0 }
+    then:
+      strategy: retreat_unload
+      tactics: [冷读, 卸防]
+      action: 停止推进，用一句低压寒暄收线，把主动权交回对方，观察是否有回流
+
+  - id: iod-weak-unload
+    priority: 90
+    description: 净评分明显为负且无连续 IOD，卸防撤退
+    when:
+      all:
+        - { fact: netScore, op: lte, value: -3 }
     then:
       strategy: retreat_unload
       tactics: [框架控制, 反筛选]
       action: 停止推进，用幽默化解压迫感，反筛选对方投入度
 
+  - id: ioi-strong-stage-hold
+    priority: 88
+    description: 关系已升温/暧昧且 IOI 有积累时，小幅负分只做观察，不撤退
+    when:
+      all:
+        - { fact: stage, op: in, value: [升温, 暧昧, 确立] }
+        - { fact: ioiScore, op: gte, value: 2 }
+        - { fact: netScore, op: gte, value: -2 }
+        - { fact: netScore, op: lt, value: 0 }
+    then:
+      strategy: hold
+      tactics: [推拉, 冷读]
+      action: 关系底子还在，别急着退——降频但不失温，把节奏交回自己
+
+  - id: mid-negative-unload
+    priority: 87
+    description: 净评分中等为负（-2），且无连续 IOD 到触发冷冻，卸防收线
+    when:
+      all:
+        - { fact: netScore, op: eq, value: -2 }
+        - { fact: iodStreak, op: lt, value: 3 }
+    then:
+      strategy: retreat_unload
+      tactics: [框架控制, 反筛选]
+      action: 对方投入明显不足，主动收线一次，把话题停在轻松处，别再追问
+
+  - id: mild-negative-hold
+    priority: 86
+    description: 净评分小幅为负（-1）且无连续 IOD，先观察而非撤退
+    when:
+      all:
+        - { fact: netScore, op: eq, value: -1 }
+        - { fact: iodStreak, op: lt, value: 2 }
+    then:
+      strategy: hold
+      tactics: [故事植入, 冷读]
+      action: 对方只是暂时冷淡，保持低频存在感，用一次轻价值展示试探温度
+
   - id: defense-first-unload
     priority: 85
-    description: 对方防御等级高时，任何推进前必须先卸防
+    description: 已有关系基础但对方防御高、且信号未转正，先卸防再推进
     when:
       all:
         - { fact: defenseLevel, op: eq, value: high }
         - { fact: netScore, op: lt, value: 2 }
+        - { fact: stage, op: in, value: [熟悉, 升温, 暧昧, 确立] }
     then:
       strategy: retreat_unload
       tactics: [冷读, 卸防]
       action: 先共情卸防，暂不推进，降低需求感
+
+  - id: coldstart-highdefense-hold
+    priority: 84
+    description: 冷启动阶段对方防御高，连卸防都嫌早，先保持低压观察
+    when:
+      all:
+        - { fact: defenseLevel, op: eq, value: high }
+        - { fact: netScore, op: lt, value: 2 }
+        - { fact: stage, op: in, value: [陌生, 破冰] }
+    then:
+      strategy: hold
+      tactics: [冷读, 框架控制]
+      action: 对方戒心还重，别做任何"攻略感"动作——只在共同话题上自然出现，慢慢积累熟悉度
 
   - id: ioi-strong-advance
     priority: 80
@@ -71,6 +136,61 @@ rules:
       tactics: [推拉]
       action: 适度推进，试探升级
       requireCitation: true
+
+  - id: streak-warn-hold
+    priority: 50
+    description: 前期阶段连吃两轮敷衍，不撤退但必须主动降温示警
+    when:
+      all:
+        - { fact: iodStreak, op: gte, value: 2 }
+        - { fact: iodStreak, op: lt, value: 3 }
+        - { fact: stage, op: in, value: [陌生, 破冰, 熟悉] }
+    then:
+      strategy: hold
+      tactics: [推拉, 框架控制]
+      action: 对方已连续冷回，立刻收住追问；换成低需求的一句反问，把压力还给对方
+
+  - id: mild-positive-hold
+    priority: 45
+    description: 净评分小幅为正但不强，防御不低，保持温度不硬推
+    when:
+      all:
+        - { fact: netScore, op: gte, value: 1 }
+        - { fact: netScore, op: lt, value: 3 }
+        - { fact: defenseLevel, op: in, value: [medium, high] }
+        - { fact: iodStreak, op: lt, value: 3 }
+    then:
+      strategy: hold
+      tactics: [故事植入, 推拉]
+      action: 有苗头但别急着加码——把话题往她说过的事上带，让她多讲，积累投入
+
+  - id: coldstart-light-advance
+    priority: 40
+    description: 前期阶段且对方放松，已有正向信号，可以轻推一步
+    when:
+      all:
+        - { fact: stage, op: in, value: [陌生, 破冰, 熟悉] }
+        - { fact: defenseLevel, op: eq, value: low }
+        - { fact: netScore, op: gte, value: 1 }
+        - { fact: iodStreak, op: lt, value: 3 }
+    then:
+      strategy: advance
+      tactics: [推拉, 故事植入]
+      action: 借对方已有兴趣点延展一个新话题，用轻推拉制造互动节奏，暂不邀约
+      requireCitation: true
+
+  - id: coldstart-defense-hold
+    priority: 30
+    description: 冷启动阶段（陌生/破冰）对方防御不低，先卸防再谈推进
+    when:
+      all:
+        - { fact: stage, op: in, value: [陌生, 破冰] }
+        - { fact: defenseLevel, op: in, value: [medium, high] }
+        - { fact: iodStreak, op: lt, value: 3 }
+    then:
+      strategy: hold
+      tactics: [冷读, 卸防]
+      action: 保持温度但别追进度，用共同话题制造一次轻松的共鸣，降低对方戒备
 
   - id: default-hold
     priority: 0
