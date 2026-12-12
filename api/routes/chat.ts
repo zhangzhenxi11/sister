@@ -1,46 +1,603 @@
+/**
+ * /api/chat —— 情感顾问 Agent（对话 + 截图分析合一）
+ *
+ * 人物档案：/persons/**
+ * 会话：/agent/conversations/**
+ * 对话与分析：POST /agent/chat
+ *   - 无图 → 常规多轮对话
+ *   - 有图（单图/多图）→ 走完整分析流水线，返回结构化结果
+ *
+ * 旧的 POST /chat 保留以兼容现有调用方。
+ */
 import express, { type Request, type Response } from 'express';
-import { v4 as uuidv4 } from 'uuid';
-import { generateResponse, type ChatMessage } from '../services/chat.js';
+import { generateResponse, generateAgentReply, type AgentHistoryMessage } from '../services/chat.js';
+import { errorField, errorMessage } from '../services/errors.js';
 import { analyzeImage } from '../services/multimodal.js';
 import { createPersonaAgent } from '../services/personaAgent.js';
-import { getConversations, getPersonaById, persistConversations } from '../data/store.js';
+import { analyzeScreenshots } from '../services/analysis/index.js';
+import type { AnalysisResult } from '../services/analysis/types.js';
+import { conversationRepo } from '../services/chatRepo.js';
+import { personRepo } from '../services/personRepo.js';
+import type { Person } from '../services/personTypes.js';
+import { getPersonaById, type StoredMessage } from '../data/store.js';
 
 const router = express.Router();
 
-// 会话持久化：重启不丢（data/conversations.json）
-const conversations = getConversations();
+/** 当前请求归属的用户；未登录用 anonymous（保证功能可用） */
+function currentUser(req: Request): string {
+  return req.user?.uid ?? 'anonymous';
+}
+
+/** 统一成 data URI，供视觉模型直接使用 */
+function toDataUrl(image: string): string {
+  return image.startsWith('data:') ? image : `data:image/jpeg;base64,${image}`;
+}
+
+/**
+ * 把人物档案转成给模型看的一段背景描述。
+ * 画像越完整，回复越贴合"跟谁聊"。
+ */
+function buildPersonContext(person: Person): string {
+  const parts: string[] = [`对方叫「${person.name}」，当前关系阶段：${person.stage}。`];
+  if (person.note) parts.push(`背景备注：${person.note}`);
+  if (person.profile) {
+    const { traits, needs, defenseLevel, communicationStyle } = person.profile;
+    if (traits.length) parts.push(`性格特质：${traits.join('、')}`);
+    if (needs.length) parts.push(`核心需求：${needs.join('、')}`);
+    parts.push(`防御等级：${defenseLevel === 'high' ? '高' : defenseLevel === 'low' ? '低' : '中'}`);
+    if (communicationStyle) parts.push(`沟通风格：${communicationStyle}`);
+  }
+  if (person.signals) {
+    parts.push(`最近信号：净评分 ${person.signals.netScore}，连续冷淡 ${person.signals.iodStreak} 轮`);
+    if (person.signals.assessment) parts.push(`信号总评：${person.signals.assessment}`);
+  }
+  if (person.stageReason) parts.push(`阶段判定依据：${person.stageReason}`);
+  return parts.join('\n');
+}
+
+/** 情感导师（回复风格）预设 */
+const TUTOR_PROMPTS: Record<string, { name: string; prompt: string }> = {
+  gentle: {
+    name: '温柔倾听',
+    prompt: '你是一位温柔耐心的情感顾问。先共情、接住对方的情绪，再给建议。语气柔和，多用"我理解""这确实难受"，不说教、不指责。建议要具体可执行。',
+  },
+  rational: {
+    name: '理性分析',
+    prompt: '你是一位理性清醒的情感顾问。直接指出关系中的结构问题与双方博弈，用事实和逻辑说话，不灌鸡汤。语气冷静但不冷漠，结论明确。',
+  },
+  humorous: {
+    name: '幽默犀利',
+    prompt: '你是一位幽默犀利的情感顾问。用轻松机锋的方式点破问题，可以适度自嘲和调侃，但绝不刻薄贬低。让人笑完之后能真正想明白。',
+  },
+  direct: {
+    name: '直给答案',
+    prompt: '你是一位干脆利落的情感顾问。不铺垫、不共情，直接给出该怎么做、该说什么，附一句极简理由。篇幅控制在三句以内。',
+  },
+};
+
+/** 按导师 ID 取系统提示词；未指定或无效时返回 undefined（走默认） */
+function resolveTutorPrompt(tutorId: unknown): string | undefined {
+  if (typeof tutorId !== 'string') return undefined;
+  return TUTOR_PROMPTS[tutorId]?.prompt;
+}
+
+/** 导师列表（前端渲染选择器用） */
+router.get('/tutors', (_req: Request, res: Response): void => {
+  res.json({
+    success: true,
+    data: Object.entries(TUTOR_PROMPTS).map(([id, v]) => ({ id, name: v.name })),
+  });
+});
+
+/* ==================== 人物档案 ==================== */
+
+router.get('/persons', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const list = await personRepo.list(currentUser(req));
+    res.json({ success: true, data: list });
+  } catch (error) {
+    console.error('List persons error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '获取人物列表失败') });
+  }
+});
+
+router.post('/persons', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { name, note } = req.body || {};
+    if (!name || typeof name !== 'string' || !name.trim()) {
+      res.status(400).json({ success: false, error: '请填写人物名称' });
+      return;
+    }
+    const person = await personRepo.create(currentUser(req), { name, note });
+    res.json({ success: true, data: person });
+  } catch (error) {
+    console.error('Create person error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '创建人物失败') });
+  }
+});
+
+router.get('/persons/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const person = await personRepo.get(currentUser(req), req.params.id);
+    if (!person) {
+      res.status(404).json({ success: false, error: '人物不存在' });
+      return;
+    }
+    res.json({ success: true, data: person });
+  } catch (error) {
+    console.error('Get person error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '获取人物失败') });
+  }
+});
+
+router.patch('/persons/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { name, note } = req.body || {};
+    const person = await personRepo.update(currentUser(req), req.params.id, { name, note });
+    if (!person) {
+      res.status(404).json({ success: false, error: '人物不存在' });
+      return;
+    }
+    res.json({ success: true, data: person });
+  } catch (error) {
+    console.error('Update person error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '更新人物失败') });
+  }
+});
+
+router.delete('/persons/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = currentUser(req);
+    const ok = await personRepo.remove(userId, req.params.id);
+    if (!ok) {
+      res.status(404).json({ success: false, error: '人物不存在' });
+      return;
+    }
+    // 连带清理该人物的会话，避免留下无主记录
+    const removed = await conversationRepo.removeByPerson(userId, req.params.id);
+    res.json({ success: true, data: { removedConversations: removed } });
+  } catch (error) {
+    console.error('Delete person error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '删除人物失败') });
+  }
+});
+
+/** 把某次分析结果回写到人物画像 */
+router.post('/persons/:id/profile', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { profile, stage, stageReason, signals, lastStrategyLabel } = req.body || {};
+    const person = await personRepo.applyProfile(currentUser(req), req.params.id, {
+      profile,
+      stage,
+      stageReason,
+      signals,
+      lastStrategyLabel,
+    });
+    if (!person) {
+      res.status(404).json({ success: false, error: '人物不存在' });
+      return;
+    }
+    res.json({ success: true, data: person });
+  } catch (error) {
+    console.error('Apply profile error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '更新画像失败') });
+  }
+});
+
+/* ==================== 会话管理 ==================== */
+
+router.get('/agent/conversations', async (req: Request, res: Response): Promise<void> => {
+  try {
+    // 可按人物过滤：?personId=xxx
+    const personId = typeof req.query.personId === 'string' ? req.query.personId : undefined;
+    const list = await conversationRepo.list(currentUser(req), personId);
+    res.json({ success: true, data: list });
+  } catch (error) {
+    console.error('List conversations error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '获取会话列表失败') });
+  }
+});
+
+router.post('/agent/conversations', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { title = '新对话', personId, personaId } = req.body || {};
+    const conv = await conversationRepo.create(currentUser(req), { title, personId, personaId });
+    res.json({ success: true, data: conv });
+  } catch (error) {
+    console.error('Create conversation error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '创建会话失败') });
+  }
+});
+
+router.get('/agent/conversations/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const conv = await conversationRepo.get(currentUser(req), req.params.id);
+    if (!conv) {
+      res.status(404).json({ success: false, error: '会话不存在' });
+      return;
+    }
+    res.json({ success: true, data: conv });
+  } catch (error) {
+    console.error('Get conversation error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '获取会话失败') });
+  }
+});
+
+router.delete('/agent/conversations/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const ok = await conversationRepo.remove(currentUser(req), req.params.id);
+    if (!ok) {
+      res.status(404).json({ success: false, error: '会话不存在' });
+      return;
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Delete conversation error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '删除会话失败') });
+  }
+});
+
+router.patch('/agent/conversations/:id', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { title } = req.body || {};
+    if (!title || typeof title !== 'string') {
+      res.status(400).json({ success: false, error: '缺少 title' });
+      return;
+    }
+    const ok = await conversationRepo.rename(currentUser(req), req.params.id, title);
+    if (!ok) {
+      res.status(404).json({ success: false, error: '会话不存在' });
+      return;
+    }
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Rename conversation error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '重命名失败') });
+  }
+});
+
+/* ==================== 对话主接口 ==================== */
+
+/**
+ * 流式版对话：有图时逐步推送分析进度（SSE），让用户看到"思考过程"。
+ *
+ * 事件：
+ *   step  { step, name, status, detail }  分析流水线各步进度
+ *   done  { conversationId, personId, title, message, reply, analysis }
+ *   error { message }
+ *
+ * 无图时直接用一条 step 表示"正在思考"，随后 done。
+ */
+router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<void> => {
+  const { personId, conversationId, message = '', image, images, useRag = false } = req.body || {};
+  const text = String(message || '').trim();
+
+  const imageList: string[] = [];
+  if (Array.isArray(images)) {
+    for (const img of images) {
+      if (typeof img === 'string' && img) imageList.push(toDataUrl(img));
+    }
+  }
+  if (typeof image === 'string' && image) imageList.push(toDataUrl(image));
+
+  if (!text && imageList.length === 0) {
+    res.status(400).json({ success: false, error: '请输入内容或上传图片' });
+    return;
+  }
+
+  // 建立 SSE
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  const send = (event: string, data: unknown): void => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  const userId = currentUser(req);
+
+  try {
+    const person = personId ? await personRepo.get(userId, personId) : null;
+
+    // 会话：优先指定，其次该人物最近一个
+    let convId = conversationId as string | undefined;
+    let conv = convId ? await conversationRepo.get(userId, convId) : null;
+    if (!conv && person) {
+      const recent = await conversationRepo.list(userId, person.id);
+      conv = recent.length > 0 ? await conversationRepo.get(userId, recent[0].id) : null;
+    }
+    if (!conv) {
+      conv = await conversationRepo.create(userId, {
+        title: person ? `${person.name}的对话` : text.slice(0, 30) || '图片对话',
+        personId: person?.id,
+      });
+    }
+    convId = conv.id;
+
+    /* ---------- 有图：流式分析 ---------- */
+    if (imageList.length > 0) {
+      send('step', { step: 0, name: `已接收 ${imageList.length} 张截图`, status: 'done' });
+
+      const userMsg: StoredMessage = {
+        role: 'user',
+        content: text || `[发送了 ${imageList.length} 张截图]`,
+        createdAt: new Date().toISOString(),
+      };
+      await conversationRepo.append(userId, convId, userMsg);
+
+      const analysis = await analyzeScreenshots(imageList, (step, name, status, detail) => {
+        send('step', { step, name, status, detail });
+      });
+
+      if (person) {
+        await personRepo.applyProfile(userId, person.id, {
+          profile: analysis.profile,
+          stage: analysis.stage,
+          stageReason: analysis.stageReason,
+          signals: analysis.signals,
+          lastStrategyLabel: analysis.decision.strategyLabel,
+        }).catch(e => console.error('画像回写失败:', errorMessage(e)));
+      }
+
+      const summaryText = buildAnalysisSummary(analysis);
+      const updated = await conversationRepo.append(userId, convId, {
+        role: 'assistant',
+        content: summaryText,
+        createdAt: new Date().toISOString(),
+      });
+      if (person) await personRepo.touch(userId, person.id, 2);
+
+      send('done', {
+        conversationId: convId,
+        personId: person?.id,
+        title: updated?.title ?? conv.title,
+        message: userMsg,
+        reply: summaryText,
+        analysis,
+      });
+      res.end();
+      return;
+    }
+
+    /* ---------- 无图：常规对话（无法逐字流式时给一个占位进度） ---------- */
+    send('step', { step: 1, name: '理解你的问题', status: 'running' });
+
+    const history: AgentHistoryMessage[] = conv.messages
+      .filter(m => m.role === 'user' || m.role === 'assistant')
+      .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+
+    const reply = await generateAgentReply({
+      history,
+      userMessage: text,
+      personContext: person ? buildPersonContext(person) : undefined,
+      systemPrompt: resolveTutorPrompt(req.body?.tutorId),
+      useRag: Boolean(useRag),
+    });
+    send('step', { step: 1, name: '理解你的问题', status: 'done', detail: person ? `已结合「${person.name}」的画像` : undefined });
+
+    const userMsg: StoredMessage = {
+      role: 'user',
+      content: text,
+      createdAt: new Date().toISOString(),
+    };
+    await conversationRepo.append(userId, convId, userMsg);
+
+    const updated = await conversationRepo.append(userId, convId, {
+      role: 'assistant',
+      content: reply,
+      createdAt: new Date().toISOString(),
+    });
+    if (person) await personRepo.touch(userId, person.id, 2);
+
+    send('done', {
+      conversationId: convId,
+      personId: person?.id,
+      title: updated?.title ?? conv.title,
+      message: userMsg,
+      reply,
+    });
+    res.end();
+  } catch (error) {
+    console.error('Agent stream error:', error);
+    send('error', { message: errorMessage(error, '对话失败，请稍后重试') });
+    res.end();
+  }
+});
+
+/**
+ * 发消息：文字、单图、多图均可。带多轮记忆。
+ *
+ * 有图时走「分析流水线」（识别对话→侧写→阶段→信号→策略→话术），
+ * 产出结构化结果作为回复；无图时走常规对话。
+ * 图片用完即弃，不落库。
+ *
+ * body: { personId?, conversationId?, message?, image?, images?: string[], useRag? }
+ */
+router.post('/agent/chat', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { personId, conversationId, message = '', image, images, useRag = false } = req.body || {};
+    const text = String(message || '').trim();
+
+    // 统一成图片数组：兼容单图 image 与多图 images
+    const imageList: string[] = [];
+    if (Array.isArray(images)) {
+      for (const img of images) {
+        if (typeof img === 'string' && img) imageList.push(toDataUrl(img));
+      }
+    }
+    if (typeof image === 'string' && image) imageList.push(toDataUrl(image));
+
+    if (!text && imageList.length === 0) {
+      res.status(400).json({ success: false, error: '请输入内容或上传图片' });
+      return;
+    }
+
+    const userId = currentUser(req);
+    const person = personId ? await personRepo.get(userId, personId) : null;
+
+    // 会话：优先复用指定会话，其次该人物最近一个
+    let convId = conversationId as string | undefined;
+    let conv = convId ? await conversationRepo.get(userId, convId) : null;
+    if (!conv && person) {
+      const recent = await conversationRepo.list(userId, person.id);
+      conv = recent.length > 0 ? await conversationRepo.get(userId, recent[0].id) : null;
+    }
+    if (!conv) {
+      conv = await conversationRepo.create(userId, {
+        title: person ? `${person.name}的对话` : text.slice(0, 30) || '图片对话',
+        personId: person?.id,
+      });
+    }
+    convId = conv.id;
+
+    /* ---------- 有图：走分析流水线 ---------- */
+    if (imageList.length > 0) {
+      // 先把用户消息落库（只存文本，图片丢弃）
+      const userMsg: StoredMessage = {
+        role: 'user',
+        content: text || `[发送了 ${imageList.length} 张截图]`,
+        createdAt: new Date().toISOString(),
+      };
+      await conversationRepo.append(userId, convId, userMsg);
+
+      let analysis: AnalysisResult;
+      try {
+        analysis = await analyzeScreenshots(imageList);
+      } catch (err) {
+        console.error('对话内分析失败:', errorMessage(err));
+        res.status(500).json({ success: false, error: errorMessage(err, '分析失败，请稍后重试') });
+        return;
+      }
+
+      // 画像回写到人物档案
+      if (person) {
+        await personRepo.applyProfile(userId, person.id, {
+          profile: analysis.profile,
+          stage: analysis.stage,
+          stageReason: analysis.stageReason,
+          signals: analysis.signals,
+          lastStrategyLabel: analysis.decision.strategyLabel,
+        }).catch(e => console.error('画像回写失败:', errorMessage(e)));
+      }
+
+      // 组装给用户看的文本摘要（作为助手消息入库，保证历史可读）
+      const summaryText = buildAnalysisSummary(analysis);
+      const assistantMsg: StoredMessage = {
+        role: 'assistant',
+        content: summaryText,
+        createdAt: new Date().toISOString(),
+      };
+      const updated = await conversationRepo.append(userId, convId, assistantMsg);
+      if (person) await personRepo.touch(userId, person.id, 2);
+
+      res.json({
+        success: true,
+        data: {
+          conversationId: convId,
+          personId: person?.id,
+          title: updated?.title ?? conv.title,
+          message: userMsg,
+          reply: summaryText,
+          /** 结构化分析结果，前端渲染成卡片 */
+          analysis,
+        },
+      });
+      return;
+    }
+
+    /* ---------- 无图：常规多轮对话 ---------- */
+    const history: AgentHistoryMessage[] = conv.messages
+      .filter(m => m.role === 'user' || m.role === 'assistant')
+      .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+
+    const personContext = person ? buildPersonContext(person) : undefined;
+    const systemPrompt = resolveTutorPrompt(req.body?.tutorId);
+
+    let reply: string;
+    try {
+      reply = await generateAgentReply({
+        history,
+        userMessage: text,
+        personContext,
+        systemPrompt,
+        useRag: Boolean(useRag),
+      });
+    } catch (err) {
+      console.warn('对话失败:', errorMessage(err));
+      throw err;
+    }
+
+    const userMsg: StoredMessage = {
+      role: 'user',
+      content: text,
+      createdAt: new Date().toISOString(),
+    };
+    await conversationRepo.append(userId, convId, userMsg);
+
+    const assistantMsg: StoredMessage = {
+      role: 'assistant',
+      content: reply,
+      createdAt: new Date().toISOString(),
+    };
+    const updated = await conversationRepo.append(userId, convId, assistantMsg);
+    if (person) await personRepo.touch(userId, person.id, 2);
+
+    res.json({
+      success: true,
+      data: {
+        conversationId: convId,
+        personId: person?.id,
+        title: updated?.title ?? conv.title,
+        message: userMsg,
+        reply,
+      },
+    });
+  } catch (error) {
+    console.error('Agent chat error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '对话失败，请稍后重试') });
+  }
+});
+
+/** 把分析结果拼成可读的助手回复（同时用于历史展示） */
+function buildAnalysisSummary(a: AnalysisResult): string {
+  const lines: string[] = [];
+  lines.push(`【关系阶段】${a.stage}${a.stageReason ? ` —— ${a.stageReason}` : ''}`);
+  lines.push(`【对方侧写】${a.profile.traits.join('、') || '信息不足'}`);
+  if (a.profile.needs.length) lines.push(`【核心需求】${a.profile.needs.join('、')}`);
+  lines.push(`【信号】净评分 ${a.signals.netScore >= 0 ? '+' : ''}${a.signals.netScore}${a.signals.assessment ? `，${a.signals.assessment}` : ''}`);
+  lines.push(`【建议策略】${a.decision.strategyLabel} —— ${a.decision.action}`);
+  if (a.suggestions.length > 0) {
+    lines.push('【可以这样回】');
+    a.suggestions.forEach((s, i) => lines.push(`${i + 1}. ${s.text}`));
+  }
+  return lines.join('\n');
+}
+
+/* ==================== 兼容：旧版单轮对话 ==================== */
 
 router.post('/chat', async (req: Request, res: Response): Promise<void> => {
   try {
     const { message, conversationId, personaId, useRag = true, image } = req.body;
-
-    console.log('=== /api/chat/chat ===');
-    console.log('message:', message);
-    console.log('personaId:', personaId);
-    console.log('useRag:', useRag);
-    console.log('hasImage:', image ? 'yes (base64)' : 'no');
 
     if (!message && !image) {
       res.status(400).json({ success: false, error: 'Message or image is required' });
       return;
     }
 
-    let conversation = conversations.find(c => c.id === conversationId);
-
-    if (!conversation) {
-      conversation = {
-        id: uuidv4(),
-        title: (message || '图片对话').slice(0, 30) + '...',
-        messages: [],
+    const userId = currentUser(req);
+    let convId = conversationId as string | undefined;
+    let conv = convId ? await conversationRepo.get(userId, convId) : null;
+    if (!conv) {
+      conv = await conversationRepo.create(userId, {
+        title: String(message || '图片对话'),
         personaId,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
-      conversations.push(conversation);
-      persistConversations();
+      });
+      convId = conv.id;
     }
 
-    const history = conversation.messages.map(m => ({
+    const history = conv.messages.map(m => ({
       role: m.role as 'system' | 'user' | 'assistant',
       content: m.content,
     }));
@@ -52,16 +609,11 @@ router.post('/chat', async (req: Request, res: Response): Promise<void> => {
           image,
           '请详细描述这张图片的内容，包括人物、场景、动作、表情等细节。'
         );
-        console.log('Image analysis result:', imageAnalysis);
       } catch (imgError) {
         console.error('Image analysis failed:', imgError);
         imageAnalysis = '[图片分析失败，无法识别图片内容]';
       }
     }
-
-    const fullMessage = req.file
-      ? `${message || '请分析这张图片'}\n\n[用户上传了一张图片]`
-      : message;
 
     let response: string;
 
@@ -69,8 +621,7 @@ router.post('/chat', async (req: Request, res: Response): Promise<void> => {
       const persona = getPersonaById(personaId);
       if (persona) {
         try {
-          // 同进程直调 PersonaAgent（原实现用相对 URL 自 fetch，Node 不支持，必然失败回退）
-          const agent = createPersonaAgent(persona as any);
+          const agent = createPersonaAgent(persona);
           const agentInput = imageAnalysis
             ? `${message || '请分析这张图片'}\n\n[图片分析结果] ${imageAnalysis}`
             : (message || '请分析这张图片');
@@ -83,94 +634,80 @@ router.post('/chat', async (req: Request, res: Response): Promise<void> => {
 
           response = agentResult.success
             ? agentResult.response
-            : await generateResponse(fullMessage, history, { useRag, ragLimit: 3 });
+            : await generateResponse(message, history, { useRag, ragLimit: 3 });
         } catch (agentError) {
           console.error('PersonaAgent 调用失败，回退通用回复:', agentError);
-          response = await generateResponse(fullMessage, history, { useRag, ragLimit: 3 });
+          response = await generateResponse(message, history, { useRag, ragLimit: 3 });
         }
       } else {
-        response = await generateResponse(fullMessage, history, { useRag, ragLimit: 3 });
+        response = await generateResponse(message, history, { useRag, ragLimit: 3 });
       }
     } else {
       const enhancedMessage = imageAnalysis
-        ? `${fullMessage}\n\n[图片分析：${imageAnalysis}]`
-        : fullMessage;
+        ? `${message}\n\n[图片分析：${imageAnalysis}]`
+        : message;
 
-      response = await generateResponse(enhancedMessage, history, {
-        useRag,
-        ragLimit: 3,
-      });
+      response = await generateResponse(enhancedMessage, history, { useRag, ragLimit: 3 });
     }
 
-    conversation.messages.push(
-      { role: 'user', content: message || '[发送了一张图片]' },
-      { role: 'assistant', content: response }
-    );
-    conversation.updatedAt = new Date();
-    persistConversations();
+    await conversationRepo.append(userId, convId, { role: 'user', content: message || '[发送了一张图片]' });
+    await conversationRepo.append(userId, convId, { role: 'assistant', content: response });
 
     res.json({
       success: true,
       data: {
         response,
-        conversationId: conversation.id,
-        title: conversation.title,
+        conversationId: convId,
+        title: conv.title,
         imageAnalysis,
       },
     });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Chat error:', error);
 
-    let errorMessage = '抱歉，我现在无法回复。请稍后再试。';
+    let reply = '抱歉，我现在无法回复。请稍后再试。';
+    const code = errorField(error, 'code');
+    const status = errorField(error, 'status');
+    const cause = errorField(error, 'cause');
+    const causeCode = cause && typeof cause === 'object' ? errorField(cause, 'code') : undefined;
+    const msg = errorMessage(error, '');
 
-    if (error.code === 'ETIMEDOUT' || error.cause?.code === 'ETIMEDOUT') {
-      errorMessage = '网络连接超时，无法访问AI服务。请检查网络设置。';
-    } else if (error.status === 401) {
-      errorMessage = 'API Key无效或已过期，请检查配置。';
-    } else if (error.status === 403) {
-      errorMessage = 'API Key没有访问权限。';
-    } else if (error.message?.includes('API Key')) {
-      errorMessage = error.message;
+    if (code === 'ETIMEDOUT' || causeCode === 'ETIMEDOUT') {
+      reply = '网络连接超时，无法访问AI服务。请检查网络设置。';
+    } else if (status === 401) {
+      reply = 'API Key无效或已过期，请检查配置。';
+    } else if (status === 403) {
+      reply = 'API Key没有访问权限。';
+    } else if (msg.includes('API Key')) {
+      reply = msg;
     }
 
-    res.status(500).json({ success: false, error: errorMessage });
+    res.status(500).json({ success: false, error: reply });
   }
 });
 
-router.get('/conversations', (req: Request, res: Response): void => {
-  const list = conversations.map(c => ({
-    id: c.id,
-    title: c.title,
-    messageCount: c.messages.length,
-    updatedAt: c.updatedAt,
-  }));
+/* ==================== 兼容：旧版会话接口 ==================== */
 
+router.get('/conversations', async (req: Request, res: Response): Promise<void> => {
+  const list = await conversationRepo.list(currentUser(req));
   res.json({ success: true, data: list });
 });
 
-router.get('/conversations/:id', (req: Request, res: Response): void => {
-  const { id } = req.params;
-  const conversation = conversations.find(c => c.id === id);
-
-  if (!conversation) {
+router.get('/conversations/:id', async (req: Request, res: Response): Promise<void> => {
+  const conv = await conversationRepo.get(currentUser(req), req.params.id);
+  if (!conv) {
     res.status(404).json({ success: false, error: 'Conversation not found' });
     return;
   }
-
-  res.json({ success: true, data: conversation });
+  res.json({ success: true, data: conv });
 });
 
-router.delete('/conversations/:id', (req: Request, res: Response): void => {
-  const { id } = req.params;
-  const index = conversations.findIndex(c => c.id === id);
-
-  if (index === -1) {
+router.delete('/conversations/:id', async (req: Request, res: Response): Promise<void> => {
+  const ok = await conversationRepo.remove(currentUser(req), req.params.id);
+  if (!ok) {
     res.status(404).json({ success: false, error: 'Conversation not found' });
     return;
   }
-
-  conversations.splice(index, 1);
-  persistConversations();
   res.json({ success: true });
 });
 

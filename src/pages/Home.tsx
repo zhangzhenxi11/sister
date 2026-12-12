@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { MessageCircle, BookOpen, Heart, Settings, User, Brain, ScanLine } from 'lucide-react';
+import { MessageCircle, BookOpen, Heart, Settings, User, Brain, FlaskConical } from 'lucide-react';
 
 export default function Home() {
   return (
@@ -13,21 +13,7 @@ export default function Home() {
         </div>
 
         <div className="space-y-4">
-          <Link
-            to="/analyze"
-            className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
-          >
-            <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
-                <ScanLine className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-gray-800">截图分析</h3>
-                <p className="text-sm text-gray-500">上传聊天截图，识别信号并给出策略建议</p>
-              </div>
-            </div>
-          </Link>
-
+          {/* 对话与分析已合并：发图即分析，可继续追问 */}
           <Link
             to="/chat"
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
@@ -37,8 +23,8 @@ export default function Home() {
                 <MessageCircle className="w-7 h-7 text-white" />
               </div>
               <div>
-                <h3 className="font-semibold text-gray-800">AI聊天</h3>
-                <p className="text-sm text-gray-500">获取恋爱建议和情感指导</p>
+                <h3 className="font-semibold text-gray-800">情感顾问</h3>
+                <p className="text-sm text-gray-500">跟每个 TA 单独聊，发截图自动分析</p>
               </div>
             </div>
           </Link>
@@ -69,6 +55,21 @@ export default function Home() {
               <div>
                 <h3 className="font-semibold text-gray-800">心情日记</h3>
                 <p className="text-sm text-gray-500">记录情感变化</p>
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            to="/rules"
+            className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
+          >
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 bg-gradient-to-br from-slate-600 to-slate-700 rounded-2xl flex items-center justify-center">
+                <FlaskConical className="w-7 h-7 text-white" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-gray-800">规则实验室</h3>
+                <p className="text-sm text-gray-500">调参验证策略决策与规则覆盖</p>
               </div>
             </div>
           </Link>

@@ -2,10 +2,11 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, ImagePlus, ClipboardPaste, X, LogOut, Loader2,
-  Check, ThumbsUp, ThumbsDown, ScanLine,
+  Check, ThumbsUp, ThumbsDown, ScanLine, FlaskConical,
 } from 'lucide-react';
 import { useAuthStore, authFetch } from '@/stores/authStore';
 import { useAnalyzeStore } from '@/stores/analyzeStore';
+import { usePersonStore, avatarClass } from '@/stores/personStore';
 import LoginCard from '@/components/LoginCard';
 import type { AnalysisResult } from '../../api/services/analysis/types';
 
@@ -119,6 +120,12 @@ function ResultView({ result }: { result: AnalysisResult }) {
         {result.decision.reason.map((r, i) => (
           <p key={i} className="text-xs text-gray-500 mt-1">· {r}</p>
         ))}
+        <Link
+          to="/rules"
+          className="text-[11px] text-indigo-600 mt-2 inline-flex items-center gap-1"
+        >
+          <FlaskConical className="w-3 h-3" /> 在规则实验室中调参验证
+        </Link>
       </div>
 
       {/* 阶段 + 侧写 */}
@@ -245,8 +252,22 @@ export default function Analyze() {
     files, previews, steps, uploading, result, error,
     addFiles, removeAt, runAnalysis, setResult,
   } = useAnalyzeStore();
+  // 人物档案：选了人的话，分析结果会回写到 TA 的画像
+  const { persons, activePersonId, load: loadPersons, refreshOne, setActive } = usePersonStore();
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void loadPersons();
+  }, [loadPersons]);
+
+  const activePerson = persons.find(p => p.id === activePersonId) ?? null;
+
+  const handleRunAnalysis = async () => {
+    await runAnalysis(activePersonId ?? undefined);
+    // 画像回写后刷新该人物，让聊天页拿到最新档案
+    if (activePersonId) void refreshOne(activePersonId);
+  };
 
   const loadHistory = useCallback(async () => {
     try {
@@ -312,6 +333,36 @@ export default function Analyze() {
 
         {/* 上传卡片 */}
         <div className="bg-white rounded-2xl p-5 shadow-lg mb-4">
+          {/* 分析给谁：决定画像回写到哪个人的档案 */}
+          {persons.length > 0 && (
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs text-gray-600">分析谁的聊天</label>
+                <span className="text-[10px] text-gray-400">
+                  {activePerson ? `将更新「${activePerson.name}」的画像` : '未选择则只做单次分析'}
+                </span>
+              </div>
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {persons.map(p => (
+                  <button
+                    key={p.id}
+                    onClick={() => setActive(p.id)}
+                    className={`flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full flex-shrink-0 ${
+                      p.id === activePersonId ? 'bg-indigo-50 ring-1 ring-indigo-200' : 'bg-gray-50'
+                    }`}
+                  >
+                    <span className={`w-5 h-5 rounded-full bg-gradient-to-br ${avatarClass(p.colorIndex)} text-white text-[10px] flex items-center justify-center`}>
+                      {p.avatarText}
+                    </span>
+                    <span className={`text-[11px] ${p.id === activePersonId ? 'text-indigo-700 font-medium' : 'text-gray-600'}`}>
+                      {p.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <input
             ref={fileRef}
             type="file"
@@ -398,7 +449,7 @@ export default function Analyze() {
           )}
 
           <button
-            onClick={() => void runAnalysis()}
+            onClick={() => void handleRunAnalysis()}
             disabled={files.length === 0 || uploading}
             className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
           >

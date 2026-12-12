@@ -1,0 +1,284 @@
+/**
+ * 情感顾问 Agent —— 数据层
+ *
+ * 对话与分析合一：发文字就是聊天，发图（可多张）就自动分析。
+ * 图片不入库：仅当轮上传，服务端用完即弃。
+ */
+import { create } from 'zustand';
+import { authFetch } from '@/stores/authStore';
+import type { AnalysisResult } from '../../api/services/analysis/types';
+
+export interface AgentMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt?: string;
+  /** 前端临时 id */
+  localId?: string;
+  /** 仅本地展示：本轮发送的图片预览（不持久化） */
+  localImages?: string[];
+  /** 本轮分析的结构化结果（渲染成卡片） */
+  analysis?: AnalysisResult;
+  /** 本轮分析走过的步骤（用于回看"思考过程"） */
+  steps?: StepProgress[];
+}
+
+export interface AgentConversation {
+  id: string;
+  title: string;
+  personId?: string;
+  messageCount?: number;
+  preview?: string;
+  updatedAt?: string;
+  messages: AgentMessage[];
+}
+
+export interface SendInput {
+  text: string;
+  /** 多张图片的 data URI */
+  images?: string[];
+  personId?: string;
+  /** 情感导师（回复风格） */
+  tutorId?: string;
+}
+
+/** 分析流水线的单步进度 */
+export interface StepProgress {
+  step: number;
+  name: string;
+  status: 'running' | 'done';
+  /** 该步的中间结果摘要 */
+  detail?: string;
+}
+
+interface AgentState {
+  list: Array<Omit<AgentConversation, 'messages'>>;
+  current: AgentConversation | null;
+  listLoading: boolean;
+  sending: boolean;
+  /** 当前正在进行的分析步骤（用于展示"思考过程"） */
+  steps: StepProgress[];
+  error: string;
+
+  loadList: (personId?: string) => Promise<void>;
+  open: (id: string) => Promise<void>;
+  startNew: () => void;
+  remove: (id: string) => Promise<void>;
+  send: (input: SendInput) => Promise<void>;
+  clearError: () => void;
+}
+
+async function unwrap<T>(res: Response): Promise<T> {
+  let json: { success?: boolean; error?: string; data?: T } | null = null;
+  try {
+    json = await res.json();
+  } catch {
+    throw new Error(`响应解析失败（${res.status}）`);
+  }
+  if (!json?.success) throw new Error(json?.error || `请求失败（${res.status}）`);
+  return json.data as T;
+}
+
+/**
+ * 消费 SSE 流，返回 done 事件的数据。
+ * onEvent 用于逐步回调（分析进度）。
+ */
+async function consumeStream(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (evt: { event: string; data: unknown }) => void,
+): Promise<unknown> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let done: unknown = null;
+  let failed: string | null = null;
+
+  while (true) {
+    const { value, done: finished } = await reader.read();
+    if (finished) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() ?? '';
+    for (const part of parts) {
+      const eventName = part.match(/^event: (.+)$/m)?.[1]?.trim();
+      const dataLine = part.match(/^data: (.+)$/m)?.[1];
+      if (!eventName || !dataLine) continue;
+
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(dataLine);
+      } catch {
+        continue;
+      }
+      const evt = { event: eventName, data: parsed };
+
+      if (eventName === 'done') {
+        done = parsed;
+      } else if (eventName === 'error') {
+        failed = (parsed as { message?: string })?.message || '处理失败';
+      } else {
+        onEvent(evt);
+      }
+    }
+  }
+
+  if (failed) throw new Error(failed);
+  if (!done) throw new Error('连接中断，请重试');
+  return done;
+}
+
+export const useAgentStore = create<AgentState>()((set, get) => ({
+  list: [],
+  current: null,
+  listLoading: false,
+  sending: false,
+  steps: [],
+  error: '',
+
+  loadList: async (personId) => {
+    set({ listLoading: true });
+    try {
+      const qs = personId ? `?personId=${encodeURIComponent(personId)}` : '';
+      const res = await authFetch(`/api/chat/agent/conversations${qs}`);
+      const data = await unwrap<Array<Omit<AgentConversation, 'messages'>>>(res);
+      set({ list: data });
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : '加载会话失败' });
+    } finally {
+      set({ listLoading: false });
+    }
+  },
+
+  open: async (id) => {
+    set({ error: '' });
+    try {
+      const res = await authFetch(`/api/chat/agent/conversations/${id}`);
+      const data = await unwrap<AgentConversation>(res);
+      set({ current: { ...data, messages: data.messages ?? [] } });
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : '打开会话失败' });
+    }
+  },
+
+  startNew: () => set({ current: null, error: '' }),
+
+  remove: async (id) => {
+    try {
+      const res = await authFetch(`/api/chat/agent/conversations/${id}`, { method: 'DELETE' });
+      await unwrap<unknown>(res);
+      const { current } = get();
+      set({
+        list: get().list.filter(c => c.id !== id),
+        current: current?.id === id ? null : current,
+      });
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : '删除失败' });
+    }
+  },
+
+  send: async ({ text, images, personId, tutorId }) => {
+    if (get().sending) return;
+    const content = text.trim();
+    const hasImages = Boolean(images && images.length > 0);
+    if (!content && !hasImages) return;
+
+    set({ sending: true, steps: [], error: '' });
+
+    // 乐观更新
+    const localId = `local-${Date.now()}`;
+    const optimistic: AgentMessage = {
+      role: 'user',
+      content: content || (images && images.length > 1 ? `[发送了 ${images.length} 张截图]` : '[发送了一张截图]'),
+      localImages: images,
+      createdAt: new Date().toISOString(),
+      localId,
+    };
+    const { current } = get();
+    set({
+      current: current
+        ? { ...current, messages: [...current.messages, optimistic] }
+        : { id: '', title: '新对话', personId, messages: [optimistic] },
+    });
+
+    try {
+      const res = await authFetch('/api/chat/agent/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          personId,
+          conversationId: current?.id || undefined,
+          message: content,
+          images,
+          tutorId,
+        }),
+      });
+
+      if (!res.ok) {
+        let msg = `请求失败（${res.status}）`;
+        try {
+          const j = await res.json();
+          if (j?.error) msg = j.error;
+        } catch { /* 忽略 */ }
+        throw new Error(msg);
+      }
+      if (!res.body) throw new Error('当前环境不支持流式读取');
+
+      // 消费 SSE
+      const finalData = await consumeStream(res.body, (evt) => {
+        if (evt.event === 'step') {
+          const p = evt.data as StepProgress;
+          set(s => {
+            const next = s.steps.filter(x => x.step !== p.step);
+            next.push(p);
+            return { steps: next.sort((a, b) => a.step - b.step) };
+          });
+        }
+      });
+
+      const data = finalData as {
+        conversationId: string;
+        personId?: string;
+        title: string;
+        message: { role: 'user'; content: string; createdAt?: string };
+        reply: string;
+        analysis?: AnalysisResult;
+      };
+
+      const prev = get().current;
+      const base = (prev?.messages ?? []).filter(m => m.localId !== localId);
+
+      set({
+        current: {
+          id: data.conversationId,
+          personId: data.personId,
+          title: data.title,
+          messages: [
+            ...base,
+            { ...data.message, role: 'user', localImages: optimistic.localImages },
+            {
+              role: 'assistant',
+              content: data.reply,
+              createdAt: new Date().toISOString(),
+              analysis: data.analysis,
+              /** 把这次的分析步骤存进消息，历史里也能回看 */
+              steps: get().steps.length > 0 ? [...get().steps] : undefined,
+            },
+          ],
+        },
+        steps: [],
+      });
+
+      void get().loadList(personId);
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : '发送失败', steps: [] });
+      const cur = get().current;
+      if (cur) {
+        set({ current: { ...cur, messages: cur.messages.filter(m => m.localId !== localId) } });
+      }
+    } finally {
+      set({ sending: false });
+    }
+  },
+
+  clearError: () => set({ error: '' }),
+}));

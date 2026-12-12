@@ -15,6 +15,7 @@ export interface StepEvent {
 export async function analyzeWithStream(
   files: File[],
   onStep: (e: StepEvent) => void,
+  personId?: string,
 ): Promise<AnalysisResult> {
   if (files.length === 0) {
     throw new Error('请至少选择一张截图');
@@ -30,7 +31,7 @@ export async function analyzeWithStream(
   const res = await authFetch('/api/analyze/stream', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ images }),
+    body: JSON.stringify({ images, personId }),
   });
   if (!res.ok) {
     let message = `请求失败（${res.status}）`;

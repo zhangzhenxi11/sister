@@ -20,7 +20,8 @@ interface AnalyzeState {
 
   addFiles: (incoming: File[]) => void;
   removeAt: (index: number) => void;
-  runAnalysis: () => Promise<void>;
+  /** personId：分析结果回写到该人物画像（可选） */
+  runAnalysis: (personId?: string) => Promise<void>;
   setResult: (r: AnalysisResult | null) => void;
 }
 
@@ -69,7 +70,7 @@ export const useAnalyzeStore = create<AnalyzeState>()((set, get) => ({
     }));
   },
 
-  runAnalysis: async () => {
+  runAnalysis: async (personId?: string) => {
     const { files, uploading } = get();
     if (files.length === 0 || uploading) return;
     set({ uploading: true, steps: [], error: '' });
@@ -80,11 +81,11 @@ export const useAnalyzeStore = create<AnalyzeState>()((set, get) => ({
           next.push(e);
           return { steps: next.sort((a, b) => a.step - b.step) };
         });
-      });
+      }, personId);
       // 分析完成后清除已上传文件（结果已包含对话内容），保留结果
       set({ result: data, files: [], previews: [] });
-    } catch (e: any) {
-      set({ error: e?.message || '网络异常，请稍后重试' });
+    } catch (e) {
+      set({ error: e instanceof Error ? e.message : '网络异常，请稍后重试' });
     } finally {
       set({ uploading: false });
     }

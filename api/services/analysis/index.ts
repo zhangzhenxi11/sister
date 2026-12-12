@@ -30,7 +30,14 @@ export const PIPELINE_STEPS = [
 ] as const;
 
 export type StepStatus = 'running' | 'done';
-export type OnStep = (step: number, name: string, status: StepStatus) => void;
+/**
+ * 步骤回调
+ * @param step 步骤序号 1-7
+ * @param name 步骤名
+ * @param status running | done
+ * @param detail 该步的中间结果摘要（done 时附带），用于前端展示"思考过程"
+ */
+export type OnStep = (step: number, name: string, status: StepStatus, detail?: string) => void;
 
 export async function analyzeScreenshots(
   images: string[],
@@ -39,8 +46,8 @@ export async function analyzeScreenshots(
   const start = Date.now();
   let usedMock = false;
   const degradedSteps: string[] = [];
-  const step = (n: number, status: StepStatus) =>
-    onStep?.(n, PIPELINE_STEPS[n - 1] || `步骤 ${n}`, status);
+  const step = (n: number, status: StepStatus, detail?: string) =>
+    onStep?.(n, PIPELINE_STEPS[n - 1] || `步骤 ${n}`, status, detail);
   const markMock = (n: number, m: boolean) => {
     if (m) degradedSteps.push(PIPELINE_STEPS[n - 1] || `步骤 ${n}`);
   };
@@ -50,7 +57,12 @@ export async function analyzeScreenshots(
   const parsed = await parseScreenshots(images);
   usedMock = usedMock || parsed.mock;
   markMock(1, parsed.mock);
-  step(1, 'done');
+  step(
+    1,
+    'done',
+    `从 ${images.length} 张截图中识别出 ${parsed.dialog.turns.length} 条消息` +
+    `（我方 ${parsed.dialog.userAlias} × 对方 ${parsed.dialog.rivalAlias}）`,
+  );
   console.log(`[analysis] dialog parsed: ${parsed.dialog.turns.length} turns from ${images.length} image(s) (mock=${parsed.mock})`);
 
   // 2. 人格侧写
@@ -58,7 +70,12 @@ export async function analyzeScreenshots(
   const profiled = await profileRival(parsed.dialog);
   usedMock = usedMock || profiled.mock;
   markMock(2, profiled.mock);
-  step(2, 'done');
+  step(
+    2,
+    'done',
+    `特质：${profiled.profile.traits.slice(0, 4).join('、') || '信息不足'}` +
+    `；防御等级 ${profiled.profile.defenseLevel}`,
+  );
   console.log(`[analysis] profile: defense=${profiled.profile.defenseLevel} (mock=${profiled.mock})`);
 
   // 3. 阶段判定
@@ -66,7 +83,7 @@ export async function analyzeScreenshots(
   const staged = await assessStage(parsed.dialog, profiled.profile);
   usedMock = usedMock || staged.mock;
   markMock(3, staged.mock);
-  step(3, 'done');
+  step(3, 'done', `判定为「${staged.stage}」${staged.stageReason ? `—— ${staged.stageReason}` : ''}`);
   console.log(`[analysis] stage: ${staged.stage} (mock=${staged.mock})`);
 
   // 4. IOI/IOD 识别（LLM 打标签，评分确定性计算）
@@ -74,7 +91,13 @@ export async function analyzeScreenshots(
   const signaled = await detectSignals(parsed.dialog);
   usedMock = usedMock || signaled.mock;
   markMock(4, signaled.mock);
-  step(4, 'done');
+  step(
+    4,
+    'done',
+    `IOI ${signaled.summary.ioi.length} 条 / IOD ${signaled.summary.iod.length} 条` +
+    `，净评分 ${signaled.summary.netScore >= 0 ? '+' : ''}${signaled.summary.netScore}` +
+    `，连续冷淡 ${signaled.summary.iodStreak} 轮`,
+  );
   console.log(`[analysis] signals: net=${signaled.summary.netScore} streak=${signaled.summary.iodStreak} (mock=${signaled.mock})`);
 
   // 5. 策略决策（规则引擎，确定性）
@@ -84,7 +107,7 @@ export async function analyzeScreenshots(
     profile: profiled.profile,
     summary: signaled.summary,
   });
-  step(5, 'done');
+  step(5, 'done', `命中规则 ${decision.ruleId} → ${decision.strategyLabel}`);
   console.log(`[analysis] decision: ${decision.strategyLabel} via rule ${decision.ruleId}`);
 
   // 6-7. 九术匹配 + 话术生成
@@ -100,9 +123,9 @@ export async function analyzeScreenshots(
   usedMock = usedMock || replies.mock;
   markMock(6, replies.mock);
   markMock(7, replies.mock);
-  step(6, 'done');
+  step(6, 'done', `匹配到 ${replies.tactics.length} 条九术依据`);
   step(7, 'running');
-  step(7, 'done');
+  step(7, 'done', `生成 ${replies.suggestions.length} 条候选话术`);
 
   return {
     id: uuidv4(),

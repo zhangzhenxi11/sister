@@ -1,10 +1,9 @@
 import { NavLink } from 'react-router-dom';
-import { Home, MessageCircle, ScanLine, Brain, User } from 'lucide-react';
+import { Home, MessageCircle, Brain, User } from 'lucide-react';
 
 const TABS = [
   { to: '/', label: '首页', icon: Home, end: true },
-  { to: '/chat', label: '聊天', icon: MessageCircle },
-  { to: '/analyze', label: '分析', icon: ScanLine },
+  { to: '/chat', label: '顾问', icon: MessageCircle },
   { to: '/learn', label: '学习', icon: Brain },
   { to: '/profile', label: '我的', icon: User },
 ];
@@ -12,7 +11,7 @@ const TABS = [
 export default function BottomNav() {
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur border-t border-gray-100 safe-area-bottom">
-      <div className="max-w-md mx-auto grid grid-cols-5">
+      <div className="max-w-md mx-auto grid grid-cols-4">
         {TABS.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}

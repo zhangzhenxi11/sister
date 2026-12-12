@@ -13,9 +13,11 @@
  */
 import express, { type Request, type Response, type NextFunction } from 'express';
 import multer from 'multer';
-import { v4 as uuidv4 } from 'uuid';
 import { analyzeScreenshots } from '../services/analysis/index.js';
-import { listRules } from '../services/rules/engine.js';
+import { decideStrategy } from '../services/analysis/strategy.js';
+import { analyzeCoverage, evaluateAll, listRules, type RuleFacts } from '../services/rules/engine.js';
+import { personRepo } from '../services/personRepo.js';
+import { errorMessage } from '../services/errors.js';
 import { optionalAuth } from '../middleware/auth.js';
 import {
   addAnalysis,
@@ -25,9 +27,12 @@ import {
   getAnalysisById,
   getFeedback,
 } from '../data/store.js';
-import type { AnalysisFeedback } from '../services/analysis/types.js';
+import type { AnalysisFeedback, AnalysisResult, RivalProfile } from '../services/analysis/types.js';
 
 const router = express.Router();
+
+/** 关系阶段枚举（与 analysis/types.ts 的 RelationshipStage 保持一致） */
+const STAGES = ['陌生', '破冰', '熟悉', '升温', '暧昧', '确立'];
 
 router.use(optionalAuth);
 
@@ -45,18 +50,44 @@ const upload = multer({
   },
 });
 
+/**
+ * 分析完成后把画像回写到人物档案。
+ *
+ * 分析页可以带 personId 上传，这样识别出的阶段、侧写、信号
+ * 会更新到对应的人身上（而不是只躺在分析记录里）。
+ */
+async function applyToPerson(req: Request, result: AnalysisResult): Promise<void> {
+  const personId = typeof req.body?.personId === 'string' ? req.body.personId : '';
+  const userId = req.user?.uid ?? 'anonymous';
+  if (!personId) return;
+  try {
+    await personRepo.applyProfile(userId, personId, {
+      profile: result.profile,
+      stage: result.stage,
+      stageReason: result.stageReason,
+      signals: result.signals,
+      lastStrategyLabel: result.decision.strategyLabel,
+    });
+    console.log(`[analysis] 画像已回写到人物 ${personId}`);
+  } catch (error) {
+    // 回写失败不影响分析结果返回
+    console.error('[analysis] 画像回写失败:', errorMessage(error));
+  }
+}
+
 async function runAnalysis(images: string[], req: Request, res: Response): Promise<void> {
   try {
     const result = await analyzeScreenshots(images);
-    result.userId = (req as any).user?.uid ?? undefined;
+    result.userId = req.user?.uid ?? undefined;
     addAnalysis(result);
+    await applyToPerson(req, result);
 
     res.json({ success: true, data: result });
-  } catch (error: any) {
+  } catch (error) {
     console.error('Analyze error:', error);
     res.status(500).json({
       success: false,
-      error: error?.message || '分析失败，请稍后重试',
+      error: errorMessage(error, '分析失败，请稍后重试'),
     });
   }
 }
@@ -87,9 +118,9 @@ router.post('/', (req: Request, res: Response): void => {
 
 // multipart 包装：multer 错误（超限/类型不符）转为 400；支持多文件（字段名 file）
 router.post('/upload', (req: Request, res: Response, next: NextFunction): void => {
-  upload.array('file', MAX_UPLOAD_COUNT)(req, res, (err?: any) => {
+  upload.array('file', MAX_UPLOAD_COUNT)(req, res, (err?: unknown) => {
     if (err) {
-      res.status(400).json({ success: false, error: err?.message || '文件上传失败' });
+      res.status(400).json({ success: false, error: errorMessage(err, '文件上传失败') });
       return;
     }
     next();
@@ -131,12 +162,13 @@ router.post('/stream', (req: Request, res: Response): void => {
       const result = await analyzeScreenshots(images, (step, name, status) => {
         send('step', { step, name, status });
       });
-      result.userId = (req as any).user?.uid ?? undefined;
+      result.userId = req.user?.uid ?? undefined;
       addAnalysis(result);
+      await applyToPerson(req, result);
       send('done', result);
-    } catch (error: any) {
+    } catch (error) {
       console.error('Analyze stream error:', error);
-      send('error', { message: error?.message || '分析失败，请稍后重试' });
+      send('error', { message: errorMessage(error, '分析失败，请稍后重试') });
     } finally {
       res.end();
     }
@@ -160,6 +192,70 @@ router.get('/', (req: Request, res: Response): void => {
 
 router.get('/rules', (req: Request, res: Response): void => {
   res.json({ success: true, data: listRules() });
+});
+
+/**
+ * 规则覆盖率体检：枚举事实空间，报告哪些组合落到了默认规则。
+ * 用于发现规则库盲区（"真实场景没人管"）。
+ */
+router.get('/rules/coverage', (req: Request, res: Response): void => {
+  try {
+    res.json({ success: true, data: analyzeCoverage() });
+  } catch (error) {
+    console.error('Coverage error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '覆盖率分析失败') });
+  }
+});
+
+/**
+ * 规则仿真：给定一组事实值，跑规则引擎，返回决策 + 每条规则的评估轨迹。
+ * 与真实分析走同一套 decideStrategy / evaluateAll，保证所见即生产行为。
+ */
+router.post('/rules/simulate', (req: Request, res: Response): void => {
+  const { netScore, ioiScore, iodScore, iodStreak, stage, defenseLevel } = req.body || {};
+
+  const num = (v: unknown, fallback = 0): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
+
+  /** 防御等级收窄为 RivalProfile 要求的联合类型（非法值回落 medium） */
+  const asDefenseLevel = (v: unknown): RivalProfile['defenseLevel'] => {
+    if (v === 'low' || v === 'high') return v;
+    return 'medium';
+  };
+
+  const defense = asDefenseLevel(defenseLevel);
+  const facts: RuleFacts = {
+    netScore: num(netScore),
+    ioiScore: num(ioiScore),
+    iodScore: num(iodScore),
+    iodStreak: Math.max(0, Math.floor(num(iodStreak))),
+    stage: STAGES.includes(String(stage)) ? String(stage) : '破冰',
+    defenseLevel: defense,
+  };
+
+  // 复用生产决策器：profile/summary 仅作为事实载体，防御等级取事实值
+  const decision = decideStrategy({
+    stage: facts.stage,
+    profile: { traits: [], needs: [], defenseLevel: defense, communicationStyle: '', confidence: 1 },
+    summary: {
+      ioi: [],
+      iod: [],
+      ioiScore: facts.ioiScore,
+      iodScore: facts.iodScore,
+      netScore: facts.netScore,
+      iodStreak: facts.iodStreak,
+      assessment: '',
+    },
+  });
+
+  const { traces, firstMatchId } = evaluateAll(facts);
+
+  res.json({
+    success: true,
+    data: { facts, decision, traces, firstMatchId },
+  });
 });
 
 /**

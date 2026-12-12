@@ -1,393 +1,909 @@
+/**
+ * 情感顾问 Agent · /chat
+ *
+ * 对话与分析合一：
+ * - 发文字 = 聊天；发图（可多张）= 自动分析，出结构化卡片
+ * - 分析后可继续追问，模型记得上下文与该人物画像
+ * - 顶部有两组选择：跟谁聊（人物 tab）、用哪位导师的风格
+ * - 图片只用于当轮，不落库
+ */
 import { useState, useRef, useEffect } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Send, Plus, Trash2, Settings, Sparkles, User, Check, ChevronDown, Image, X } from 'lucide-react';
-import { useChatStore, type Message } from '@/stores/chatStore';
-import { useSettingsStore } from '@/stores/settingsStore';
-import { useLearnStore, type Persona } from '@/stores/learnStore';
-import { authFetch } from '@/stores/authStore';
+import { Link } from 'react-router-dom';
+import {
+  ArrowLeft, Send, Plus, Trash2, User, Image as ImageIcon, X,
+  Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown,
+} from 'lucide-react';
+import { useAgentStore, type AgentMessage, type StepProgress } from '@/stores/agentStore';
+import { usePersonStore, avatarClass, stageProgress, STAGE_ORDER, type Person } from '@/stores/personStore';
+import { useAuthStore } from '@/stores/authStore';
 import { compressImage, blobToBase64 } from '@/lib/imageCompress';
-import { v4 as uuidv4 } from 'uuid';
+import type { AnalysisResult } from '../../api/services/analysis/types';
 
-export default function Chat() {
-  const { id } = useParams();
-  const { conversations, currentConversationId, isLoading, addConversation, setCurrentConversation, addMessage, setLoading, deleteConversation } = useChatStore();
-  const { preferences } = useSettingsStore();
-  const { activePersonaId, personas, setActivePersona } = useLearnStore();
-  
-  const [input, setInput] = useState('');
-  const [useRag, setUseRag] = useState(true);
-  const [showPersonaSelector, setShowPersonaSelector] = useState(false);
-  const [selectedImage, setSelectedImage] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+const MAX_IMAGE_MB = 10;
+/** 一次最多几张截图（与分析页保持一致） */
+const MAX_IMAGES = 9;
+/** 人物少于等于这个数时平铺 tab，超过则收成下拉 */
+const TAB_LIMIT = 5;
 
-  const currentConversation = conversations.find(c => c.id === (id || currentConversationId));
+/** 情感导师（回复风格） */
+const TUTORS = [
+  { id: 'gentle', name: '温柔倾听', desc: '先共情再建议' },
+  { id: 'rational', name: '理性分析', desc: '看清结构再行动' },
+  { id: 'humorous', name: '幽默犀利', desc: '笑着把话说透' },
+  { id: 'direct', name: '直给答案', desc: '少废话，怎么办' },
+] as const;
 
-  useEffect(() => {
-    if (id && id !== currentConversationId) {
-      setCurrentConversation(id);
-    }
-  }, [id, currentConversationId, setCurrentConversation]);
+const STRATEGY_STYLES: Record<string, string> = {
+  advance: 'bg-emerald-100 text-emerald-700',
+  hold: 'bg-amber-100 text-amber-700',
+  retreat_unload: 'bg-rose-100 text-rose-700',
+  retreat_freeze: 'bg-red-100 text-red-700',
+};
 
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [currentConversation?.messages]);
+/* ---------------- 分析结果卡片 ---------------- */
+function AnalysisCard({ data }: { data: AnalysisResult }) {
+  const badge = STRATEGY_STYLES[data.decision.strategy] || STRATEGY_STYLES.hold;
+  return (
+    <div className="mt-2 space-y-2.5">
+      {/* 阶段 + 策略 */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full">
+          {data.stage}
+        </span>
+        <span className={`text-[10px] px-2 py-0.5 rounded-full ${badge}`}>
+          {data.decision.strategyLabel}
+        </span>
+        <span className="text-[10px] text-gray-400">
+          净评分 {data.signals.netScore >= 0 ? '+' : ''}{data.signals.netScore}
+        </span>
+        {data.dialog.sourceImageCount > 0 && (
+          <span className="text-[10px] text-gray-400">{data.dialog.sourceImageCount} 张截图</span>
+        )}
+      </div>
 
-  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    console.log('handleImageSelect called, file:', file);
-    if (file) {
-      if (!file.type.startsWith('image/')) {
-        alert('请选择图片文件');
-        return;
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        alert('图片大小不能超过10MB');
-        return;
-      }
-      console.log('Setting selectedImage:', file.name, file.size, file.type);
-      setSelectedImage(file);
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        console.log('FileReader loaded, preview set');
-        setImagePreview(e.target?.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
+      {/* 侧写 */}
+      {data.profile.traits.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {data.profile.traits.map(t => (
+            <span key={t} className="text-[10px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{t}</span>
+          ))}
+        </div>
+      )}
 
-  const handleRemoveImage = () => {
-    setSelectedImage(null);
-    setImagePreview(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  };
+      {/* 策略动作 */}
+      <p className="text-xs text-gray-700 bg-indigo-50/60 rounded-lg px-2.5 py-1.5 leading-relaxed">
+        {data.decision.action}
+      </p>
 
-  const handleSend = async () => {
-    if ((!input.trim() && !selectedImage) || isLoading) return;
+      {/* 话术 */}
+      {data.suggestions.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[10px] text-gray-400">可以这样回</p>
+          {data.suggestions.map((s, i) => (
+            <div key={i} className="bg-emerald-50/70 rounded-lg px-2.5 py-2">
+              <p className="text-xs text-gray-800 leading-relaxed">{s.text}</p>
+              {s.risk && <p className="text-[10px] text-amber-600 mt-0.5">风险：{s.risk}</p>}
+            </div>
+          ))}
+        </div>
+      )}
 
-    const imageToSend = selectedImage;
-    const textToSend = input;
+      {/* 降级提示 */}
+      {data.metadata.mock && (
+        <p className="text-[10px] text-amber-600">
+          部分环节调用模型失败{data.metadata.degradedSteps?.length ? `（${data.metadata.degradedSteps.join('、')}）` : ''}，其余为真实分析
+        </p>
+      )}
+    </div>
+  );
+}
 
-    let conversationId = currentConversation?.id;
+/* ---------------- 思考过程面板 ---------------- */
+function ThinkingPanel({ steps }: { steps: StepProgress[] }) {
+  if (steps.length === 0) {
+    return (
+      <div className="flex items-center gap-2 px-1 py-2">
+        <Loader2 className="w-4 h-4 animate-spin text-indigo-500" />
+        <span className="text-xs text-gray-500">正在准备…</span>
+      </div>
+    );
+  }
 
-    if (!conversationId) {
-      const newConversation = {
-        id: uuidv4(),
-        title: textToSend.slice(0, 30) || '图片对话',
-        messages: [],
-        createdAt: new Date(),
-      };
-      addConversation(newConversation);
-      conversationId = newConversation.id;
-    }
-
-    const userMessage: Message = {
-      id: uuidv4(),
-      role: 'user',
-      content: textToSend,
-      timestamp: new Date(),
-      imageUrl: imagePreview || undefined,
-    };
-
-    addMessage(conversationId!, userMessage);
-    setInput('');
-    setSelectedImage(null);
-    setImagePreview(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
-    setLoading(true);
-
-    try {
-      let imageBase64 = null;
-      if (imageToSend) {
-        console.log('Compressing image:', imageToSend.name, imageToSend.size, imageToSend.type);
-        const compressed = await compressImage(imageToSend);
-        const base64 = await blobToBase64(compressed);
-        // 保持 data URI 形式：后端识图逻辑按 data: 前缀走 OCR 路径
-        imageBase64 = `data:image/jpeg;base64,${base64}`;
-        console.log('Compressed size:', compressed.size);
-      } else {
-        console.log('No image to upload');
-      }
-
-      const response = await authFetch('/api/chat/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: textToSend,
-          conversationId,
-          personaId: activePersonaId,
-          useRag,
-          image: imageBase64,
-        }),
-      });
-
-      const data = await response.json();
-      
-      if (data.success) {
-        const aiMessage: Message = {
-          id: uuidv4(),
-          role: 'assistant',
-          content: data.data.response,
-          timestamp: new Date(),
-        };
-        addMessage(conversationId!, aiMessage);
-      } else {
-        const errorMessage: Message = {
-          id: uuidv4(),
-          role: 'assistant',
-          content: '抱歉，我现在无法回复。请稍后再试。',
-          timestamp: new Date(),
-        };
-        addMessage(conversationId!, errorMessage);
-      }
-    } catch (error) {
-      const errorMessage: Message = {
-        id: uuidv4(),
-        role: 'assistant',
-        content: '网络错误，请检查连接后重试。',
-        timestamp: new Date(),
-      };
-      addMessage(conversationId!, errorMessage);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleNewChat = () => {
-    setCurrentConversation(null);
-  };
-
-  const activePersona = personas.find(p => p.id === activePersonaId);
+  const doneCount = steps.filter(s => s.status === 'done').length;
+  const current = steps.find(s => s.status === 'running');
 
   return (
-    <div className="h-screen flex flex-col bg-gradient-to-br from-slate-100 to-slate-50">
-      <header className="bg-white shadow-sm px-4 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Link to="/" className="p-2 hover:bg-gray-100 rounded-full">
-            <ArrowLeft className="w-5 h-5 text-gray-600" />
-          </Link>
-          <div>
-            <h1 className="font-semibold text-gray-800">AI聊天</h1>
-            {activePersona && (
-              <p className="text-xs text-indigo-700">人格: {activePersona.name}</p>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <button
-              onClick={() => setShowPersonaSelector(!showPersonaSelector)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${
-                activePersona 
-                  ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white' 
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              <User className="w-4 h-4" />
-              <span className="text-sm">{activePersona ? activePersona.name : '选择人格'}</span>
-              <ChevronDown className="w-4 h-4" />
-            </button>
-            
-            {showPersonaSelector && (
-              <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl shadow-lg border z-10 overflow-hidden">
-                <div className="p-2 border-b">
-                  <p className="text-xs text-gray-500 px-2">选择人格模板</p>
-                </div>
-                <div className="max-h-60 overflow-y-auto">
-                  <button
-                    onClick={() => {
-                      setActivePersona(null);
-                      setShowPersonaSelector(false);
-                    }}
-                    className={`w-full px-4 py-3 text-left flex items-center justify-between hover:bg-gray-50 ${
-                      !activePersona ? 'bg-indigo-50' : ''
-                    }`}
-                  >
-                    <span className="text-sm text-gray-700">默认AI</span>
-                    {!activePersona && <Check className="w-4 h-4 text-indigo-600" />}
-                  </button>
-                  {personas.map(persona => (
-                    <button
-                      key={persona.id}
-                      onClick={() => {
-                        setActivePersona(persona.id);
-                        setShowPersonaSelector(false);
-                      }}
-                      className={`w-full px-4 py-3 text-left flex items-center justify-between hover:bg-gray-50 ${
-                        activePersonaId === persona.id ? 'bg-indigo-50' : ''
-                      }`}
-                    >
-                      <div>
-                        <p className="text-sm font-medium text-gray-800">{persona.name}</p>
-                        <p className="text-xs text-gray-500 truncate">{persona.description?.slice(0, 20) || '自定义人格'}</p>
-                      </div>
-                      {activePersonaId === persona.id && <Check className="w-4 h-4 text-indigo-600" />}
-                    </button>
-                  ))}
-                </div>
-                <div className="p-2 border-t bg-gray-50">
-                  <Link 
-                    to="/learn" 
-                    onClick={() => setShowPersonaSelector(false)}
-                    className="block text-center text-xs text-indigo-600 hover:text-indigo-700 py-1"
-                  >
-                    去创建新人格
-                  </Link>
-                </div>
-              </div>
-            )}
-          </div>
-          
-          <button
-            onClick={() => setUseRag(!useRag)}
-            className={`p-2 rounded-full ${useRag ? 'bg-indigo-100 text-indigo-700' : 'hover:bg-gray-100 text-gray-600'}`}
-            title={useRag ? '已启用RAG学习' : '使用通用模式'}
-          >
-            <Sparkles className="w-5 h-5" />
-          </button>
-          <Link to="/chat" onClick={handleNewChat} className="p-2 hover:bg-gray-100 rounded-full">
-            <Plus className="w-5 h-5 text-gray-600" />
-          </Link>
-        </div>
-      </header>
+    <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
+      {/* 头部：总进度 */}
+      <div className="flex items-center gap-2 px-3 py-2 bg-indigo-50/60 border-b border-indigo-100">
+        <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 flex-shrink-0" />
+        <span className="text-xs font-medium text-indigo-700">
+          {current ? current.name : '收尾中'}
+        </span>
+        <span className="text-[10px] text-indigo-400 ml-auto tabular-nums">
+          {doneCount}/{steps.length}
+        </span>
+      </div>
 
-      <div className="flex-1 overflow-hidden flex">
-        {conversations.length > 0 && (
-          <div className="w-20 bg-white border-r overflow-y-auto">
-            {conversations.map(conv => (
-              <div
-                key={conv.id}
-                onClick={() => setCurrentConversation(conv.id)}
-                className={`p-3 border-b cursor-pointer hover:bg-gray-50 group relative ${conv.id === currentConversation?.id ? 'bg-indigo-50 border-l-4 border-l-indigo-600' : ''}`}
-              >
-                <div className="text-xs text-gray-600 truncate pr-6">{conv.title || '新对话'}</div>
-                <div className="text-xs text-gray-400">{conv.messages.length} 条</div>
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (confirm('确定删除这个聊天记录吗？')) {
-                      deleteConversation(conv.id);
-                    }
-                  }}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+      {/* 步骤列表 */}
+      <div className="px-3 py-2 space-y-2">
+        {steps.map((s, i) => (
+          <div key={s.step} className="flex gap-2">
+            {/* 状态点 */}
+            <div className="flex flex-col items-center flex-shrink-0 pt-0.5">
+              {s.status === 'done' ? (
+                <Check className="w-3.5 h-3.5 text-emerald-500" />
+              ) : (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />
+              )}
+              {i < steps.length - 1 && <div className="w-px flex-1 bg-gray-100 my-1" />}
+            </div>
+            {/* 内容 */}
+            <div className="min-w-0 flex-1 pb-0.5">
+              <p className={`text-[11px] ${s.status === 'done' ? 'text-gray-700' : 'text-indigo-700 font-medium'}`}>
+                {s.step}. {s.name}
+              </p>
+              {s.detail && (
+                <p className="text-[10px] text-gray-400 leading-relaxed mt-0.5">{s.detail}</p>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 头像 ---------------- */
+function Avatar({ person, size = 'md' }: { person: Person; size?: 'sm' | 'md' | 'lg' }) {
+  const cls = size === 'sm' ? 'w-8 h-8 text-xs' : size === 'lg' ? 'w-14 h-14 text-lg' : 'w-10 h-10 text-sm';
+  return (
+    <div className={`${cls} rounded-full bg-gradient-to-br ${avatarClass(person.colorIndex)} flex items-center justify-center text-white font-medium flex-shrink-0`}>
+      {person.avatarText}
+    </div>
+  );
+}
+
+/* ---------------- 画像卡片 ---------------- */
+function ProfileCard({ person, onEdit }: { person: Person; onEdit: () => void }) {
+  const progress = stageProgress(person.stage);
+  const { profile, signals } = person;
+
+  return (
+    <div className="bg-white rounded-2xl p-4 shadow-sm space-y-3.5">
+      <div className="flex items-center gap-3">
+        <Avatar person={person} size="lg" />
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5">
+            <h2 className="font-semibold text-gray-800 truncate">{person.name}</h2>
+            <button onClick={onEdit} className="text-gray-300 hover:text-indigo-600 flex-shrink-0">
+              <Pencil className="w-3 h-3" />
+            </button>
+          </div>
+          <p className="text-xs text-gray-500 truncate">{person.note || '暂无备注'}</p>
+        </div>
+        <div className="text-right flex-shrink-0">
+          <p className="text-[10px] text-gray-400">对话</p>
+          <p className="text-sm font-semibold text-gray-700 tabular-nums">{person.messageCount}</p>
+        </div>
+      </div>
+
+      {/* 关系阶段进度 */}
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <span className="text-[11px] text-gray-500">关系阶段</span>
+          <span className="text-xs font-medium text-indigo-700">{person.stage}</span>
+        </div>
+        <div className="flex gap-1">
+          {STAGE_ORDER.map((s, i) => (
+            <div
+              key={s}
+              className={`flex-1 h-1.5 rounded-full ${i <= progress ? 'bg-indigo-500' : 'bg-gray-100'}`}
+              title={s}
+            />
+          ))}
+        </div>
+        {person.stageReason && (
+          <p className="text-[10px] text-gray-400 mt-1.5 leading-relaxed">{person.stageReason}</p>
+        )}
+      </div>
+
+      {/* 侧写 */}
+      {profile ? (
+        <div className="space-y-2">
+          <div>
+            <p className="text-[11px] text-gray-500 mb-1">性格特质</p>
+            <div className="flex flex-wrap gap-1">
+              {profile.traits.map(t => (
+                <span key={t} className="text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full">{t}</span>
+              ))}
+              <span className="text-[10px] bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full">
+                防御{profile.defenseLevel === 'high' ? '高' : profile.defenseLevel === 'low' ? '低' : '中'}
+              </span>
+            </div>
+          </div>
+          {profile.needs.length > 0 && (
+            <div>
+              <p className="text-[11px] text-gray-500 mb-1">核心需求</p>
+              <div className="flex flex-wrap gap-1">
+                {profile.needs.map(n => (
+                  <span key={n} className="text-[10px] bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">{n}</span>
+                ))}
               </div>
+            </div>
+          )}
+          {profile.communicationStyle && (
+            <p className="text-[11px] text-gray-500 leading-relaxed">
+              <span className="text-gray-400">沟通风格：</span>{profile.communicationStyle}
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="text-[11px] text-gray-400 bg-gray-50 rounded-lg px-3 py-2 leading-relaxed">
+          还没有画像。在「截图分析」里分析你跟 TA 的聊天并选择此人，画像会自动出现在这里。
+        </p>
+      )}
+
+      {/* 信号 */}
+      {signals && (
+        <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
+          <span className="text-[10px] text-gray-400">净评分</span>
+          <span className={`text-xs font-semibold tabular-nums ${signals.netScore >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+            {signals.netScore >= 0 ? '+' : ''}{signals.netScore}
+          </span>
+          {signals.iodStreak > 0 && (
+            <span className="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded">
+              连续冷淡 {signals.iodStreak} 轮
+            </span>
+          )}
+          {person.lastStrategyLabel && (
+            <span className="text-[10px] text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded ml-auto">
+              {person.lastStrategyLabel}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- 气泡 ---------------- */
+function Bubble({ msg, person }: { msg: AgentMessage; person: Person | null }) {
+  const isUser = msg.role === 'user';
+  const imgs = msg.localImages ?? [];
+  const hasAnalysis = Boolean(msg.analysis);
+
+  return (
+    <div className={`flex gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}>
+      {!isUser && person && <Avatar person={person} size="sm" />}
+      <div
+        className={`${hasAnalysis ? 'max-w-[88%]' : 'max-w-[75%]'} rounded-2xl px-3.5 py-2.5 ${
+          isUser ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white' : 'bg-white text-gray-800 shadow-sm'
+        }`}
+      >
+        {/* 多图预览 */}
+        {imgs.length > 0 && (
+          <div className={`grid gap-1.5 mb-2 ${imgs.length === 1 ? 'grid-cols-1' : imgs.length <= 4 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            {imgs.map((src, i) => (
+              <img
+                key={i}
+                src={src}
+                alt={`截图 ${i + 1}`}
+                className="w-full max-h-40 rounded-lg object-cover bg-black/5"
+              />
             ))}
           </div>
         )}
 
-        <div className="flex-1 flex flex-col">
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
-            {!currentConversation?.messages.length && (
-              <div className="text-center py-12">
-                <div className="w-16 h-16 bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <Sparkles className="w-8 h-8 text-white" />
-                </div>
-                <h3 className="text-lg font-semibold text-gray-800 mb-2">开始聊天</h3>
-                <p className="text-gray-500 text-sm max-w-xs mx-auto">
-                  {useRag 
-                    ? '正在使用你的学习资料进行RAG增强回复'
-                    : '分享你的情感困惑，我来帮你分析和建议'}
-                </p>
-              </div>
-            )}
+        <p className="text-sm whitespace-pre-wrap leading-relaxed">{msg.content}</p>
 
-            {currentConversation?.messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                <div
-                  className={`max-w-[75%] rounded-2xl px-4 py-2 ${
-                    msg.role === 'user'
-                      ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white'
-                      : 'bg-white text-gray-800 shadow-md'
-                  }`}
-                >
-                  {msg.imageUrl && (
-                    <img
-                      src={msg.imageUrl}
-                      alt="上传的图片"
-                      className="max-w-full rounded-lg mb-2 cursor-pointer hover:opacity-90 transition-opacity"
-                      onClick={() => window.open(msg.imageUrl, '_blank')}
-                    />
-                  )}
-                  <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                  <p className={`text-xs mt-1 ${msg.role === 'user' ? 'text-indigo-100' : 'text-gray-400'}`}>
-                    {new Date(msg.timestamp).toLocaleTimeString()}
-                  </p>
-                </div>
-              </div>
-            ))}
+        {/* 结构化分析卡片 */}
+        {msg.analysis && <AnalysisCard data={msg.analysis} />}
 
-            {isLoading && (
-              <div className="flex justify-start">
-                <div className="bg-white rounded-2xl px-4 py-3 shadow-md">
-                  <div className="flex gap-1">
-                    <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
-                    <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
-                    <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+        {msg.createdAt && (
+          <p className={`text-[10px] mt-1 ${isUser ? 'text-indigo-200' : 'text-gray-400'}`}>
+            {new Date(msg.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+          </p>
+        )}
+
+        {/* 回看本次分析的思考过程 */}
+        {msg.steps && msg.steps.length > 0 && (
+          <details className="mt-2 pt-2 border-t border-gray-100">
+            <summary className="cursor-pointer text-[10px] text-gray-400 select-none">
+              查看分析过程（{msg.steps.length} 步）
+            </summary>
+            <div className="mt-2 space-y-1.5">
+              {msg.steps.map(s => (
+                <div key={s.step} className="flex gap-1.5">
+                  <span className="text-[10px] text-emerald-500 flex-shrink-0">✓</span>
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-gray-600">{s.name}</p>
+                    {s.detail && <p className="text-[10px] text-gray-400 leading-relaxed">{s.detail}</p>}
                   </div>
                 </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- 主页面 ---------------- */
+export default function Chat() {
+  const { token } = useAuthStore();
+  const {
+    persons, activePersonId, load: loadPersons, create: createPerson,
+    update: updatePerson, remove: removePerson, setActive,
+  } = usePersonStore();
+  const { current, sending, steps, error, loadList, startNew, send, clearError } = useAgentStore();
+
+  const [input, setInput] = useState('');
+  /** 待发送的多张图片 */
+  const [selectedImages, setSelectedImages] = useState<File[]>([]);
+  const [imagePreviews, setImagePreviews] = useState<string[]>([]);
+  const [tutorId, setTutorId] = useState<string>('gentle');
+  const [showTutorPicker, setShowTutorPicker] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [showNewPerson, setShowNewPerson] = useState(false);
+  const [showPersonPicker, setShowPersonPicker] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newNote, setNewNote] = useState('');
+  const [editPerson, setEditPerson] = useState<Person | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const activePerson = persons.find(p => p.id === activePersonId) ?? null;
+  const activeTutor = TUTORS.find(t => t.id === tutorId) ?? TUTORS[0];
+
+  // 首次加载人物
+  useEffect(() => {
+    void loadPersons();
+  }, [loadPersons]);
+
+  // 切换人物 → 重新加载该人物的会话并清空当前
+  useEffect(() => {
+    if (activePersonId) {
+      startNew();
+      void loadList(activePersonId);
+    }
+  }, [activePersonId, loadList, startNew]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [current?.messages.length, sending]);
+
+  /** 追加多张图片（校验大小、去重、限上限） */
+  const addImages = (files: File[]) => {
+    // 未超限、合法的图片
+    const valid = files.filter(f => {
+      if (!f.type.startsWith('image/')) return false;
+      if (f.size > MAX_IMAGE_MB * 1024 * 1024) {
+        alert(`「${f.name}」超过 ${MAX_IMAGE_MB}MB，已跳过`);
+        return false;
+      }
+      return true;
+    });
+    if (valid.length === 0) return;
+
+    // 关键：用当前 state 快照计算（不在 setState 更新函数里做副作用，
+    // 否则 React 严格模式下更新函数执行两次，预览会被追加重复）
+    const room = MAX_IMAGES - selectedImages.length;
+    if (room <= 0) {
+      alert(`最多 ${MAX_IMAGES} 张`);
+      return;
+    }
+    const accepted = valid.slice(0, room);
+    if (valid.length > room) alert(`最多 ${MAX_IMAGES} 张，已添加前 ${room} 张`);
+
+    setSelectedImages(prev => [...prev, ...accepted]);
+
+    // 预览异步生成，按索引对齐写回（与 selectedImages 一一对应）
+    const startIndex = selectedImages.length;
+    accepted.forEach((file, i) => {
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const url = ev.target?.result as string;
+        setImagePreviews(prev => {
+          const next = [...prev];
+          next[startIndex + i] = url;
+          return next;
+        });
+      };
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length > 0) addImages(files);
+    e.target.value = '';
+  };
+
+  const removeImageAt = (index: number) => {
+    setSelectedImages(prev => prev.filter((_, i) => i !== index));
+    setImagePreviews(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const clearImages = () => {
+    setSelectedImages([]);
+    setImagePreviews([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // 支持粘贴截图（可连续粘贴多张）
+  // paste 监听只绑定一次；用 ref 持有最新的 addImages，避免反复解绑重绑
+  const addImagesRef = useRef(addImages);
+  addImagesRef.current = addImages;
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const files = Array.from(e.clipboardData?.files || []).filter(f => f.type.startsWith('image/'));
+      if (files.length > 0) addImagesRef.current(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
+  const handleSend = async () => {
+    const text = input.trim();
+    if ((!text && selectedImages.length === 0) || sending || !activePersonId) return;
+
+    const files = [...selectedImages];
+    setInput('');
+    clearImages();
+
+    // 逐张压缩（顺序执行，控制内存峰值）
+    const imageData: string[] = [];
+    for (const file of files) {
+      try {
+        const compressed = await compressImage(file);
+        imageData.push(`data:image/jpeg;base64,${await blobToBase64(compressed)}`);
+      } catch {
+        console.error('图片压缩失败:', file.name);
+      }
+    }
+
+    await send({
+      text,
+      images: imageData.length > 0 ? imageData : undefined,
+      personId: activePersonId,
+      tutorId,
+    });
+  };
+
+  const handleCreatePerson = async () => {
+    if (!newName.trim()) return;
+    const p = await createPerson({ name: newName, note: newNote });
+    if (p) {
+      setShowNewPerson(false);
+      setNewName('');
+      setNewNote('');
+    }
+  };
+
+  /** 删除人物；不传则删当前选中的 */
+  const handleDeletePerson = async (target?: Person) => {
+    const victim = target ?? activePerson;
+    if (!victim) return;
+    if (!confirm(`删除「${victim.name}」？该人物的所有对话与画像都会一起删除。`)) return;
+    await removePerson(victim.id);
+    setShowProfile(false);
+    setShowPersonPicker(false);
+  };
+
+  const messages = current?.messages ?? [];
+
+  return (
+    <div className="h-screen flex flex-col bg-gradient-to-br from-slate-100 to-slate-50">
+      {/* 顶栏 */}
+      <header className="bg-white shadow-sm px-4 py-3 flex items-center gap-2 flex-shrink-0">
+        <Link to="/" className="p-2 hover:bg-gray-100 rounded-full flex-shrink-0">
+          <ArrowLeft className="w-5 h-5 text-gray-600" />
+        </Link>
+        <h1 className="font-semibold text-gray-800 flex-1 truncate">情感顾问</h1>
+        {activePerson && (
+          <button
+            onClick={() => setShowProfile(v => !v)}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs flex-shrink-0 ${
+              showProfile ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600'
+            }`}
+          >
+            <User className="w-3.5 h-3.5" />
+            画像
+          </button>
+        )}
+        <button
+          onClick={() => setShowNewPerson(true)}
+          className="p-2 hover:bg-gray-100 rounded-full flex-shrink-0"
+          title="添加人物"
+        >
+          <Plus className="w-5 h-5 text-gray-600" />
+        </button>
+      </header>
+
+      {/* 人物 tab + 导师选择 */}
+      <div className="bg-white border-b flex-shrink-0">
+        {persons.length === 0 ? null : persons.length <= TAB_LIMIT ? (
+          /* 人不多：直接平铺 tab */
+          <div className="flex gap-2 px-3 pt-2 pb-1 overflow-x-auto">
+            {persons.map(p => (
+              <div
+                key={p.id}
+                className={`flex items-center rounded-full flex-shrink-0 group transition-colors ${
+                  p.id === activePersonId ? 'bg-indigo-50 ring-1 ring-indigo-200' : 'hover:bg-gray-50'
+                }`}
+              >
+                <button
+                  onClick={() => setActive(p.id)}
+                  className="flex items-center gap-2 pl-1 pr-2 py-1"
+                >
+                  <Avatar person={p} size="sm" />
+                  <span className={`text-xs ${p.id === activePersonId ? 'text-indigo-700 font-medium' : 'text-gray-600'}`}>
+                    {p.name}
+                  </span>
+                </button>
+                {/* 悬停显示删除，避免误触 */}
+                <button
+                  onClick={() => void handleDeletePerson(p)}
+                  className="pr-1.5 text-gray-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                  title="删除此人"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+            <button
+              onClick={() => setShowNewPerson(true)}
+              className="flex items-center gap-1 px-3 py-1 rounded-full border border-dashed border-gray-300 text-gray-400 flex-shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="text-xs">添加</span>
+            </button>
+          </div>
+        ) : (
+          /* 人多了：收成下拉，避免 tab 挤成一排 */
+          <div className="px-3 pt-2 pb-1 flex items-center gap-2">
+            <button
+              onClick={() => setShowPersonPicker(v => !v)}
+              className="flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-indigo-50 ring-1 ring-indigo-200"
+            >
+              {activePerson && <Avatar person={activePerson} size="sm" />}
+              <span className="text-xs text-indigo-700 font-medium">
+                {activePerson?.name ?? '选择人物'}
+              </span>
+              <span className="text-[10px] text-indigo-400">共 {persons.length} 人</span>
+              <ChevronDown className="w-3.5 h-3.5 text-indigo-500" />
+            </button>
+            <button
+              onClick={() => setShowNewPerson(true)}
+              className="flex items-center gap-1 px-3 py-1 rounded-full border border-dashed border-gray-300 text-gray-400 flex-shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span className="text-xs">添加</span>
+            </button>
+          </div>
+        )}
+
+        {/* 人物下拉（人超过 TAB_LIMIT 时显示） */}
+        {showPersonPicker && (
+          <div className="px-3 pb-2">
+            <div className="bg-white rounded-xl border shadow-sm max-h-64 overflow-y-auto">
+              {persons.map(p => (
+                <div
+                  key={p.id}
+                  className={`flex items-center gap-2 px-3 py-2 border-b border-gray-50 last:border-0 ${
+                    p.id === activePersonId ? 'bg-indigo-50' : ''
+                  }`}
+                >
+                  <button
+                    onClick={() => { setActive(p.id); setShowPersonPicker(false); }}
+                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                  >
+                    <Avatar person={p} size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className={`text-xs truncate ${p.id === activePersonId ? 'text-indigo-700 font-medium' : 'text-gray-700'}`}>
+                        {p.name}
+                      </p>
+                      <p className="text-[10px] text-gray-400 truncate">
+                        {p.stage} · {p.messageCount} 条
+                      </p>
+                    </div>
+                    {p.id === activePersonId && <Check className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />}
+                  </button>
+                  <button
+                    onClick={() => void handleDeletePerson(p)}
+                    className="p-1 text-gray-300 hover:text-red-500 flex-shrink-0"
+                    title="删除"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 导师选择（回复风格） */}
+        <div className="px-3 pb-2 pt-1">
+          <div className="relative">
+            <button
+              onClick={() => setShowTutorPicker(v => !v)}
+              className="flex items-center gap-1.5 text-[11px] text-gray-500 hover:text-indigo-600"
+            >
+              <GraduationCap className="w-3.5 h-3.5" />
+              <span>导师：{activeTutor.name}</span>
+              <span className="text-gray-300">·</span>
+              <span className="text-gray-400">{activeTutor.desc}</span>
+            </button>
+
+            {showTutorPicker && (
+              <div className="absolute left-0 top-full mt-1.5 w-64 bg-white rounded-xl shadow-lg border z-30 overflow-hidden">
+                {TUTORS.map(t => (
+                  <button
+                    key={t.id}
+                    onClick={() => { setTutorId(t.id); setShowTutorPicker(false); }}
+                    className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-gray-50 ${
+                      tutorId === t.id ? 'bg-indigo-50' : ''
+                    }`}
+                  >
+                    <div>
+                      <p className="text-xs font-medium text-gray-800">{t.name}</p>
+                      <p className="text-[10px] text-gray-500">{t.desc}</p>
+                    </div>
+                    {tutorId === t.id && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                  </button>
+                ))}
               </div>
             )}
-            <div ref={messagesEndRef} />
           </div>
+        </div>
+      </div>
 
-          <div className="p-4 bg-white border-t">
-            {imagePreview && (
-              <div className="mb-2 relative inline-block">
-                <img src={imagePreview} alt="预览" className="max-h-24 rounded-lg" />
-                <button
-                  onClick={handleRemoveImage}
-                  className="absolute -top-2 -right-2 p-1 bg-red-500 text-white rounded-full hover:bg-red-600"
-                >
+      {/* 主体 */}
+      <div className="flex-1 overflow-hidden flex">
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {!activePerson ? (
+            /* 空态：还没有任何人物 */
+            <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
+              <div className="w-16 h-16 bg-gradient-to-br from-indigo-500 to-indigo-600 rounded-full flex items-center justify-center mb-4">
+                <Users className="w-8 h-8 text-white" />
+              </div>
+              <h3 className="text-base font-semibold text-gray-800 mb-2">先添加一个人</h3>
+              <p className="text-sm text-gray-500 max-w-xs leading-relaxed mb-5">
+                每个 tab 对应一个人。添加之后，你可以跟他/她单独聊，
+                TA 的性格画像和关系进度会随着聊天和分析慢慢积累。
+              </p>
+              <button
+                onClick={() => setShowNewPerson(true)}
+                className="px-5 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl text-sm font-medium"
+              >
+                添加人物
+              </button>
+              {!token && (
+                <p className="text-[11px] text-amber-600 mt-4">未登录，数据对所有人可见；登录后只属于你</p>
+              )}
+            </div>
+          ) : (
+            <>
+              {/* 消息区 */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                {messages.length === 0 && (
+                  <div className="text-center py-12 px-4">
+                    <Avatar person={activePerson} size="lg" />
+                    <h3 className="text-sm font-semibold text-gray-800 mt-3 mb-1">
+                      和 {activePerson.name} 的对话
+                    </h3>
+                    <p className="text-xs text-gray-500 max-w-xs mx-auto leading-relaxed">
+                      说说你们之间发生了什么，或者发一张聊天截图让我看看。
+                    </p>
+                  </div>
+                )}
+
+                {messages.map((m, i) => (
+                  <Bubble
+                    key={m.localId || `${m.role}-${i}-${m.createdAt ?? ''}`}
+                    msg={m}
+                    person={activePerson}
+                  />
+                ))}
+
+                {sending && (
+                  <div className="flex gap-2 justify-start">
+                    <Avatar person={activePerson} size="sm" />
+                    <div className="flex-1 max-w-[88%]">
+                      <ThinkingPanel steps={steps} />
+                    </div>
+                  </div>
+                )}
+
+                {error && (
+                  <div className="flex gap-2 bg-red-50 rounded-xl px-3 py-2">
+                    <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
+                    <div className="flex-1">
+                      <p className="text-xs text-red-700">{error}</p>
+                      <button onClick={clearError} className="text-[11px] text-red-400 mt-1 underline">知道了</button>
+                    </div>
+                  </div>
+                )}
+
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* 输入区 */}
+              <div className="bg-white border-t p-3 flex-shrink-0">
+                {imagePreviews.length > 0 && (
+                  <div className="mb-2">
+                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                      {imagePreviews.map((src, i) => (
+                        <div key={i} className="relative flex-shrink-0">
+                          <img src={src} alt={`预览 ${i + 1}`} className="h-20 w-20 object-cover rounded-lg" />
+                          <button
+                            onClick={() => removeImageAt(i)}
+                            className="absolute -top-1.5 -right-1.5 p-0.5 bg-red-500 text-white rounded-full"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-[10px] text-indigo-600 mt-1">
+                      已选 {imagePreviews.length} 张 · 发送后将自动分析这段聊天
+                    </p>
+                  </div>
+                )}
+                <div className="flex items-end gap-2">
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    accept="image/*"
+                    multiple
+                    onChange={handleImageSelect}
+                    className="hidden"
+                  />
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="p-2.5 bg-gray-100 hover:bg-gray-200 rounded-full text-gray-600 flex-shrink-0"
+                    title="发送截图（可多选）"
+                  >
+                    <ImageIcon className="w-5 h-5" />
+                  </button>
+                  <textarea
+                    value={input}
+                    onChange={e => setInput(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSend();
+                      }
+                    }}
+                    placeholder={`跟 ${activePerson.name} 有关的事…（发图则自动分析）`}
+                    className="flex-1 bg-gray-100 rounded-2xl px-4 py-2.5 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 max-h-32"
+                    rows={1}
+                  />
+                  <button
+                    onClick={() => void handleSend()}
+                    disabled={(!input.trim() && selectedImages.length === 0) || sending}
+                    className="p-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 rounded-full text-white disabled:opacity-40 flex-shrink-0"
+                  >
+                    {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* 画像侧栏（桌面常驻 / 移动端浮层） */}
+        {showProfile && activePerson && (
+          <>
+            <div className="absolute inset-0 bg-black/20 z-10 md:hidden" onClick={() => setShowProfile(false)} />
+            <aside className="absolute md:relative right-0 top-0 bottom-0 w-72 bg-slate-50 border-l z-20 overflow-y-auto p-3 space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-medium text-gray-500">人物画像</p>
+                <button onClick={() => setShowProfile(false)} className="text-gray-400 md:hidden">
                   <X className="w-4 h-4" />
                 </button>
               </div>
-            )}
-            <div className="flex items-end gap-2">
-              <input
-                type="file"
-                ref={fileInputRef}
-                accept="image/*"
-                onChange={handleImageSelect}
-                className="hidden"
-              />
+              <ProfileCard person={activePerson} onEdit={() => setEditPerson(activePerson)} />
               <button
-                onClick={() => fileInputRef.current?.click()}
-                className="p-3 bg-gray-100 hover:bg-gray-200 rounded-full text-gray-600"
-                title="上传图片"
+                onClick={() => void handleDeletePerson(activePerson)}
+                className="w-full flex items-center justify-center gap-1.5 py-2 text-xs text-red-500 bg-white rounded-xl"
               >
-                <Image className="w-5 h-5" />
+                <Trash2 className="w-3.5 h-3.5" /> 删除此人
               </button>
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSend();
-                  }
-                }}
-                placeholder="输入你的问题..."
-                className="flex-1 bg-gray-100 rounded-2xl px-4 py-3 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300"
-                rows={1}
+            </aside>
+          </>
+        )}
+      </div>
+
+      {/* 新建人物弹窗 */}
+      {showNewPerson && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-5 space-y-4">
+            <h3 className="font-semibold text-gray-800 flex items-center gap-2">
+              <Users className="w-4 h-4 text-indigo-600" /> 添加人物
+            </h3>
+            <div>
+              <label className="text-xs text-gray-600 block mb-1">称呼 *</label>
+              <input
+                value={newName}
+                onChange={e => setNewName(e.target.value)}
+                placeholder="如：小雨、公司的李"
+                maxLength={20}
+                className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
               />
+            </div>
+            <div>
+              <label className="text-xs text-gray-600 block mb-1">备注</label>
+              <input
+                value={newNote}
+                onChange={e => setNewNote(e.target.value)}
+                placeholder="怎么认识的、什么关系"
+                maxLength={60}
+                className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
               <button
-                onClick={handleSend}
-                disabled={!input.trim() && !selectedImage || isLoading}
-                className="p-3 bg-gradient-to-r from-indigo-600 to-indigo-700 rounded-full text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                onClick={() => { setShowNewPerson(false); setNewName(''); setNewNote(''); }}
+                className="flex-1 py-2.5 bg-gray-100 text-gray-600 rounded-xl text-sm"
               >
-                <Send className="w-5 h-5" />
+                取消
+              </button>
+              <button
+                onClick={() => void handleCreatePerson()}
+                disabled={!newName.trim()}
+                className="flex-1 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl text-sm disabled:opacity-40"
+              >
+                创建
               </button>
             </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {/* 编辑人物 */}
+      {editPerson && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl w-full max-w-sm p-5 space-y-4">
+            <h3 className="font-semibold text-gray-800">编辑人物</h3>
+            <div>
+              <label className="text-xs text-gray-600 block mb-1">称呼</label>
+              <input
+                defaultValue={editPerson.name}
+                onChange={e => setEditPerson({ ...editPerson, name: e.target.value })}
+                maxLength={20}
+                className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+              />
+            </div>
+            <div>
+              <label className="text-xs text-gray-600 block mb-1">备注</label>
+              <input
+                defaultValue={editPerson.note}
+                onChange={e => setEditPerson({ ...editPerson, note: e.target.value })}
+                maxLength={60}
+                className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button onClick={() => setEditPerson(null)} className="flex-1 py-2.5 bg-gray-100 text-gray-600 rounded-xl text-sm">
+                取消
+              </button>
+              <button
+                onClick={async () => {
+                  await updatePerson(editPerson.id, { name: editPerson.name, note: editPerson.note });
+                  setEditPerson(null);
+                }}
+                className="flex-1 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl text-sm"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
