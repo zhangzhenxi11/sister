@@ -1,16 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>观澜</title>
+
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <meta name="theme-color" content="#4f46e5" />
+    <meta name="description" content="记录每一段关系，看懂每一步进退" />
+
+    <!-- iOS：添加到主屏幕后以全屏运行 -->
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <!-- black-translucent 让内容延伸到状态栏下（配合 safe-area） -->
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="观澜" />
-    <title>观澜</title>
+
+    <!-- iOS 会把长串数字识别成电话，聊天内容里容易误触发 -->
+    <meta name="format-detection" content="telephone=no" />
+
     <script type="module">
       if (import.meta.hot?.on) {
         import.meta.hot.on('vite:error', (error) => {

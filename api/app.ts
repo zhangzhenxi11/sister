@@ -33,8 +33,19 @@ app.use(express.json({
 }))
 app.use(express.urlencoded({ extended: true, limit: '10mb' }))
 
+/**
+ * API 响应默认 JSON 类型。
+ *
+ * 注意：只对 /api 生效。早先无条件给所有响应设置 application/json，
+ * 导致静态资源（js/css/png/sw.js）MIME 类型全错：
+ *   - sw.js 被当成 JSON，浏览器拒绝注册 Service Worker
+ *   - 部分浏览器对错误 MIME 的 JS/CSS 会拒绝执行
+ * 静态文件由 express.static 依据扩展名自行设置，不要覆盖。
+ */
 app.use((req: Request, res: Response, next: NextFunction): void => {
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (req.path.startsWith('/api')) {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  }
   next();
 });
 

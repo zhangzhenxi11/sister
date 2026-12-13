@@ -4,13 +4,33 @@
 # app 容器同时托管前端静态资源与 /api，因此单条 reverse_proxy 即可。
 
 your-domain.com {
-	reverse_proxy app:3001
-
-	# 可选：压缩与缓存
 	encode zstd gzip
+
+	# Service Worker 绝不能被缓存：浏览器若缓存住旧 sw.js，
+	# 后续所有更新都不会生效。必须每次校验。
+	@sw path /sw.js
+	handle @sw {
+		header Cache-Control "no-cache, no-store, must-revalidate"
+		header Service-Worker-Allowed "/"
+		reverse_proxy app:3001
+	}
+
+	# manifest 保持短缓存，便于改名/换图标后及时生效
+	@manifest path /manifest.webmanifest
+	handle @manifest {
+		header Cache-Control "public, max-age=3600"
+		reverse_proxy app:3001
+	}
+
+	# 构建产物带内容 hash，可长期强缓存
 	@static path /assets/*
 	handle @static {
 		header Cache-Control "public, max-age=31536000, immutable"
+		reverse_proxy app:3001
+	}
+
+	# 其余（页面、API、图标）走默认
+	handle {
 		reverse_proxy app:3001
 	}
 }

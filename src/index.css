@@ -36,3 +36,19 @@ body {
 .safe-area-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+/* 刘海屏顶部安全区：避免状态栏盖住顶栏内容 */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* 左右安全区：横屏时避开圆角 */
+.safe-area-x {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* 聊天页输入区：贴合底部横条，且禁止 iOS 自动放大 */
+.chat-input-fix textarea {
+  font-size: 16px; /* iOS 上小于 16px 会触发聚焦缩放 */
+}

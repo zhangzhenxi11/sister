@@ -353,6 +353,7 @@ export default function Chat() {
   const [editPerson, setEditPerson] = useState<Person | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const activePerson = persons.find(p => p.id === activePersonId) ?? null;
   const activeTutor = TUTORS.find(t => t.id === tutorId) ?? TUTORS[0];
@@ -373,6 +374,31 @@ export default function Chat() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [current?.messages.length, sending]);
+
+  /**
+   * iOS 键盘弹出时可视区域会缩小，固定高度布局下输入框会被遮住。
+   * 用 visualViewport 把容器高度对齐到可视区，键盘收起后自动还原。
+   */
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const root = rootRef.current;
+    if (!root) return;
+
+    const sync = () => {
+      // 仅当键盘确实弹出（可视高度明显变小）时才压缩高度
+      const shrink = window.innerHeight - vv.height;
+      root.style.height = shrink > 80 ? `${vv.height}px` : '';
+    };
+
+    vv.addEventListener('resize', sync);
+    vv.addEventListener('scroll', sync);
+    return () => {
+      vv.removeEventListener('resize', sync);
+      vv.removeEventListener('scroll', sync);
+      if (root) root.style.height = '';
+    };
+  }, []);
 
   /** 追加多张图片（校验大小、去重、限上限） */
   const addImages = (files: File[]) => {
@@ -496,9 +522,9 @@ export default function Chat() {
   const messages = current?.messages ?? [];
 
   return (
-    <div className="h-screen flex flex-col bg-gradient-to-br from-slate-100 to-slate-50">
+    <div ref={rootRef} className="h-screen flex flex-col bg-gradient-to-br from-slate-100 to-slate-50">
       {/* 顶栏 */}
-      <header className="bg-white shadow-sm px-4 py-3 flex items-center gap-2 flex-shrink-0">
+      <header className="bg-white shadow-sm px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] flex items-center gap-2 flex-shrink-0">
         <Link to="/" className="p-2 hover:bg-gray-100 rounded-full flex-shrink-0">
           <ArrowLeft className="w-5 h-5 text-gray-600" />
         </Link>
@@ -732,7 +758,7 @@ export default function Chat() {
               </div>
 
               {/* 输入区 */}
-              <div className="bg-white border-t p-3 flex-shrink-0">
+              <div className="bg-white border-t p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] flex-shrink-0 chat-input-fix">
                 {imagePreviews.length > 0 && (
                   <div className="mb-2">
                     <div className="flex gap-1.5 overflow-x-auto pb-1">
