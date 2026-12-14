@@ -26,6 +26,9 @@ function getOpenAI() {
   return new OpenAI({
     apiKey: override.apiKey || process.env.OPENAI_API_KEY,
     baseURL: override.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+    // 识图是单次调用，超时可稍短，避免卡住整条分析链
+    timeout: Number(process.env.LLM_TIMEOUT_MS) || 90_000,
+    maxRetries: 1,
   });
 }
 

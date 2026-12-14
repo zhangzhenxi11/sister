@@ -81,10 +81,14 @@ async function unwrap<T>(res: Response): Promise<T> {
 /**
  * 消费 SSE 流，返回 done 事件的数据。
  * onEvent 用于逐步回调（分析进度）。
+ *
+ * idleTimeoutMs：多久没收到任何事件就判定卡死。分析链路较长，
+ * 但每一步都会推 step 事件，所以正常不会超过这个间隔。
  */
 async function consumeStream(
   body: ReadableStream<Uint8Array>,
   onEvent: (evt: { event: string; data: unknown }) => void,
+  idleTimeoutMs = 180_000,
 ): Promise<unknown> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -93,7 +97,18 @@ async function consumeStream(
   let failed: string | null = null;
 
   while (true) {
-    const { value, done: finished } = await reader.read();
+    // 读下一块数据；超过 idleTimeoutMs 没有任何事件即判卡死，并清理定时器
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('分析超时，请重试')), idleTimeoutMs);
+    });
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await Promise.race([reader.read(), timeout]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    const { value, done: finished } = chunk;
     if (finished) break;
     buffer += decoder.decode(value, { stream: true });
 

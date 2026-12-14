@@ -10,11 +10,22 @@ import { errorMessage } from '../errors.js';
 
 export const MOCK_MODE = process.env.MOCK_LLM === 'true';
 
+/**
+ * 单次 LLM 请求超时（毫秒）。
+ *
+ * 不设超时时，模型服务偶发挂起会让整个分析流程无限等待：
+ * 前端 SSE 连接一直挂着，用户看到的就是"卡在分析图片"。
+ * 分析是长链路（识图 → 侧写 → 阶段 → 信号 → 话术），单步 90s 足够。
+ */
+const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 90_000;
+
 function getOpenAI(): OpenAI {
   const override = getLlmOverride();
   return new OpenAI({
     apiKey: override.apiKey || process.env.OPENAI_API_KEY,
     baseURL: override.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+    timeout: LLM_TIMEOUT_MS,
+    maxRetries: 1,
   });
 }
 
@@ -124,17 +135,27 @@ export async function visionJSON<T>(opts: VisionJSONOptions<T>): Promise<JSONCal
       temperature: opts.temperature ?? 0.2,
       max_tokens: opts.maxTokens ?? 2000,
     });
-    const content = response.choices[0]?.message?.content || '';
-    const parsed = extractJson(content);
+    const msg = response.choices[0]?.message as unknown as Record<string, unknown> | undefined;
+    const content = typeof msg?.content === 'string' ? msg.content : '';
+    // 推理模型（DeepSeek-R1 等）可能只在 reasoning_content 中输出
+    const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
+    const parsed = extractJson(content) ?? (reasoning ? extractJson(reasoning) : null);
     if (parsed === null) {
+      const finishReason = response.choices[0]?.finish_reason;
+      // 与 chatJSON 一致：输出被截断时加倍 maxTokens 重试，避免直接降级到 OCR
+      if (finishReason === 'length') {
+        const current = opts.maxTokens ?? 2000;
+        if (current < 8000) {
+          const bumped = Math.min(current * 2, 8000);
+          console.warn(`[${opts.label}] 输出截断（finish_reason=length），加倍重试 maxTokens ${current} -> ${bumped}`);
+          return visionJSON({ ...opts, maxTokens: bumped });
+        }
+      }
       console.error(
-        `[${opts.label}] 视觉调用未返回合法 JSON（finish_reason=${response.choices[0]?.finish_reason}）:`,
-        `"${content.slice(0, 300)}"`,
+        `[${opts.label}] 视觉调用未返回合法 JSON（finish_reason=${finishReason}）:`,
+        `content="${content.slice(0, 300)}" reasoning="${reasoning.slice(0, 200)}"`,
       );
       throw new Error('LLM 未返回合法 JSON');
-    }
-    if (response.choices[0]?.finish_reason === 'length') {
-      console.warn(`[${opts.label}] 输出被 max_tokens 截断（maxTokens=${opts.maxTokens}）`);
     }
     return { data: parsed as T, mock: false };
   } catch (error) {
