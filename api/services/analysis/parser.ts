@@ -82,6 +82,9 @@ async function visionParse(
 ): Promise<{ dialog: ParsedDialog; mock: boolean } | null> {
   // visionJSON 一次只带一张图，多图时逐张识别后合并，避免超出上下文
   const perImage: string[] = [];
+  /** 视觉识别失败、已用 OCR 补上的张数 */
+  let ocrFallbackCount = 0;
+
   for (let i = 0; i < imagesBase64.length; i++) {
     const { data, mock } = await visionJSON<Record<string, unknown>>({
       label: `analysis/vision ${i + 1}/${imagesBase64.length}`,
@@ -106,9 +109,22 @@ async function visionParse(
       maxTokens: 3000,
       mock: null,
     });
+
+    // 某一张失败（内容审核拦截 / 截断 / 超时等）：单独用 OCR 补这一张，
+    // 不再让整批都放弃视觉结果回落到 OCR。
     if (mock || !data) {
-      return null; // 任何一张失败就整体回落到 OCR，避免半残结果
+      ocrFallbackCount++;
+      let text = '';
+      try {
+        text = await ocrImage(imagesBase64[i]);
+      } catch (error) {
+        console.error(`[analysis] vision image ${i + 1} 失败且 OCR 兜底也失败:`, errorMessage(error));
+      }
+      perImage.push(`【截图 ${i + 1}】OCR 识别结果：\n${text || '（未能识别该截图）'}`);
+      console.warn(`[analysis] vision image ${i + 1}/${imagesBase64.length}: 视觉失败，已用 OCR 补位（${text.length} 字）`);
+      continue;
     }
+
     const turns = Array.isArray(data.turns)
       ? data.turns.map(normalizeTurn).filter(t => t.text)
       : [];
@@ -117,6 +133,12 @@ async function visionParse(
       turns.map(t => `[${t.speaker}] ${t.text}${t.timeHint ? ` (${t.timeHint})` : ''}`).join('\n'),
     );
     console.log(`[analysis] vision image ${i + 1}/${imagesBase64.length}: ${turns.length} turns`);
+  }
+
+  // 全部都是 OCR 补位的：不必再让 LLM 合并，直接交给外层 OCR 结构化
+  if (ocrFallbackCount >= imagesBase64.length) {
+    console.warn('[analysis] 所有截图视觉识别均失败，整体回落到 OCR 结构化');
+    return null;
   }
 
   const combined = perImage.join('\n\n');

@@ -33,6 +33,53 @@ export function getModel(): string {
   return getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
 }
 
+/**
+ * 是否为推理模型（思考过程会占用输出 token 预算）。
+ *
+ * 这类模型的 content 常常为空、JSON 只在 reasoning 里，或思考耗光
+ * max_tokens 导致 content 被截断。此时不能按普通模型的小预算试探，
+ * 必须起手就给足，否则会在 1500 → 3000 → 6000 → 8000 反复截断重试，
+ * 每次都白等一轮（实测一次识图因此要 2-3 分钟）。
+ *
+ * 判断依据有两层：
+ *  1) 模型名关键词（覆盖已知的推理模型）
+ *  2) 运行时观测：一旦某次响应带 reasoning_content，就记住它并按推理模型对待
+ *     —— 很多新版模型（如 MiniMax-M2.7）不在关键词表里，但同样是推理模型。
+ */
+const reasoningModelCache = new Set<string>();
+
+function isReasoningModel(model: string): boolean {
+  if (reasoningModelCache.has(model)) return true;
+  return /deepseek-r1|deepseek-reasoner|o1|o3|reasoner|thinking|-r1\b|minimax-m2/i.test(model);
+}
+
+/** 记录：本次响应带 reasoning_content，说明该模型是推理模型 */
+function markReasoningModel(model: string): void {
+  if (reasoningModelCache.has(model)) return;
+  reasoningModelCache.add(model);
+  console.log(`[llm] 检测到推理模型「${model}」，后续请求将直接给足 maxTokens`);
+}
+
+/** 普通模型与推理模型的起始 maxTokens */
+const DEFAULT_MAX_TOKENS = 1500;
+const REASONING_MAX_TOKENS = 8000;
+
+/**
+ * 起始 maxTokens：推理模型直接给足，普通模型用小预算试探
+ * （小预算对普通模型够用，能省 token）。
+ */
+function initialMaxTokens(model: string, requested: number | undefined): number {
+  if (isReasoningModel(model)) {
+    return Math.max(requested ?? 0, REASONING_MAX_TOKENS);
+  }
+  return requested ?? DEFAULT_MAX_TOKENS;
+}
+
+/** 截断重试的上限：推理模型可再放大一档，普通模型按原上限 */
+function maxTokenCeiling(model: string): number {
+  return isReasoningModel(model) ? 16000 : 8000;
+}
+
 function extractJson(text: string): unknown | null {
   const match = text.match(/\{[\s\S]*\}/);
   if (!match) return null;
@@ -65,29 +112,32 @@ export async function chatJSON<T>(opts: JSONCallOptions<T>): Promise<JSONCallRes
     return { data: opts.mock, mock: true };
   }
   try {
+    const model = getModel();
     const openai = getOpenAI();
+    const maxTokens = initialMaxTokens(model, opts.maxTokens);
     const response = await openai.chat.completions.create({
-      model: getModel(),
+      model,
       messages: [
         { role: 'system', content: opts.system },
         { role: 'user', content: opts.user },
       ],
       temperature: opts.temperature ?? 0.3,
-      max_tokens: opts.maxTokens ?? 1500,
+      max_tokens: maxTokens,
     });
     const msg = response.choices[0]?.message as unknown as Record<string, unknown> | undefined;
     const content = typeof msg?.content === 'string' ? msg.content : '';
     // 推理模型（DeepSeek-R1 等）可能只在 reasoning_content 中输出
     const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
+    if (reasoning) markReasoningModel(model);
     const parsed = extractJson(content) ?? (reasoning ? extractJson(reasoning) : null);
     if (parsed === null) {
       const finishReason = response.choices[0]?.finish_reason;
-      // 输出被截断（推理模型思考耗光预算）：加倍 maxTokens 重试一次（上限 8000）
+      // 输出被截断（推理模型思考耗光预算）：加倍 maxTokens 重试（上限见 maxTokenCeiling）
       if (finishReason === 'length') {
-        const current = opts.maxTokens ?? 1500;
-        if (current < 8000) {
-          const bumped = Math.min(current * 2, 8000);
-          console.warn(`[${opts.label}] 输出截断（finish_reason=length），加倍重试 maxTokens ${current} -> ${bumped}`);
+        const ceiling = maxTokenCeiling(getModel());
+        if (maxTokens < ceiling) {
+          const bumped = Math.min(maxTokens * 2, ceiling);
+          console.warn(`[${opts.label}] 输出截断（finish_reason=length），加倍重试 maxTokens ${maxTokens} -> ${bumped}`);
           return chatJSON({ ...opts, maxTokens: bumped });
         }
       }
@@ -119,9 +169,11 @@ export async function visionJSON<T>(opts: VisionJSONOptions<T>): Promise<JSONCal
     return { data: opts.mock, mock: true };
   }
   try {
+    const model = getModel();
     const openai = getOpenAI();
+    const maxTokens = initialMaxTokens(model, opts.maxTokens);
     const response = await openai.chat.completions.create({
-      model: getModel(),
+      model,
       messages: [
         { role: 'system', content: opts.system },
         {
@@ -133,21 +185,22 @@ export async function visionJSON<T>(opts: VisionJSONOptions<T>): Promise<JSONCal
         },
       ],
       temperature: opts.temperature ?? 0.2,
-      max_tokens: opts.maxTokens ?? 2000,
+      max_tokens: maxTokens,
     });
     const msg = response.choices[0]?.message as unknown as Record<string, unknown> | undefined;
     const content = typeof msg?.content === 'string' ? msg.content : '';
     // 推理模型（DeepSeek-R1 等）可能只在 reasoning_content 中输出
     const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
+    if (reasoning) markReasoningModel(model);
     const parsed = extractJson(content) ?? (reasoning ? extractJson(reasoning) : null);
     if (parsed === null) {
       const finishReason = response.choices[0]?.finish_reason;
       // 与 chatJSON 一致：输出被截断时加倍 maxTokens 重试，避免直接降级到 OCR
       if (finishReason === 'length') {
-        const current = opts.maxTokens ?? 2000;
-        if (current < 8000) {
-          const bumped = Math.min(current * 2, 8000);
-          console.warn(`[${opts.label}] 输出截断（finish_reason=length），加倍重试 maxTokens ${current} -> ${bumped}`);
+        const ceiling = maxTokenCeiling(getModel());
+        if (maxTokens < ceiling) {
+          const bumped = Math.min(maxTokens * 2, ceiling);
+          console.warn(`[${opts.label}] 输出截断（finish_reason=length），加倍重试 maxTokens ${maxTokens} -> ${bumped}`);
           return visionJSON({ ...opts, maxTokens: bumped });
         }
       }
