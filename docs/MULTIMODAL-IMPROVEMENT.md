@@ -81,7 +81,7 @@
 - **P2-5 重建索引接口**
   - `POST /api/learn/reindex`：对所有 completed 资料重新分块并写向量。
 
-### P3 — 创新增强（在 P0–P2 稳定后按需做）
+### P3 — 创新增强（已完成，见「P3 实施」）
 
 - 跨模态学习单元（批量上传为一个 material group）。
 - 增量学习：新资料自动挂到关联人格并触发 knowledgeGraph 合并。
@@ -103,6 +103,7 @@
 | Phase 5 | P1-2 视频音轨 + 时间轴 | [x] |
 | Phase 6 | P1-3 PDF 结构化 + P1-4 长内容总结 | [x] |
 | Phase 7 | P2-1 状态/失败落库/重试 + P2-2 删除级联 + P2-3 前端资料管理 + P2-4 去重 | [x] |
+| Phase 8 | P3 创新增强（学习单元 / 增量学习 / 权重演化 / 多模态检索 / 问答自检 / 冲突检测） | [x] |
 
 > 每个 Phase 完成后跑 `npm run check`（tsc）+ `npm run lint` + `npm run build`，并在文末「验证记录」登记。
 
@@ -149,3 +150,52 @@
 - Qdrant 未在本地运行时，`addVectors` 会抛错但被 `indexMaterial` 捕获，向量写入被跳过；同时 `embedding` 失败会降级为哈希向量并打 `degraded` 标记——此时语义检索不可用，需检查 embedding 模型配置后调 `/api/learn/reindex`。
 - 视频/音频路径（ffmpeg/Whisper）无法在无真实模型 Key 的环境跑通，代码路径已统一、失败可降级；接入真实 Key 后建议补一组带音轨的 mp4 实测。
 - 测试产生的临时文件与 `data/materials.json` 已清理，未改动 `analyses.json` / `conversations.json`。
+
+---
+
+## 5. P3 实施（创新增强）
+
+### P3-1 跨模态学习单元
+- `Material` 增加 `groupId`；`POST /api/learn/upload` 接受 `groupId`，同一次多选的文件归为一组。
+- `GET /api/learn/groups` 列出学习单元（组内资料、类型、完成数、合并摘要）；`PUT /api/learn/materials/:id/group` 可调整归属。
+- Learn 页多选上传自动生成 groupId，并展示「学习单元」卡片。
+
+### P3-2 增量学习
+- `personaAgent.ts` 新增 `mergeKnowledgeGraph(existing, materials)`：同 `sourceMaterialId` 更新不重复、新资料追加 `kg-N`。
+- `POST /api/learn/persona/:id/learn` `{ materialIds }`：追加 `persona.materialIds` + 合并 `knowledgeGraph` + 更新 `updatedAt`。
+- Learn 页选中资料后可选「追加学习到已有人格」。
+
+### P3-3 知识图谱权重演化
+- `KnowledgeNode` 增加 `lastUsedAt`；`process()` 记录本次实际检索命中的节点 id（`knowledgeSources` 不再取 `slice(0,3)` 占位）。
+- `POST /persona/:id/feedback` 支持 `usedNodeIds`：positive 时命中节点 ×1.2，negative ×0.85，未引用节点 ×0.97 衰减；权重 clamp 0.2~3。未传 `usedNodeIds` 时正反馈奖励 `lastUsedAt` 节点。
+
+### P3-4 多模态检索
+- `generateAgentReply` 带图 + `useRag` 时：先用 `analyzeImage` 把图转文本，与用户文字拼成查询词再 `searchSimilar`。
+- `/agent/chat/stream` 与 `/agent/chat` 有图且 `useRag` 时用「用户文字 + 分析出的对话文本」检索，结果以 `rag` SSE 事件 / `ragHits` 字段返回。
+
+### P3-5 学习问答自检
+- `api/services/quiz.ts`：`generateQuiz`（LLM 出 3~5 道单选、带 `chunkIndex` 溯源）、`gradeQuiz`、`applyQuizWeights`。
+- `POST /api/learn/materials/:id/quiz` 出题（暂存内存防篡改）；`POST /api/learn/quiz/grade` 批改，答错 chunk 权重 +0.1、答对 -0.05，写入 `material.quizWeights`，降级检索命中时优先。
+- Learn 资料详情弹窗提供「出题检测」，逐题作答并显示解析。
+
+### P3-6 资料冲突检测
+- `api/services/conflicts.ts`：候选资料对按关键词重叠召回 → LLM 判断「同一问题相反建议」→ 返回冲突主题/双方观点/建议/置信度。
+- `POST /api/learn/conflicts` `{ materialIds }`；Learn 创建人格弹窗内提供「检测选中的资料是否有矛盾观点」。
+
+### P3 验证记录（本地 3001 + 假 LLM 服务）
+| 项 | 结果 |
+|---|---|
+| 学习单元 | ✓ 带 groupId 上传后 `GET /groups` 返回组内资料；2 份 completed 归组正确 |
+| 冲突检测 | ✓ 两份矛盾资料 → 返回 1 条冲突（主题「冷淡期该不该主动联系」+ 建议） |
+| 增量学习 | ✓ 追加新资料：`added=1, updated=0, totalKnowledgeNodes=3`；重复追加同资料只 update 不重复；追加新资料 `added=1` |
+| 权重演化 | ✓ positive(kg-0) → kg-0 1→1.2、kg-1 1→0.97；negative(kg-1) → kg-1 0.825；下限 clamp 到 0.2 验证通过 |
+| 问答自检 | ✓ 出题 2 题 → 作答 `[1,3]` 批改 1 对 1 错 → `wrongChunkIndexes=[1]`；quizWeights 落库 `[{1,0.1},{0,-0.05}]` |
+| 自检权重影响检索 | ✓ 2 chunk 资料在「答错 chunk0」后检索 chunk0 排第 1（score 4.037 > 3.888） |
+| 多模态检索 | ✓ `/agent/chat` 与 `/agent/chat/stream` 带 `useRag` 正常返回（RAG 命中注入 system prompt 已在日志确认：`[A·第1段]`/`[B·第1段]`） |
+| 纯函数单测 | ✓ mergeKnowledgeGraph / adjustKnowledgeWeights / gradeQuiz / applyQuizWeights / pickCandidatePairs 全通过 |
+
+### P3 说明 / 遗留
+- 图片带 `useRag` 的完整链路（视觉识别图片 → 检索）需要真实多模态模型 Key；本地用假服务只能验证到接口与对话文本兜底路径，接入真实 Key 后建议补一组「发截图 + 开启 RAG」实测。
+- 学习单元目前只做分组与展示；「以单元为单位创建人格」「按单元检索」可作为后续增量。
+- 自检题目暂存在进程内存（`quizStore`），重启后需重新出题；如需持久化可落 `data/quizzes.json`。
+- 权重演化基于反馈的简单乘法；后续可引入时间衰减与更多信号（引用次数、话题命中率）。
