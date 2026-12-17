@@ -1,6 +1,9 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Upload, FileText, Video, Music, Image, Brain, Check, Sparkles, File, RefreshCw, FolderOpen, Clock, CheckCircle } from 'lucide-react';
+import {
+  ArrowLeft, Upload, FileText, Video, Music, Image, Brain, Check, Sparkles, File,
+  RefreshCw, Clock, AlertCircle, Trash2, X, RotateCcw, Eye, Layers,
+} from 'lucide-react';
 import { authFetch } from '@/stores/authStore';
 import { useLearnStore, type LearningMaterial, type Persona } from '@/stores/learnStore';
 
@@ -20,117 +23,222 @@ const typeColors: Record<LearningMaterial['type'], string> = {
   pdf: 'bg-orange-100 text-orange-600',
 };
 
+const typeLabels: Record<LearningMaterial['type'], string> = {
+  video: '视频',
+  audio: '音频',
+  image: '图片',
+  text: '文本',
+  pdf: 'PDF',
+};
+
+/** 与后端 detectFileType 对齐 */
+const VIDEO_EXTS = ['mp4', 'avi', 'mov', 'mkv', 'webm'];
+const AUDIO_EXTS = ['mp3', 'wav', 'aac', 'm4a', 'ogg'];
+const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'];
+
+function detectType(fileName: string): LearningMaterial['type'] {
+  const ext = fileName.split('.').pop()?.toLowerCase() || '';
+  if (VIDEO_EXTS.includes(ext)) return 'video';
+  if (AUDIO_EXTS.includes(ext)) return 'audio';
+  if (IMAGE_EXTS.includes(ext)) return 'image';
+  if (ext === 'pdf') return 'pdf';
+  return 'text';
+}
+
+/** 后端 Material → 前端 LearningMaterial */
+interface BackendMaterial {
+  id: string;
+  title: string;
+  description?: string;
+  type: LearningMaterial['type'];
+  status: LearningMaterial['status'];
+  summary?: string;
+  content?: string;
+  chunks?: string[];
+  error?: string;
+  createdAt: string | Date;
+}
+
+function toFrontend(m: BackendMaterial): LearningMaterial {
+  return {
+    id: m.id,
+    title: m.title,
+    description: m.description || '',
+    type: m.type,
+    status: m.status,
+    summary: m.summary,
+    error: m.error,
+    chunkCount: m.chunks?.length,
+    createdAt: new Date(m.createdAt),
+  };
+}
+
 export default function Learn() {
-  const { materials, personas, addMaterial, addPersona, setActivePersona } = useLearnStore();
+  const { materials, personas, addMaterial, updateMaterial, removeMaterial, addPersona, setActivePersona } = useLearnStore();
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [localFiles, setLocalFiles] = useState<Array<{name: string; size: number; uploadedAt: Date}>>([]);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingName, setUploadingName] = useState('');
   const [showCreatePersona, setShowCreatePersona] = useState(false);
   const [showPersonaDetail, setShowPersonaDetail] = useState<string | null>(null);
+  const [showMaterialDetail, setShowMaterialDetail] = useState<string | null>(null);
+  const [detailContent, setDetailContent] = useState<string>('');
   const [showSuccessPopup, setShowSuccessPopup] = useState(false);
   const [createdPersonaName, setCreatedPersonaName] = useState('');
   const [selectedMaterials, setSelectedMaterials] = useState<string[]>([]);
   const [isCreating, setIsCreating] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [reprocessingId, setReprocessingId] = useState<string | null>(null);
+  const [reindexing, setReindexing] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // 挂载时拉取一次本地文件与资料列表；两个 fetch 函数定义在下方且不依赖外部状态，
-  // 故意只在挂载时执行一次，避免重复请求。
-  useEffect(() => {
-    fetchLocalFiles();
-    fetchMaterials();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const showNotice = useCallback((text: string) => {
+    setNotice(text);
+    window.setTimeout(() => setNotice(null), 4000);
   }, []);
 
-  const fetchLocalFiles = async () => {
-    try {
-      const response = await authFetch('/api/learn/local-files');
-      const data = await response.json();
-      if (data.success) {
-        setLocalFiles(data.data);
-      }
-    } catch (error) {
-      console.error('Failed to fetch local files:', error);
-    }
-  };
-
-  const fetchMaterials = async () => {
+  const fetchMaterials = useCallback(async () => {
     try {
       const response = await authFetch('/api/learn/materials');
       const data = await response.json();
       if (data.success && Array.isArray(data.data)) {
-        (data.data as Array<LearningMaterial & { createdAt: string }>).forEach(m => {
-          if (!materials.find(existing => existing.id === m.id)) {
-            addMaterial({
-              id: m.id,
-              title: m.title,
-              description: m.description,
-              type: m.type,
-              status: m.status,
-              summary: m.summary,
-              createdAt: new Date(m.createdAt),
-            });
-          }
+        const list = (data.data as BackendMaterial[]).map(toFrontend);
+        const existingIds = new Set(materials.map(m => m.id));
+        // 后端为权威：已有项用后端最新状态覆盖，新增项加入
+        list.forEach(m => {
+          if (existingIds.has(m.id)) updateMaterial(m.id, m);
+          else addMaterial(m);
         });
       }
     } catch (error) {
       console.error('Failed to fetch materials:', error);
     }
-  };
+  }, [addMaterial, updateMaterial, materials]);
+
+  useEffect(() => {
+    fetchMaterials();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
 
     setUploading(true);
-    setUploadProgress(0);
-
-    const ext = file.name.split('.').pop()?.toLowerCase() || '';
-    let type: LearningMaterial['type'] = 'text';
-    
-    if (['mp4', 'avi', 'mov', 'mkv'].includes(ext)) type = 'video';
-    else if (['mp3', 'wav', 'aac', 'm4a'].includes(ext)) type = 'audio';
-    else if (['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) type = 'image';
-    else if (ext === 'pdf') type = 'pdf';
-
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('type', type);
-    formData.append('title', file.name);
-
     try {
-      const progressInterval = setInterval(() => {
-        setUploadProgress(prev => Math.min(prev + 10, 90));
-      }, 200);
+      for (const file of files) {
+        setUploadingName(file.name);
+        const type = detectType(file.name);
 
-      const response = await authFetch('/api/learn/upload', {
-        method: 'POST',
-        body: formData,
-      });
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('type', type);
+        formData.append('title', file.name);
 
-      clearInterval(progressInterval);
-      setUploadProgress(100);
+        try {
+          const response = await authFetch('/api/learn/upload', {
+            method: 'POST',
+            body: formData,
+          });
+          const data = await response.json();
 
-      const data = await response.json();
-
-      if (data.success) {
-        addMaterial({
-          id: data.data.id,
-          title: data.data.title,
-          description: data.data.description,
-          type: data.data.type,
-          status: data.data.status,
-          summary: data.data.summary,
-          createdAt: new Date(),
-        });
+          if (data.success) {
+            const m = toFrontend(data.data as BackendMaterial);
+            const exists = materials.some(x => x.id === m.id);
+            if (exists) updateMaterial(m.id, m);
+            else addMaterial(m);
+            if (data.deduped) showNotice(`「${file.name}」已上传过，已直接复用`);
+            else if (data.degraded) showNotice(`「${file.name}」已处理，但向量服务降级为本地模式（可稍后重建索引）`);
+          } else {
+            // 处理失败：状态已落库，展示失败原因
+            if (data.data) {
+              const m = toFrontend(data.data as BackendMaterial);
+              if (materials.some(x => x.id === m.id)) updateMaterial(m.id, m);
+              else addMaterial(m);
+            }
+            showNotice(`「${file.name}」处理失败：${data.error || '未知错误'}`);
+          }
+        } catch (error) {
+          console.error('Upload error:', error);
+          showNotice(`「${file.name}」上传失败，请检查网络后重试`);
+        }
       }
-    } catch (error) {
-      console.error('Upload error:', error);
     } finally {
       setUploading(false);
-      setUploadProgress(0);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
+      setUploadingName('');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDeleteMaterial = async (material: LearningMaterial) => {
+    if (!window.confirm(`确定删除「${material.title}」吗？\n删除后其分块与向量索引一并清理。`)) return;
+    try {
+      const response = await authFetch(`/api/learn/materials/${material.id}`, { method: 'DELETE' });
+      const data = await response.json();
+      if (data.success) {
+        removeMaterial(material.id);
+        setSelectedMaterials(prev => prev.filter(id => id !== material.id));
+        if (showMaterialDetail === material.id) setShowMaterialDetail(null);
+        showNotice(`已删除「${material.title}」`);
+      } else {
+        showNotice(`删除失败：${data.error || '未知错误'}`);
       }
+    } catch (error) {
+      console.error('Delete material error:', error);
+      showNotice('删除失败，请检查网络连接');
+    }
+  };
+
+  const handleReprocess = async (material: LearningMaterial) => {
+    setReprocessingId(material.id);
+    try {
+      const response = await authFetch(`/api/learn/materials/${material.id}/reprocess`, { method: 'POST' });
+      const data = await response.json();
+      if (data.success) {
+        const m = toFrontend(data.data as BackendMaterial);
+        updateMaterial(m.id, m);
+        showNotice(data.degraded ? '重新处理完成，向量服务仍为降级模式' : `「${material.title}」重新处理完成`);
+      } else {
+        if (data.data) updateMaterial(material.id, toFrontend(data.data as BackendMaterial));
+        showNotice(`重新处理失败：${data.error || '未知错误'}`);
+      }
+    } catch (error) {
+      console.error('Reprocess error:', error);
+      showNotice('重新处理失败，请检查网络连接');
+    } finally {
+      setReprocessingId(null);
+    }
+  };
+
+  const handleReindex = async () => {
+    setReindexing(true);
+    try {
+      const response = await authFetch('/api/learn/reindex', { method: 'POST' });
+      const data = await response.json();
+      if (data.success) {
+        const ok = data.data?.results?.filter((r: { ok: boolean }) => r.ok).length ?? 0;
+        showNotice(`已重建 ${ok}/${data.data?.total ?? 0} 份资料的索引${data.data?.degraded ? '（向量服务仍为降级模式）' : ''}`);
+      } else {
+        showNotice('重建索引失败');
+      }
+    } catch (error) {
+      console.error('Reindex error:', error);
+      showNotice('重建索引失败，请检查网络连接');
+    } finally {
+      setReindexing(false);
+    }
+  };
+
+  const openMaterialDetail = async (material: LearningMaterial) => {
+    setShowMaterialDetail(material.id);
+    setDetailContent('');
+    try {
+      const response = await authFetch(`/api/learn/materials/${material.id}`);
+      const data = await response.json();
+      if (data.success && data.data) {
+        updateMaterial(material.id, toFrontend(data.data as BackendMaterial));
+        setDetailContent(data.data.content || data.data.summary || '');
+      }
+    } catch (error) {
+      console.error('Fetch material detail error:', error);
     }
   };
 
@@ -152,7 +260,6 @@ export default function Learn() {
       });
 
       const data = await response.json();
-      console.log('Create persona response:', data);
 
       if (data.success) {
         addPersona({
@@ -167,11 +274,11 @@ export default function Learn() {
         setCreatedPersonaName(data.data.name);
         setShowSuccessPopup(true);
       } else {
-        alert('创建失败: ' + (data.error || '未知错误'));
+        showNotice('创建失败: ' + (data.error || '未知错误'));
       }
     } catch (error) {
       console.error('Create persona error:', error);
-      alert('创建失败，请检查网络连接');
+      showNotice('创建失败，请检查网络连接');
     }
 
     setShowCreatePersona(false);
@@ -197,7 +304,7 @@ export default function Learn() {
       });
       const data = await response.json();
       if (data.success) {
-        alert(`反思完成！\n洞察: ${data.data.insights.join('\n')}\n改进: ${data.data.improvements.join('\n')}`);
+        showNotice(`反思完成！\n洞察: ${data.data.insights.join('；')}\n改进: ${data.data.improvements.join('；')}`);
       }
     } catch (error) {
       console.error('Reflection error:', error);
@@ -205,12 +312,14 @@ export default function Learn() {
   };
 
   const toggleMaterialSelection = (id: string) => {
-    setSelectedMaterials(prev => 
+    setSelectedMaterials(prev =>
       prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]
     );
   };
 
   const completedMaterials = materials.filter(m => m.status === 'completed');
+  const failedMaterials = materials.filter(m => m.status === 'failed');
+  const detailMaterial = showMaterialDetail ? materials.find(m => m.id === showMaterialDetail) : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50 pb-20">
@@ -226,13 +335,21 @@ export default function Learn() {
         </Link>
       </header>
 
+      {notice && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-2rem)]">
+          <div className="bg-gray-900/90 text-white text-sm px-4 py-2.5 rounded-xl shadow-lg whitespace-pre-line">
+            {notice}
+          </div>
+        </div>
+      )}
+
       <div className="max-w-md mx-auto p-4 space-y-4">
         <div className="bg-white rounded-2xl shadow-lg p-4">
           <h2 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
             <Brain className="w-5 h-5 text-indigo-600" />
             人格塑造流程
           </h2>
-          
+
           <div className="space-y-3">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-700 font-bold text-sm">1</div>
@@ -241,7 +358,6 @@ export default function Learn() {
                 <p className="text-xs text-gray-500">视频/语音/文章/图片/PDF</p>
               </div>
             </div>
-            
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-700 font-bold text-sm">2</div>
               <div className="flex-1">
@@ -249,7 +365,6 @@ export default function Learn() {
                 <p className="text-xs text-gray-500">AI分析内容，生成专属人格</p>
               </div>
             </div>
-            
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 bg-indigo-100 rounded-full flex items-center justify-center text-indigo-600 font-bold text-sm">3</div>
               <div className="flex-1">
@@ -262,59 +377,69 @@ export default function Learn() {
 
         <div className="bg-white rounded-2xl shadow-lg p-4">
           <h2 className="font-semibold text-gray-800 mb-4">上传学习资料</h2>
-          
+
           <input
             ref={fileInputRef}
             type="file"
+            multiple
             onChange={handleFileSelect}
             accept="video/*,audio/*,image/*,.txt,.md,.pdf"
             className="hidden"
           />
 
           <div
-            onClick={() => fileInputRef.current?.click()}
-            className="border-2 border-dashed border-gray-200 rounded-xl p-6 text-center hover:border-indigo-300 transition-colors cursor-pointer"
+            onClick={() => !uploading && fileInputRef.current?.click()}
+            className={`border-2 border-dashed rounded-xl p-6 text-center transition-colors ${
+              uploading ? 'border-indigo-200 bg-indigo-50/40 cursor-not-allowed' : 'border-gray-200 hover:border-indigo-300 cursor-pointer'
+            }`}
           >
-            <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
-            <p className="text-gray-600 text-sm">点击上传学习资料</p>
-            <p className="text-gray-400 text-xs mt-1">支持视频、语音、图片、PDF、文章</p>
+            {uploading ? (
+              <>
+                <RefreshCw className="w-8 h-8 text-indigo-500 mx-auto mb-2 animate-spin" />
+                <p className="text-gray-700 text-sm">正在处理：{uploadingName || '...'}</p>
+                <p className="text-gray-400 text-xs mt-1">内容提取 → 分块 → 向量化，请稍候</p>
+              </>
+            ) : (
+              <>
+                <Upload className="w-8 h-8 text-gray-400 mx-auto mb-2" />
+                <p className="text-gray-600 text-sm">点击上传学习资料（可多选）</p>
+                <p className="text-gray-400 text-xs mt-1">支持视频、语音、图片、PDF、文章</p>
+              </>
+            )}
           </div>
-
-          {uploading && (
-            <div className="mt-4">
-              <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
-                <div 
-                  className="h-full bg-gradient-to-r from-indigo-600 to-indigo-700 transition-all"
-                  style={{ width: `${uploadProgress}%` }}
-                />
-              </div>
-              <p className="text-sm text-gray-500 mt-1">正在处理: {uploadProgress}%</p>
-            </div>
-          )}
         </div>
 
-        {localFiles.length > 0 && (
+        {failedMaterials.length > 0 && (
           <div className="bg-white rounded-2xl shadow-lg p-4">
             <h2 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
-              <FolderOpen className="w-5 h-5 text-gray-600" />
-              本地已上传文件
+              <AlertCircle className="w-5 h-5 text-red-500" />
+              处理失败
             </h2>
-            <div className="space-y-2 max-h-48 overflow-y-auto">
-              {localFiles.map((file, index) => (
-                <div key={index} className="flex items-center gap-3 p-3 bg-gray-50 rounded-xl">
-                  <FileText className="w-5 h-5 text-gray-400" />
+            <div className="space-y-2">
+              {failedMaterials.map(material => (
+                <div key={material.id} className="flex items-start gap-3 p-3 bg-red-50 rounded-xl">
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-800 truncate">{file.name}</p>
-                    <p className="text-xs text-gray-500 flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      {new Date(file.uploadedAt).toLocaleString('zh-CN')}
-                    </p>
+                    <p className="text-sm font-medium text-gray-800 truncate">{material.title}</p>
+                    <p className="text-xs text-red-600 mt-1 break-all">{material.error || '处理失败'}</p>
                   </div>
-                  <CheckCircle className="w-5 h-5 text-green-500" />
+                  <button
+                    onClick={() => handleReprocess(material)}
+                    disabled={reprocessingId === material.id}
+                    className="px-3 py-1.5 bg-white text-indigo-600 text-xs rounded-full border border-indigo-200 flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <RotateCcw className={`w-3 h-3 ${reprocessingId === material.id ? 'animate-spin' : ''}`} />
+                    重试
+                  </button>
+                  <button
+                    onClick={() => handleDeleteMaterial(material)}
+                    className="p-1.5 text-gray-400 hover:text-red-500"
+                    title="删除"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
               ))}
             </div>
-            <p className="text-xs text-gray-400 mt-2">共 {localFiles.length} 个文件</p>
           </div>
         )}
 
@@ -325,18 +450,17 @@ export default function Learn() {
               可用的学习资料
               <span className="ml-auto text-xs text-gray-400">勾选后创建人格</span>
             </h2>
-            
-            <div className="space-y-2 max-h-48 overflow-y-auto">
+
+            <div className="space-y-2 max-h-72 overflow-y-auto">
               {completedMaterials.map(material => {
                 const Icon = typeIcons[material.type] || FileText;
+                const selected = selectedMaterials.includes(material.id);
                 return (
                   <div
                     key={material.id}
                     onClick={() => toggleMaterialSelection(material.id)}
                     className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-all ${
-                      selectedMaterials.includes(material.id) 
-                        ? 'bg-indigo-50 ring-2 ring-indigo-600' 
-                        : 'bg-gray-50 hover:bg-gray-100'
+                      selected ? 'bg-indigo-50 ring-2 ring-indigo-600' : 'bg-gray-50 hover:bg-gray-100'
                     }`}
                   >
                     <div className={`p-2 rounded-lg ${typeColors[material.type]}`}>
@@ -344,15 +468,42 @@ export default function Learn() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-gray-800 truncate">{material.title}</p>
-                      {material.summary && (
-                        <p className="text-xs text-gray-500 truncate">{material.summary}</p>
+                      <p className="text-xs text-gray-500 truncate">
+                        {material.summary || '（无摘要）'}
+                      </p>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="text-[10px] text-gray-400">{typeLabels[material.type]}</span>
+                        {material.chunkCount !== undefined && (
+                          <span className="text-[10px] text-gray-400 flex items-center gap-0.5">
+                            <Layers className="w-2.5 h-2.5" /> {material.chunkCount} 块
+                          </span>
+                        )}
+                        <span className="text-[10px] text-gray-400 flex items-center gap-0.5">
+                          <Clock className="w-2.5 h-2.5" /> {new Date(material.createdAt).toLocaleDateString('zh-CN')}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <button
+                        onClick={(e) => { e.stopPropagation(); openMaterialDetail(material); }}
+                        className="p-1.5 text-gray-400 hover:text-indigo-600"
+                        title="查看识别内容"
+                      >
+                        <Eye className="w-4 h-4" />
+                      </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); handleDeleteMaterial(material); }}
+                        className="p-1.5 text-gray-400 hover:text-red-500"
+                        title="删除资料"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                      {selected ? (
+                        <Check className="w-5 h-5 text-indigo-600" />
+                      ) : (
+                        <div className="w-5 h-5 rounded-full border-2 border-gray-300" />
                       )}
                     </div>
-                    {selectedMaterials.includes(material.id) ? (
-                      <Check className="w-5 h-5 text-indigo-600 flex-shrink-0" />
-                    ) : (
-                      <div className="w-5 h-5 rounded-full border-2 border-gray-300" />
-                    )}
                   </div>
                 );
               })}
@@ -371,11 +522,24 @@ export default function Learn() {
         )}
 
         <div className="bg-white rounded-2xl shadow-lg p-4">
-          <h2 className="font-semibold text-gray-800 mb-4">已创建的人格</h2>
-          
+          <h2 className="font-semibold text-gray-800 mb-4 flex items-center justify-between">
+            <span>已创建的人格</span>
+            {completedMaterials.length > 0 && (
+              <button
+                onClick={handleReindex}
+                disabled={reindexing}
+                className="text-xs text-gray-400 hover:text-indigo-600 flex items-center gap-1 disabled:opacity-50"
+                title="重建全部分块与向量索引"
+              >
+                <RefreshCw className={`w-3 h-3 ${reindexing ? 'animate-spin' : ''}`} />
+                重建索引
+              </button>
+            )}
+          </h2>
+
           {personas.length === 0 ? (
             <p className="text-gray-400 text-sm text-center py-4">
-              暂无人格模板<br/>
+              暂无人格模板<br />
               <span className="text-xs">上传资料后可创建专属人格</span>
             </p>
           ) : (
@@ -384,8 +548,8 @@ export default function Learn() {
                 <div
                   key={persona.id}
                   className={`p-4 rounded-xl transition-all ${
-                    persona.isActive 
-                      ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white' 
+                    persona.isActive
+                      ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white'
                       : 'bg-gray-50'
                   }`}
                 >
@@ -401,7 +565,7 @@ export default function Learn() {
                         </p>
                       </div>
                     </div>
-                    
+
                     <div className="flex gap-2">
                       {!persona.isActive && (
                         <button
@@ -431,8 +595,8 @@ export default function Learn() {
                     <button
                       onClick={() => handleReflection(persona.id)}
                       className={`flex-1 py-2 rounded-lg text-xs flex items-center justify-center gap-1 ${
-                        persona.isActive 
-                          ? 'bg-white/20 hover:bg-white/30' 
+                        persona.isActive
+                          ? 'bg-white/20 hover:bg-white/30'
                           : 'bg-gray-200 hover:bg-gray-300'
                       }`}
                     >
@@ -442,8 +606,8 @@ export default function Learn() {
                     <button
                       onClick={() => setShowPersonaDetail(persona.id)}
                       className={`flex-1 py-2 rounded-lg text-xs ${
-                        persona.isActive 
-                          ? 'bg-white/20 hover:bg-white/30' 
+                        persona.isActive
+                          ? 'bg-white/20 hover:bg-white/30'
                           : 'bg-gray-200 hover:bg-gray-300'
                       }`}
                     >
@@ -457,6 +621,7 @@ export default function Learn() {
         </div>
       </div>
 
+      {/* 创建人格弹窗 */}
       {showCreatePersona && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-2xl w-full max-w-md p-6">
@@ -464,10 +629,10 @@ export default function Learn() {
               <Sparkles className="w-5 h-5 text-indigo-600" />
               AI分析创建人格
             </h3>
-            
+
             <div className="space-y-3">
               <p className="text-sm text-gray-600">AI将分析以下 {selectedMaterials.length} 个学习资料，自动生成专属人格：</p>
-              
+
               <div className="space-y-2 max-h-40 overflow-y-auto bg-gray-50 p-3 rounded-xl">
                 {selectedMaterials.map(id => {
                   const material = materials.find(m => m.id === id);
@@ -549,6 +714,66 @@ export default function Learn() {
         </div>
       )}
 
+      {/* 资料详情弹窗 */}
+      {detailMaterial && (
+        <div
+          className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
+          onClick={() => setShowMaterialDetail(null)}
+        >
+          <div
+            className="bg-white rounded-2xl w-full max-w-md p-6 space-y-4 max-h-[80vh] overflow-y-auto"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-semibold text-gray-800 truncate">{detailMaterial.title}</h3>
+                <p className="text-xs text-gray-400 mt-1">
+                  {typeLabels[detailMaterial.type]} · {detailMaterial.chunkCount ?? 0} 个分块 · {new Date(detailMaterial.createdAt).toLocaleString('zh-CN')}
+                </p>
+              </div>
+              <button
+                onClick={() => setShowMaterialDetail(null)}
+                className="text-gray-400 hover:text-gray-600 flex-shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {detailMaterial.summary && (
+              <div>
+                <p className="text-xs text-gray-400 mb-1">摘要</p>
+                <p className="text-sm text-gray-700 leading-relaxed">{detailMaterial.summary}</p>
+              </div>
+            )}
+
+            <div>
+              <p className="text-xs text-gray-400 mb-1">识别内容（可校对识别是否准确）</p>
+              <div className="bg-gray-50 rounded-xl p-3 text-xs text-gray-600 whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
+                {detailContent || '加载中...'}
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => handleReprocess(detailMaterial)}
+                disabled={reprocessingId === detailMaterial.id}
+                className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-sm font-medium flex items-center justify-center gap-1 disabled:opacity-50"
+              >
+                <RotateCcw className={`w-4 h-4 ${reprocessingId === detailMaterial.id ? 'animate-spin' : ''}`} />
+                重新识别
+              </button>
+              <button
+                onClick={() => handleDeleteMaterial(detailMaterial)}
+                className="flex-1 py-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-sm font-medium flex items-center justify-center gap-1"
+              >
+                <Trash2 className="w-4 h-4" />
+                删除资料
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 人格详情弹窗 */}
       {showPersonaDetail && (() => {
         const p = personas.find(x => x.id === showPersonaDetail);
@@ -618,4 +843,3 @@ export default function Learn() {
     </div>
   );
 }
-

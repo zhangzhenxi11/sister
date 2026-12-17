@@ -18,9 +18,16 @@ export interface Material {
   description: string;
   type: string;
   filePath: string;
+  /** processing | completed | failed */
   status: string;
   summary?: string;
   content?: string;
+  /** 语义分块结果（与向量库中的 chunk 一一对应，便于降级检索与溯源） */
+  chunks?: string[];
+  /** 处理失败时的原因 */
+  error?: string;
+  /** 内容哈希，用于去重 */
+  hash?: string;
   createdAt: Date;
 }
 

@@ -8,6 +8,10 @@ export interface LearningMaterial {
   type: 'video' | 'audio' | 'image' | 'text' | 'pdf';
   status: 'pending' | 'processing' | 'completed' | 'failed';
   summary?: string;
+  /** 失败原因（status === 'failed' 时有值） */
+  error?: string;
+  /** 语义分块数（已建立向量/chunk 索引） */
+  chunkCount?: number;
   createdAt: Date;
 }
 

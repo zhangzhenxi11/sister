@@ -1,24 +1,37 @@
 import { default as OpenAI } from 'openai';
-import { searchSimilar } from './vectorStore.js';
+import { searchSimilar, type SearchHit } from './vectorStore.js';
 import { getMaterials } from '../data/store.js';
 import { getLlmOverride } from './llmContext.js';
 
-async function simpleSearchSimilar(query: string, limit: number): Promise<Array<{ id: string; content: string; score: number }>> {
+/**
+ * 把检索命中格式化为带溯源的上下文片段。
+ * 命中带 chunkIndex/title 时输出「资料名·第N段」，便于模型引用与前端展示。
+ */
+function formatHits(hits: SearchHit[]): string[] {
+  return hits.map(h => {
+    const title = h.title || '学习资料';
+    const label = h.chunkIndex !== undefined ? `[${title}·第${h.chunkIndex + 1}段]` : `[${title}]`;
+    return `- ${label} ${h.content}`;
+  });
+}
+
+/** 兜底检索：按整份资料做关键词匹配（无 chunk 时的降级） */
+async function simpleSearchSimilar(query: string, limit: number): Promise<SearchHit[]> {
   const materials = getMaterials();
   if (materials.length === 0) return [];
-  
-  const queryLower = query.toLowerCase();
-  const keywords = queryLower.split(/\s+/).filter(w => w.length > 1);
-  
+
+  const keywords = query.toLowerCase().split(/\s+/).filter(w => w.length > 1);
+  if (keywords.length === 0) return [];
+
   const scored = materials.map(m => {
     let score = 0;
     const contentLower = (m.content || m.summary || '').toLowerCase();
     for (const kw of keywords) {
       if (contentLower.includes(kw)) score += kw.length;
     }
-    return { id: m.id, content: m.content || m.summary || '', score };
+    return { id: m.id, content: m.content || m.summary || '', score, materialId: m.id, title: m.title };
   });
-  
+
   scored.sort((a, b) => b.score - a.score);
   return scored.filter(s => s.score > 0).slice(0, limit);
 }
@@ -119,6 +132,8 @@ export interface AgentReplyOptions {
   /** 最多带多少条历史 */
   historyLimit?: number;
   useRag?: boolean;
+  /** 限定检索范围（如当前人格关联的资料） */
+  materialIds?: string[];
   /** 该人物的画像摘要，作为背景注入让回答更贴合对象 */
   personContext?: string;
 }
@@ -138,12 +153,13 @@ export async function generateAgentReply(opts: AgentReplyOptions): Promise<strin
     system += `\n\n# 对话对象画像\n${personContext}`;
   }
 
-  // 可选：把学习资料作为背景注入
+  // 可选：把学习资料作为背景注入（优先向量检索，失败退回关键词检索）
   if (useRag) {
     try {
-      const similar = await simpleSearchSimilar(userMessage || '图片', 3);
+      const hits = await searchSimilar(userMessage || '图片', 3, { materialIds: opts.materialIds });
+      const similar = hits.length > 0 ? hits : await simpleSearchSimilar(userMessage || '图片', 3);
       if (similar.length > 0) {
-        system += `\n\n# 可参考的学习资料\n${similar.map(s => `- ${s.content}`).join('\n')}`;
+        system += `\n\n# 可参考的学习资料（回答时可标注来源）\n${formatHits(similar).join('\n')}`;
       }
     } catch {
       /* RAG 失败不影响主流程 */
@@ -194,6 +210,8 @@ export async function generateResponse(
     persona?: Persona;
     useRag?: boolean;
     ragLimit?: number;
+    /** 限定检索范围（如当前人格关联的资料） */
+    materialIds?: string[];
   }
 ): Promise<string> {
   const { persona, useRag = false, ragLimit = 3 } = options || {};
@@ -201,15 +219,15 @@ export async function generateResponse(
   let context = '';
   if (useRag) {
     try {
-      const similarContent = await searchSimilar(userMessage, ragLimit);
-      if (similarContent.length > 0) {
-        context = `\n\n相关学习资料：\n${similarContent.map(c => `- ${c.content}`).join('\n')}`;
+      const hits = await searchSimilar(userMessage, ragLimit, { materialIds: options?.materialIds });
+      if (hits.length > 0) {
+        context = `\n\n相关学习资料（回答时可标注来源）：\n${formatHits(hits).join('\n')}`;
       }
     } catch {
       console.log('Vector search failed, using simple search');
       const simpleResult = await simpleSearchSimilar(userMessage, ragLimit);
       if (simpleResult.length > 0) {
-        context = `\n\n相关学习资料：\n${simpleResult.map(c => `- ${c.content}`).join('\n')}`;
+        context = `\n\n相关学习资料（回答时可标注来源）：\n${formatHits(simpleResult).join('\n')}`;
       }
     }
   }

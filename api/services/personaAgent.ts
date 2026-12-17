@@ -2,6 +2,7 @@ import { default as OpenAI } from 'openai';
 import { getLlmOverride } from './llmContext.js';
 import { errorMessage } from './errors.js';
 import { isRecord, pickArray, pickNumber, pickString } from './json.js';
+import { searchSimilar } from './vectorStore.js';
 
 function getOpenAI() {
   const override = getLlmOverride();
@@ -102,6 +103,26 @@ class PersonaAgent {
         }
       } else {
         console.log('No knowledge graph or useRag is false');
+      }
+
+      // 叠加向量检索：只在本「人格关联的资料」内检索（避免人格间串味），
+      // 命中带来源标注，供回答引用
+      if (input.useRag) {
+        try {
+          const hits = await searchSimilar(input.userMessage, 3, {
+            materialIds: this.persona.materialIds,
+          });
+          if (hits.length > 0) {
+            const lines = hits.map(h => {
+              const title = h.title || '学习资料';
+              const label = h.chunkIndex !== undefined ? `[${title}·第${h.chunkIndex + 1}段]` : `[${title}]`;
+              return `- ${label} ${h.content}`;
+            });
+            contextInfo += `\n\n## 检索到的相关学习资料（回答时可标注来源）：\n${lines.join('\n')}`;
+          }
+        } catch (error) {
+          console.warn('[personaAgent] 向量检索失败，仅使用知识图谱:', errorMessage(error, String(error)));
+        }
       }
 
       const thoughtProcess = await this.think(input, contextInfo);
