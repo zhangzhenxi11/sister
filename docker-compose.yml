@@ -1,22 +1,25 @@
 # 观澜 —— 单机部署编排
 #
 # 用法：
-#   首次/更新后构建并启动   docker compose up -d --build
+#   首次/更新后构建并启动   docker compose --profile tls up -d --build
 #   查看日志               docker compose logs -f app
-#   停止                   docker compose down
+#   停止                   docker compose --profile tls down
 #
 # 说明：
-#   - app 单容器同时提供前端页面与 API（端口 3001 → 宿主机 80）
+#   - app 容器同时提供前端页面与 API（容器内 3001）
 #   - 数据（data/）与上传文件（uploads/）通过 named volume 持久化
-#   - 有域名后：把 deploy/Caddyfile.example 复制为 deploy/Caddyfile 填入域名，
-#     然后 `docker compose --profile tls up -d` 启用自动 HTTPS
+#   - 启用 tls 时由 Caddy 统一监听 80/443 并自动申请 HTTPS 证书，
+#     app 不再直接暴露到宿主机（只在 docker 内网可达）
+#   - 若暂时没有域名，可去掉 tls profile，用 `docker compose up -d` 走 80 端口
+#     （此时只有 app，无 HTTPS）
 
 services:
   app:
     build: .
     container_name: guanlan-app
-    ports:
-      - "80:3001"
+    # 不把 3001 暴露到公网：由 Caddy 反代。本机调试可临时加 "127.0.0.1:3001:3001"
+    expose:
+      - "3001"
     volumes:
       - app-data:/app/data
       - app-uploads:/app/uploads
@@ -24,9 +27,16 @@ services:
       - .env
     environment:
       - NODE_ENV=production
+    # OCR 是内存大户（tesseract）；2G 机器上限制上限，避免 sys 被 OOM 杀掉
+    mem_limit: 1500m
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  # 可选：HTTPS 终结（有域名后启用）
+  # HTTPS 终结：自动申请/续期 Let's Encrypt 证书
   caddy:
     image: caddy:2-alpine
     container_name: guanlan-caddy
@@ -38,6 +48,13 @@ services:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
     restart: unless-stopped
+    depends_on:
+      - app
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   app-data:

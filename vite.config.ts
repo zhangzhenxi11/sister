@@ -5,13 +5,13 @@ import tsconfigPaths from "vite-tsconfig-paths";
 import { traeBadgePlugin } from 'vite-plugin-trae-solo-badge';
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react({
       babel: {
-        plugins: [
-          'react-dev-locator',
-        ],
+        // 仅开发时注入源码定位属性（trae-inspector-*）；
+        // 生产构建带上它有 3600+ 处冗余属性，还会泄露源码路径
+        plugins: mode === 'development' ? ['react-dev-locator'] : [],
       },
     }),
     traeBadgePlugin({
@@ -46,4 +46,4 @@ export default defineConfig({
       }
     }
   }
-})
+}))
