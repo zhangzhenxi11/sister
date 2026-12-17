@@ -53,6 +53,10 @@ git clone https://github.com/zhangzhenxi11/sister.git
 cd sister
 ```
 
+> **仓库是私有的**？先在本机把本地提交推上去（`git push origin main`），
+> 然后服务器上 clone 时用带 token 的地址：
+> `git clone https://用户名:TOKEN@github.com/zhangzhenxi11/sister.git`
+
 ### 2. 配置环境变量
 
 ```bash
@@ -63,9 +67,10 @@ cp .env.example .env
 
 ```env
 # 大模型（必填，否则分析和对话都不可用）
+# 用你设置页里那一组配置（模型名要支持图片输入 vision）
 OPENAI_API_KEY=sk-你的key
-OPENAI_BASE_URL=https://api.openai.com/v1
-OPENAI_MODEL=gpt-4o-mini
+OPENAI_BASE_URL=https://api.minimaxi.com/v1
+OPENAI_MODEL=MiniMax-M2.7
 
 # 鉴权密钥：必须改成随机长字符串，否则 token 可被伪造
 AUTH_SECRET=换成一段随机字符串
@@ -78,7 +83,10 @@ openssl rand -hex 32
 ```
 
 > **模型必须支持图片输入（vision）**，否则识图会降级到本地 OCR（准确率低）。
-> 若你的模型不支持视觉，单独配 `OPENAI_VISION_MODEL`（详见 `.env.example`）。
+> 你的模型若是推理模型（含 reasoning），代码会自动给足 maxTokens，无需额外配置。
+
+> **注意**：`.env` 里的 `OPENAI_MODEL` 必须和你在网页「设置」页填的一致，
+> 否则请求头没带模型时（如后台任务）会回退到默认模型导致 403。
 
 > **安全提醒**：`SMS_PROVIDER=mock` 时验证码会回显在接口响应里，
 > 公网环境等于没有验证。若只自己用，可接受；
