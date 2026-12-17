@@ -28,6 +28,10 @@ export interface Material {
   error?: string;
   /** 内容哈希，用于去重 */
   hash?: string;
+  /** 所属学习单元（跨模态 group）id；同一次提交的多份资料归为一组 */
+  groupId?: string;
+  /** 学习自检权重：答错的 chunk 检索时优先命中（强化复习），见 services/quiz.ts */
+  quizWeights?: Array<{ chunkIndex: number; delta: number }>;
   createdAt: Date;
 }
 

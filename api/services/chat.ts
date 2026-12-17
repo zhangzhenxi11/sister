@@ -2,6 +2,7 @@ import { default as OpenAI } from 'openai';
 import { searchSimilar, type SearchHit } from './vectorStore.js';
 import { getMaterials } from '../data/store.js';
 import { getLlmOverride } from './llmContext.js';
+import { analyzeImage } from './multimodal.js';
 
 /**
  * 把检索命中格式化为带溯源的上下文片段。
@@ -136,6 +137,24 @@ export interface AgentReplyOptions {
   materialIds?: string[];
   /** 该人物的画像摘要，作为背景注入让回答更贴合对象 */
   personContext?: string;
+  /** 本轮图片对应的文本描述（P3-4 多模态检索用；不传时若有 image 会尝试自动识图提取） */
+  imageQuery?: string;
+}
+
+/**
+ * 把本轮图片转成检索查询（P3-4 多模态检索）。
+ * 图片 → 视觉/OCR 得到文字描述 → 与用户文字拼成查询串。
+ */
+async function buildImageQuery(image: string, userMessage: string): Promise<string> {
+  try {
+    const desc = await analyzeImage(
+      image,
+      '请用简洁的中文描述这张图片的内容，并转录其中的文字（用于检索学习资料）'
+    );
+    return [userMessage, desc].filter(Boolean).join(' ').trim();
+  } catch {
+    return userMessage || '';
+  }
 }
 
 /**
@@ -156,8 +175,15 @@ export async function generateAgentReply(opts: AgentReplyOptions): Promise<strin
   // 可选：把学习资料作为背景注入（优先向量检索，失败退回关键词检索）
   if (useRag) {
     try {
-      const hits = await searchSimilar(userMessage || '图片', 3, { materialIds: opts.materialIds });
-      const similar = hits.length > 0 ? hits : await simpleSearchSimilar(userMessage || '图片', 3);
+      // P3-4 多模态检索：带图时先用图描述生成查询词，再检索资料
+      let query = userMessage;
+      if (image) {
+        query = opts.imageQuery || (await buildImageQuery(image, userMessage));
+      }
+      const hits = query
+        ? await searchSimilar(query, 3, { materialIds: opts.materialIds })
+        : [];
+      const similar = hits.length > 0 ? hits : await simpleSearchSimilar(query || userMessage || '图片', 3);
       if (similar.length > 0) {
         system += `\n\n# 可参考的学习资料（回答时可标注来源）\n${formatHits(similar).join('\n')}`;
       }

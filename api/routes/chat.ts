@@ -16,6 +16,7 @@ import { analyzeImage } from '../services/multimodal.js';
 import { createPersonaAgent } from '../services/personaAgent.js';
 import { analyzeScreenshots } from '../services/analysis/index.js';
 import type { AnalysisResult } from '../services/analysis/types.js';
+import { searchSimilar } from '../services/vectorStore.js';
 import { conversationRepo } from '../services/chatRepo.js';
 import { personRepo } from '../services/personRepo.js';
 import type { Person } from '../services/personTypes.js';
@@ -354,6 +355,29 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
         }).catch(e => console.error('画像回写失败:', errorMessage(e)));
       }
 
+      // P3-4 多模态检索：有图且开启 RAG 时，用「用户文字 + 识别出的对话」作为查询词检索学习资料
+      let ragLines: string[] = [];
+      if (useRag) {
+        try {
+          const dialogText = analysis.dialog.turns.map(t => t.text).join(' ');
+          const query = [text, dialogText].filter(Boolean).join(' ').trim();
+          if (query) {
+            const hits = await searchSimilar(query, 3);
+            if (hits.length > 0) {
+              ragLines = hits.map(h => {
+                const title = h.title || '学习资料';
+                const label = h.chunkIndex !== undefined ? `[${title}·第${h.chunkIndex + 1}段]` : `[${title}]`;
+                return `- ${label} ${h.content}`;
+              });
+              send('step', { step: 0, name: '匹配到相关学习资料', status: 'done', detail: `${hits.length} 条` });
+              res.write(`event: rag\ndata: ${JSON.stringify({ hits: ragLines })}\n\n`);
+            }
+          }
+        } catch (ragErr) {
+          console.warn('多模态检索失败，不影响分析:', errorMessage(ragErr));
+        }
+      }
+
       const summaryText = buildAnalysisSummary(analysis);
       const updated = await conversationRepo.append(userId, convId, {
         role: 'assistant',
@@ -495,6 +519,25 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
         }).catch(e => console.error('画像回写失败:', errorMessage(e)));
       }
 
+      // P3-4 多模态检索：有图且开启 RAG 时，用识别出的对话作为查询词检索学习资料
+      let ragHits: Array<{ label: string; content: string }> = [];
+      if (useRag) {
+        try {
+          const dialogText = analysis.dialog.turns.map(t => t.text).join(' ');
+          const query = [text, dialogText].filter(Boolean).join(' ').trim();
+          if (query) {
+            const hits = await searchSimilar(query, 3);
+            ragHits = hits.map(h => {
+              const title = h.title || '学习资料';
+              const label = h.chunkIndex !== undefined ? `[${title}·第${h.chunkIndex + 1}段]` : `[${title}]`;
+              return { label, content: h.content };
+            });
+          }
+        } catch (ragErr) {
+          console.warn('多模态检索失败，不影响分析:', errorMessage(ragErr));
+        }
+      }
+
       // 组装给用户看的文本摘要（作为助手消息入库，保证历史可读）
       const summaryText = buildAnalysisSummary(analysis);
       const assistantMsg: StoredMessage = {
@@ -515,6 +558,8 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
           reply: summaryText,
           /** 结构化分析结果，前端渲染成卡片 */
           analysis,
+          /** P3-4：命中的学习资料（带来源标注） */
+          ragHits,
         },
       });
       return;

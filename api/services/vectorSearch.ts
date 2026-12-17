@@ -49,7 +49,7 @@ export interface SearchDoc {
  * @param fieldBoost 额外加权字段（如标题、摘要），命中一次加固定分
  */
 export function lexicalSearch(
-  docs: Array<{ id: string; content: string; boostText?: string }>,
+  docs: Array<{ id: string; content: string; boostText?: string; quizBoost?: number }>,
   query: string,
   limit: number,
   fieldBoost = 0.5
@@ -79,6 +79,10 @@ export function lexicalSearch(
       hit += count * w;
       if (boostText && boostText.includes(t)) hit += w * fieldBoost;
       raw += hit;
+    }
+    // P3-5：学习自检的权重继续叠加 —— 命中的 chunk 若答错过（quizBoost>0）优先命中；已掌握则略降
+    if (raw > 0 && typeof doc.quizBoost === 'number') {
+      raw += totalWeight > 0 ? doc.quizBoost * totalWeight : 0;
     }
     const score = totalWeight > 0 ? raw / totalWeight : 0;
     return { id: doc.id, content: doc.content, score };

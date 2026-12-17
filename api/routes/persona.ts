@@ -1,6 +1,11 @@
 import express, { type Request, type Response } from 'express';
 import { v4 as uuidv4 } from 'uuid';
-import { createPersonaAgent, generatePersonaFromMaterials } from '../services/personaAgent.js';
+import {
+  createPersonaAgent,
+  generatePersonaFromMaterials,
+  mergeKnowledgeGraph,
+  adjustKnowledgeWeights,
+} from '../services/personaAgent.js';
 import type { Persona } from '../data/store.js';
 import { getMaterials, getPersonas, addPersona, deletePersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
@@ -153,9 +158,67 @@ router.delete('/persona/:id', (req: Request, res: Response): void => {
   res.json({ success: true });
 });
 
+/**
+ * POST /persona/:id/learn —— 增量学习（P3-2）：把新资料并入已有人格。
+ *
+ * body: { materialIds: string[] }
+ * - 把 materialIds 追加进 persona.materialIds（去重）
+ * - 用新资料摘要合并进 knowledgeGraph（同 sourceMaterialId 更新而非重复）
+ * - 更新 updatedAt
+ */
+router.post('/persona/:id/learn', (req: Request, res: Response): void => {
+  const persona = getPersonas().find(p => p.id === req.params.id);
+  if (!persona) {
+    res.status(404).json({ success: false, error: 'Persona not found' });
+    return;
+  }
+
+  const rawIds = req.body?.materialIds;
+  if (!Array.isArray(rawIds) || rawIds.length === 0) {
+    res.status(400).json({ success: false, error: 'materialIds 不能为空' });
+    return;
+  }
+
+  const wanted = new Set(rawIds.filter((x: unknown): x is string => typeof x === 'string'));
+  const newMaterials = getMaterials().filter(m => wanted.has(m.id) && m.status === 'completed');
+  if (newMaterials.length === 0) {
+    res.status(400).json({ success: false, error: '没有可用的已完成资料' });
+    return;
+  }
+
+  const merged = mergeKnowledgeGraph(
+    persona.knowledgeGraph || [],
+    newMaterials.map(m => ({
+      id: m.id,
+      content: m.content || m.summary || '',
+      summary: m.summary,
+      type: m.type,
+    }))
+  );
+
+  const existingIds = new Set(persona.materialIds || []);
+  for (const m of newMaterials) existingIds.add(m.id);
+
+  persona.materialIds = Array.from(existingIds);
+  persona.knowledgeGraph = merged.graph;
+  persona.updatedAt = new Date();
+  savePersonas(getPersonas());
+
+  res.json({
+    success: true,
+    data: {
+      personaId: persona.id,
+      added: merged.added,
+      updated: merged.updated,
+      totalMaterials: persona.materialIds.length,
+      totalKnowledgeNodes: persona.knowledgeGraph.length,
+    },
+  });
+});
+
 router.post('/persona/:id/feedback', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const { feedback } = req.body;
+  const { feedback, usedNodeIds } = req.body;
 
   const personas = getPersonas();
   const persona = personas.find(p => p.id === id);
@@ -176,16 +239,30 @@ router.post('/persona/:id/feedback', (req: Request, res: Response): void => {
   }
 
   persona.stats.totalConversations++;
-  if (feedback === 'positive') {
+  const fb: 'positive' | 'negative' | 'neutral' =
+    feedback === 'positive' ? 'positive' : feedback === 'negative' ? 'negative' : 'neutral';
+  if (fb === 'positive') {
     persona.stats.successfulInteractions++;
     persona.stats.feedbackScores.push(1);
-  } else if (feedback === 'negative') {
+  } else if (fb === 'negative') {
     persona.stats.failedInteractions++;
     persona.stats.feedbackScores.push(-1);
   } else {
     persona.stats.feedbackScores.push(0);
   }
   persona.stats.lastUpdated = new Date();
+
+  // P3-3：按反馈调整知识节点权重。
+  // usedNodeIds 未传时：正反馈奖励「最近被用过」的节点（lastUsedAt），负反馈只衰减未被使用的节点。
+  if (Array.isArray(persona.knowledgeGraph) && persona.knowledgeGraph.length > 0) {
+    const explicit = Array.isArray(usedNodeIds)
+      ? usedNodeIds.filter((x: unknown): x is string => typeof x === 'string')
+      : null;
+    const targetIds = explicit ?? (fb === 'positive'
+      ? persona.knowledgeGraph.filter(n => n.lastUsedAt).map(n => n.id)
+      : []);
+    persona.knowledgeGraph = adjustKnowledgeWeights(persona.knowledgeGraph, targetIds, fb);
+  }
 
   savePersonas(personas);
   res.json({ success: true });

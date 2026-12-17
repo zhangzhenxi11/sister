@@ -160,14 +160,25 @@ function lexicalFallbackSearch(
     id: string;
     content: string;
     boostText?: string;
+    quizBoost?: number;
     material: (typeof materials)[number];
     chunkIndex?: number;
   }> = [];
   for (const m of materials) {
     const boostText = `${m.title}\n${m.summary || ''}`;
+    /** 该资料各 chunk 的自检权重（答错为正 → 优先命中） */
+    const quizDelta = new Map<number, number>();
+    for (const w of m.quizWeights || []) quizDelta.set(w.chunkIndex, w.delta);
     if (m.chunks && m.chunks.length > 0) {
       m.chunks.forEach((chunk, i) => {
-        docs.push({ id: `${m.id}#${i}`, content: chunk, boostText, material: m, chunkIndex: i });
+        docs.push({
+          id: `${m.id}#${i}`,
+          content: chunk,
+          boostText,
+          quizBoost: quizDelta.get(i),
+          material: m,
+          chunkIndex: i,
+        });
       });
     } else {
       docs.push({ id: m.id, content: m.content || m.summary || '', boostText, material: m });

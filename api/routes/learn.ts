@@ -9,6 +9,8 @@ import { addVectors, deleteVectorsByMaterial, isEmbeddingDegraded } from '../ser
 import { chunkText } from '../services/chunking.js';
 import { getMaterials, addMaterial, saveMaterials, loadMaterials, type Material } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
+import { generateQuiz, gradeQuiz, applyQuizWeights, sanitizeAnswers, type QuizQuestion } from '../services/quiz.js';
+import { detectConflicts } from '../services/conflicts.js';
 
 const router = express.Router();
 
@@ -103,7 +105,7 @@ router.post(
       }
 
       const autoType = detectFileType(req.file.originalname);
-      const { type, title = req.file.originalname, description = '' } = req.body;
+      const { type, title = req.file.originalname, description = '', groupId } = req.body;
       const materialType = (type || autoType) as MaterialType;
 
       // 去重：相同内容哈希且已完成的资料直接复用
@@ -123,6 +125,7 @@ router.post(
         filePath: req.file.path,
         status: 'processing',
         hash,
+        groupId: typeof groupId === 'string' && groupId.trim() ? groupId.trim() : undefined,
         createdAt: new Date(),
       };
 
@@ -209,6 +212,65 @@ router.post('/materials/:id/reprocess', async (req: Request, res: Response): Pro
   }
 });
 
+/**
+ * POST /materials/:id/quiz —— 为一份资料生成学习自检题（P3-5）。
+ * 答案不直接信任前端：这里把「题目 + 正确选项下标」一起返回，
+ * 批改走 POST /quiz/grade 由服务端做（前端无法伪造分数去改权重）。
+ */
+router.post('/materials/:id/quiz', async (req: Request, res: Response): Promise<void> => {
+  const material = getMaterials().find(m => m.id === req.params.id);
+  if (!material) {
+    res.status(404).json({ success: false, error: 'Material not found' });
+    return;
+  }
+  if (material.status !== 'completed') {
+    res.status(400).json({ success: false, error: '资料尚未处理完成，无法出题' });
+    return;
+  }
+  try {
+    const { quiz, mock } = await generateQuiz(material);
+    // 暂存到内存（key: materialId），供 /quiz/grade 批改，避免题目被篡改
+    quizStore.set(material.id, quiz);
+    res.json({ success: true, data: quiz, degraded: mock });
+  } catch (error) {
+    console.error('Generate quiz error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '出题失败') });
+  }
+});
+
+/** 生成后暂存的 quiz（materialId → Quiz） */
+const quizStore = new Map<string, { materialId: string; questions: QuizQuestion[] }>();
+
+/**
+ * POST /quiz/grade —— 提交作答并批改（P3-5）。
+ * body: { materialId: string, answers: number[] }
+ * 批改后把「答错的 chunk」记为权重增量，下次检索优先命中（强化复习）。
+ */
+router.post('/quiz/grade', (req: Request, res: Response): void => {
+  const materialId = typeof req.body?.materialId === 'string' ? req.body.materialId : '';
+  const quiz = quizStore.get(materialId);
+  if (!quiz) {
+    res.status(404).json({ success: false, error: '该资料的题目已过期，请重新出题' });
+    return;
+  }
+  const answers = sanitizeAnswers(req.body?.answers, quiz.questions.length);
+  const grade = gradeQuiz(quiz, answers);
+
+  const material = getMaterials().find(m => m.id === materialId);
+  if (material) {
+    material.quizWeights = applyQuizWeights(material.quizWeights, grade);
+    saveMaterials(getMaterials());
+  }
+
+  res.json({
+    success: true,
+    data: {
+      ...grade,
+      quiz, // 回传题目（含正确答案）便于前端展示解析
+    },
+  });
+});
+
 /** 重建全部已完成资料的分块与向量索引 */
 router.post('/reindex', async (_req: Request, res: Response): Promise<void> => {
   const completed = getMaterials().filter(m => m.status === 'completed');
@@ -235,6 +297,51 @@ router.get('/materials', (req: Request, res: Response): void => {
   const materials = getMaterials();
   res.json({ success: true, data: materials });
 });
+
+/**
+ * PUT /materials/:id/group —— 把资料归入某个学习单元（跨模态 group）。
+ * body: { groupId: string | null }，传 null 表示移出单元。
+ */
+router.put('/materials/:id/group', (req: Request, res: Response): void => {
+  const material = getMaterials().find(m => m.id === req.params.id);
+  if (!material) {
+    res.status(404).json({ success: false, error: 'Material not found' });
+    return;
+  }
+  const raw = req.body?.groupId;
+  const groupId = typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+  material.groupId = groupId;
+  saveMaterials(getMaterials());
+  res.json({ success: true, data: material });
+});
+
+/**
+ * GET /groups —— 列出学习单元（跨模态 group）及组内资料。
+ * 归属同一个 groupId 的多份资料（如 截图×N + 语音 + 文本）合并为一个单元。
+ */
+router.get('/groups', (_req: Request, res: Response): void => {
+  const byGroup = new Map<string, Material[]>();
+  for (const m of getMaterials()) {
+    if (!m.groupId) continue;
+    const list = byGroup.get(m.groupId) ?? [];
+    list.push(m);
+    byGroup.set(m.groupId, list);
+  }
+  const groups = Array.from(byGroup.entries()).map(([groupId, items]) => ({
+    groupId,
+    title: items[0]?.title || '学习单元',
+    materialIds: items.map(i => i.id),
+    types: Array.from(new Set(items.map(i => i.type))),
+    count: items.length,
+    completedCount: items.filter(i => i.status === 'completed').length,
+    /** 单元的合并摘要：各资料摘要拼接（供创建人格时展示） */
+    summary: items.map(i => i.summary).filter(Boolean).join('\n') || undefined,
+    createdAt: items.reduce((min, i) => (i.createdAt < min ? i.createdAt : min), items[0].createdAt),
+  }));
+  groups.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  res.json({ success: true, data: groups });
+});
+
 
 router.delete('/materials/:id', async (req: Request, res: Response): Promise<void> => {
   const { id } = req.params;
@@ -281,6 +388,34 @@ router.get('/materials/:id', (req: Request, res: Response): void => {
   }
 
   res.json({ success: true, data: material });
+});
+
+/**
+ * POST /conflicts —— 资料冲突检测（P3-6）：创建人格前检查所选资料之间是否存在矛盾观点。
+ * body: { materialIds: string[] }
+ * 返回 { conflicts: Conflict[] }；无冲突/无法判断时返回空数组。
+ */
+router.post('/conflicts', async (req: Request, res: Response): Promise<void> => {
+  const ids: unknown = req.body?.materialIds;
+  if (!Array.isArray(ids) || ids.length < 2) {
+    res.json({ success: true, data: { conflicts: [] } });
+    return;
+  }
+  const wanted = new Set(ids.filter((x): x is string => typeof x === 'string'));
+  const selected = getMaterials().filter(m => wanted.has(m.id) && m.status === 'completed');
+  if (selected.length < 2) {
+    res.json({ success: true, data: { conflicts: [] } });
+    return;
+  }
+  try {
+    const { conflicts, mock } = await detectConflicts(
+      selected.map(m => ({ id: m.id, title: m.title, summary: m.summary, content: m.content }))
+    );
+    res.json({ success: true, data: { conflicts }, ...(mock ? { degraded: true } : {}) });
+  } catch (error) {
+    console.error('Conflict detect error:', error);
+    res.json({ success: true, data: { conflicts: [] } });
+  }
 });
 
 router.get('/local-files', (req: Request, res: Response): void => {

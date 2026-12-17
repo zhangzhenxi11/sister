@@ -33,8 +33,11 @@ export interface KnowledgeNode {
   content: string;
   sourceMaterialId?: string;
   embedding?: number[];
+  /** 权重：检索打分用（weight*20）；随用户反馈动态加权/衰减，范围 0.2~3 */
   weight: number;
   createdAt: Date;
+  /** 最近一次被对话引用的时间（权重演化的依据之一） */
+  lastUsedAt?: Date;
 }
 
 export interface PersonaRule {
@@ -90,15 +93,19 @@ class PersonaAgent {
       console.log('knowledgeGraph length:', this.persona.knowledgeGraph?.length);
       
       let contextInfo = '';
+      /** 本次回答检索/引用的知识节点（供权重演化与溯源，不再用 slice(0,3) 占位） */
+      let usedNodeIds: string[] = [];
       
       if (input.useRag && this.persona.knowledgeGraph && this.persona.knowledgeGraph.length > 0) {
         const relevantKnowledge = this.findRelevantKnowledge(input.userMessage);
         console.log('Relevant knowledge count:', relevantKnowledge.length);
         
         if (relevantKnowledge.length > 0) {
+          usedNodeIds = relevantKnowledge.map(k => k.id);
           contextInfo = `\n\n## 你在学习资料中学到的知识（回答时要引用这些知识）：\n${relevantKnowledge.map(k => `- ${k.content}`).join('\n')}`;
         } else {
           console.log('No relevant knowledge found, using ALL knowledge');
+          // 无命中时不把全部知识都算作「引用」，只作为上下文兜底
           contextInfo = `\n\n## 你在学习资料中学到的知识（回答时要引用这些知识）：\n${this.persona.knowledgeGraph.map(k => `- ${k.content}`).join('\n')}`;
         }
       } else {
@@ -128,6 +135,14 @@ class PersonaAgent {
       const thoughtProcess = await this.think(input, contextInfo);
       
       const response = await this.execute(input.userMessage, thoughtProcess, contextInfo);
+
+      // 标记本次被检索命中的知识节点：记录 lastUsedAt 为权重演化提供「近期被用过」信号
+      if (usedNodeIds.length > 0) {
+        const now = new Date();
+        for (const node of this.persona.knowledgeGraph) {
+          if (usedNodeIds.includes(node.id)) node.lastUsedAt = now;
+        }
+      }
       
       const executionTime = Date.now() - startTime;
       
@@ -139,7 +154,7 @@ class PersonaAgent {
           executionTime,
           personaId: this.persona.id,
           confidence: response.confidence,
-          knowledgeSources: this.persona.knowledgeGraph?.slice(0, 3).map(k => k.id) || [],
+          knowledgeSources: usedNodeIds,
         },
       };
     } catch (error) {
@@ -487,6 +502,87 @@ export interface ReflectionResult {
 
 export function createPersonaAgent(persona: Persona): PersonaAgent {
   return new PersonaAgent(persona);
+}
+
+/* ==================== P3 增量学习 + 权重演化 ==================== */
+
+/** 知识节点权重上下限与演化系数 */
+const WEIGHT_MIN = 0.2;
+const WEIGHT_MAX = 3;
+const WEIGHT_UP = 1.2;
+const WEIGHT_DOWN = 0.85;
+
+function clampWeight(w: number): number {
+  if (!Number.isFinite(w)) return 1;
+  return Math.min(WEIGHT_MAX, Math.max(WEIGHT_MIN, Number(w.toFixed(3))));
+}
+
+/**
+ * 把新资料合并进人格的 knowledgeGraph（P3-2 增量学习）。
+ *
+ * 规则：
+ * - 同一来源资料（sourceMaterialId）已有节点时，保留旧节点并更新内容（不重复堆节点）；
+ * - 新资料生成新节点，id 从现有最大编号后继续递增（kg-N）；
+ * - weight 初始为 1。
+ */
+export function mergeKnowledgeGraph(
+  existing: KnowledgeNode[],
+  materials: Array<{ id: string; content: string; summary?: string; type: string }>
+): { graph: KnowledgeNode[]; added: number; updated: number } {
+  const graph = existing.map(n => ({ ...n }));
+  let maxIndex = -1;
+  for (const n of graph) {
+    const m = /^kg-(\d+)$/.exec(n.id);
+    if (m) maxIndex = Math.max(maxIndex, Number(m[1]));
+  }
+
+  let added = 0;
+  let updated = 0;
+  for (const mat of materials) {
+    const content = (mat.summary || mat.content || '').slice(0, 1000);
+    if (!content) continue;
+    const idx = graph.findIndex(n => n.sourceMaterialId === mat.id);
+    if (idx !== -1) {
+      graph[idx] = { ...graph[idx], content };
+      updated += 1;
+      continue;
+    }
+    maxIndex += 1;
+    graph.push({
+      id: `kg-${maxIndex}`,
+      type: (maxIndex % 4 === 0 ? 'concept' : maxIndex % 4 === 1 ? 'strategy' : maxIndex % 4 === 2 ? 'example' : 'rule') as KnowledgeNode['type'],
+      content,
+      sourceMaterialId: mat.id,
+      weight: 1,
+      createdAt: new Date(),
+    });
+    added += 1;
+  }
+
+  return { graph, added, updated };
+}
+
+/**
+ * 按用户反馈调整知识节点权重（P3-3）。
+ *
+ * - positive：本次引用的节点权重 ×1.2（奖励被验证有效的知识）
+ * - negative：本次引用的节点权重 ×0.85（衰减没帮上忙的知识）
+ * - neutral：不动
+ * 未引用的节点每次衰减 0.97（防止冷门知识永久占位），下限 0.2 / 上限 3。
+ */
+export function adjustKnowledgeWeights(
+  graph: KnowledgeNode[],
+  usedNodeIds: string[],
+  feedback: 'positive' | 'negative' | 'neutral'
+): KnowledgeNode[] {
+  const used = new Set(usedNodeIds);
+  return graph.map(node => {
+    let next = node.weight;
+    if (feedback === 'positive' && used.has(node.id)) next = node.weight * WEIGHT_UP;
+    else if (feedback === 'negative' && used.has(node.id)) next = node.weight * WEIGHT_DOWN;
+    else if (!used.has(node.id)) next = node.weight * 0.97;
+    return { ...node, weight: clampWeight(next) };
+  });
 }
 
 export async function generatePersonaFromMaterials(

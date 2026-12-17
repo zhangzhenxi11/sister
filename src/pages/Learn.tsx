@@ -2,10 +2,49 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Upload, FileText, Video, Music, Image, Brain, Check, Sparkles, File,
-  RefreshCw, Clock, AlertCircle, Trash2, X, RotateCcw, Eye, Layers,
+  RefreshCw, Clock, AlertCircle, Trash2, X, RotateCcw, Eye, Layers, GraduationCap,
+  AlertTriangle, Plus, FolderPlus,
 } from 'lucide-react';
 import { authFetch } from '@/stores/authStore';
 import { useLearnStore, type LearningMaterial, type Persona } from '@/stores/learnStore';
+
+/* ==================== P3 类型 ==================== */
+
+interface QuizQuestion {
+  id: string;
+  question: string;
+  options: string[];
+  answerIndex: number;
+  chunkIndex?: number;
+  explanation?: string;
+}
+
+interface QuizGradeResult {
+  correct: number;
+  total: number;
+  results: Array<{ id: string; correct: boolean; chunkIndex?: number; explanation?: string }>;
+  quiz: { materialId: string; questions: QuizQuestion[] };
+}
+
+interface Conflict {
+  materialA: { id: string; title: string };
+  materialB: { id: string; title: string };
+  topic: string;
+  viewA: string;
+  viewB: string;
+  recommendation: string;
+  confidence: number;
+}
+
+interface LearnGroup {
+  groupId: string;
+  title: string;
+  materialIds: string[];
+  types: string[];
+  count: number;
+  completedCount: number;
+  createdAt: string;
+}
 
 const typeIcons: Record<LearningMaterial['type'], typeof FileText> = {
   video: Video,
@@ -90,6 +129,18 @@ export default function Learn() {
   const [reindexing, setReindexing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  /* ---- P3 状态 ---- */
+  const [groups, setGroups] = useState<LearnGroup[]>([]);
+  const [quiz, setQuiz] = useState<QuizGradeResult['quiz'] | null>(null);
+  const [quizAnswers, setQuizAnswers] = useState<number[]>([]);
+  const [quizGrade, setQuizGrade] = useState<QuizGradeResult | null>(null);
+  const [quizLoading, setQuizLoading] = useState(false);
+  const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [conflictLoading, setConflictLoading] = useState(false);
+  /** 增量学习：当前正在「追加学习到」的人格 id */
+  const [learnToPersonaId, setLearnToPersonaId] = useState<string | null>(null);
+  const [learning, setLearning] = useState(false);
+
   const showNotice = useCallback((text: string) => {
     setNotice(text);
     window.setTimeout(() => setNotice(null), 4000);
@@ -113,8 +164,19 @@ export default function Learn() {
     }
   }, [addMaterial, updateMaterial, materials]);
 
+  const fetchGroups = useCallback(async () => {
+    try {
+      const response = await authFetch('/api/learn/groups');
+      const data = await response.json();
+      if (data.success && Array.isArray(data.data)) setGroups(data.data as LearnGroup[]);
+    } catch (error) {
+      console.error('Failed to fetch groups:', error);
+    }
+  }, []);
+
   useEffect(() => {
     fetchMaterials();
+    fetchGroups();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -123,6 +185,8 @@ export default function Learn() {
     if (files.length === 0) return;
 
     setUploading(true);
+    // P3-1 跨模态学习单元：同一次多选的文件归入同一个 group
+    const groupId = files.length > 1 ? `grp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : undefined;
     try {
       for (const file of files) {
         setUploadingName(file.name);
@@ -132,6 +196,7 @@ export default function Learn() {
         formData.append('file', file);
         formData.append('type', type);
         formData.append('title', file.name);
+        if (groupId) formData.append('groupId', groupId);
 
         try {
           const response = await authFetch('/api/learn/upload', {
@@ -165,6 +230,7 @@ export default function Learn() {
       setUploading(false);
       setUploadingName('');
       if (fileInputRef.current) fileInputRef.current.value = '';
+      if (groupId) fetchGroups();
     }
   };
 
@@ -230,6 +296,9 @@ export default function Learn() {
   const openMaterialDetail = async (material: LearningMaterial) => {
     setShowMaterialDetail(material.id);
     setDetailContent('');
+    setQuiz(null);
+    setQuizAnswers([]);
+    setQuizGrade(null);
     try {
       const response = await authFetch(`/api/learn/materials/${material.id}`);
       const data = await response.json();
@@ -239,6 +308,105 @@ export default function Learn() {
       }
     } catch (error) {
       console.error('Fetch material detail error:', error);
+    }
+  };
+
+  /* ---- P3-5 学习自检 ---- */
+  const handleGenerateQuiz = async (materialId: string) => {
+    setQuizLoading(true);
+    setQuizGrade(null);
+    setQuizAnswers([]);
+    try {
+      const response = await authFetch(`/api/learn/materials/${materialId}/quiz`, { method: 'POST' });
+      const data = await response.json();
+      if (data.success && data.data?.questions?.length) {
+        setQuiz(data.data as QuizGradeResult['quiz']);
+        setQuizAnswers(new Array(data.data.questions.length).fill(-1));
+      } else {
+        showNotice(data.error || '出题失败');
+      }
+    } catch (error) {
+      console.error('Generate quiz error:', error);
+      showNotice('出题失败，请检查网络连接');
+    } finally {
+      setQuizLoading(false);
+    }
+  };
+
+  const handleSubmitQuiz = async (materialId: string) => {
+    if (!quiz) return;
+    try {
+      const response = await authFetch('/api/learn/quiz/grade', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ materialId, answers: quizAnswers }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        setQuizGrade(data.data as QuizGradeResult);
+        showNotice(`自检完成：答对 ${data.data.correct}/${data.data.total} 题，答错的知识点将优先复习`);
+      } else {
+        showNotice(data.error || '提交失败');
+      }
+    } catch (error) {
+      console.error('Grade quiz error:', error);
+      showNotice('提交失败，请检查网络连接');
+    }
+  };
+
+  /* ---- P3-6 冲突检测 ---- */
+  const handleCheckConflicts = async () => {
+    if (selectedMaterials.length < 2) return;
+    setConflictLoading(true);
+    setConflicts([]);
+    try {
+      const response = await authFetch('/api/learn/conflicts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ materialIds: selectedMaterials }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        const list = (data.data?.conflicts || []) as Conflict[];
+        setConflicts(list);
+        showNotice(list.length > 0 ? `发现 ${list.length} 处观点冲突，请留意下方提示` : '未发现明显的观点冲突');
+      }
+    } catch (error) {
+      console.error('Conflict check error:', error);
+      showNotice('冲突检测失败');
+    } finally {
+      setConflictLoading(false);
+    }
+  };
+
+  /* ---- P3-2 增量学习：把选中的资料追加到某个人格 ---- */
+  const handleLearnToPersona = async () => {
+    if (!learnToPersonaId || selectedMaterials.length === 0) return;
+    setLearning(true);
+    try {
+      const response = await authFetch(`/api/learn/persona/${learnToPersonaId}/learn`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ materialIds: selectedMaterials }),
+      });
+      const data = await response.json();
+      if (data.success) {
+        const target = personas.find(p => p.id === learnToPersonaId);
+        const mergedIds = Array.from(new Set([...(target?.materialIds || []), ...selectedMaterials]));
+        if (target) {
+          useLearnStore.getState().updatePersona(target.id, { materialIds: mergedIds });
+        }
+        showNotice(`已把 ${selectedMaterials.length} 份资料追加到「${target?.name || '人格'}」：新增 ${data.data.added} 个知识点，更新 ${data.data.updated} 个`);
+        setSelectedMaterials([]);
+        setLearnToPersonaId(null);
+      } else {
+        showNotice('追加学习失败: ' + (data.error || '未知错误'));
+      }
+    } catch (error) {
+      console.error('Learn to persona error:', error);
+      showNotice('追加学习失败，请检查网络连接');
+    } finally {
+      setLearning(false);
     }
   };
 
@@ -518,6 +686,56 @@ export default function Learn() {
                 一键AI分析创建人格
               </button>
             )}
+
+            {/* P3-2 增量学习：把选中资料追加到已有人格 */}
+            {selectedMaterials.length > 0 && personas.length > 0 && (
+              <div className="mt-3 flex items-center gap-2">
+                <select
+                  value={learnToPersonaId || ''}
+                  onChange={(e) => setLearnToPersonaId(e.target.value || null)}
+                  className="flex-1 text-xs bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-gray-700"
+                >
+                  <option value="">追加学习到已有人格…</option>
+                  {personas.map(p => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={handleLearnToPersona}
+                  disabled={!learnToPersonaId || learning}
+                  className="px-3 py-2 bg-indigo-600 text-white text-xs rounded-lg disabled:opacity-40 flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {learning ? '追加中...' : '追加'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* P3-1 跨模态学习单元 */}
+        {groups.length > 0 && (
+          <div className="bg-white rounded-2xl shadow-lg p-4">
+            <h2 className="font-semibold text-gray-800 mb-4 flex items-center gap-2">
+              <FolderPlus className="w-5 h-5 text-indigo-600" />
+              学习单元
+              <span className="ml-auto text-xs text-gray-400">一次多选的资料归为一组</span>
+            </h2>
+            <div className="space-y-2">
+              {groups.map(g => (
+                <div key={g.groupId} className="p-3 bg-gray-50 rounded-xl">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-medium text-gray-800 truncate">{g.title}</p>
+                    <span className="text-[10px] text-gray-400 flex-shrink-0">
+                      {g.completedCount}/{g.count} 已完成
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {g.types.map(t => typeLabels[t as LearningMaterial['type']] || t).join(' + ')}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -651,6 +869,32 @@ export default function Learn() {
                   AI将自动生成：人格名称、性格描述、说话风格、对话规则
                 </p>
               </div>
+
+              {/* P3-6 冲突检测 */}
+              {selectedMaterials.length >= 2 && (
+                <div>
+                  <button
+                    onClick={handleCheckConflicts}
+                    disabled={conflictLoading}
+                    className="w-full py-2 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg text-xs flex items-center justify-center gap-1 disabled:opacity-50"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    {conflictLoading ? '正在检查资料冲突…' : '检测选中的资料是否有矛盾观点'}
+                  </button>
+                  {conflicts.length > 0 && (
+                    <div className="mt-2 space-y-2 max-h-40 overflow-y-auto">
+                      {conflicts.map((c, i) => (
+                        <div key={i} className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs">
+                          <p className="font-medium text-amber-800">冲突主题：{c.topic}</p>
+                          <p className="text-amber-700 mt-1">「{c.materialA.title}」：{c.viewA}</p>
+                          <p className="text-amber-700">「{c.materialB.title}」：{c.viewB}</p>
+                          {c.recommendation && <p className="text-amber-600 mt-1">建议：{c.recommendation}</p>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex gap-3 mt-6">
@@ -751,6 +995,78 @@ export default function Learn() {
               <div className="bg-gray-50 rounded-xl p-3 text-xs text-gray-600 whitespace-pre-wrap break-words max-h-60 overflow-y-auto">
                 {detailContent || '加载中...'}
               </div>
+            </div>
+
+            {/* P3-5 学习自检 */}
+            <div className="border-t border-gray-100 pt-3">
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-xs text-gray-400">学习自检（答错的知识点会优先复习）</p>
+                <button
+                  onClick={() => handleGenerateQuiz(detailMaterial.id)}
+                  disabled={quizLoading}
+                  className="text-xs text-indigo-600 hover:text-indigo-700 flex items-center gap-1 disabled:opacity-50"
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  {quizLoading ? '出题中...' : quiz ? '重新出题' : '出题检测'}
+                </button>
+              </div>
+
+              {quiz && (
+                <div className="space-y-3">
+                  {quiz.questions.map((q, qi) => {
+                    const graded = quizGrade?.results?.[qi];
+                    return (
+                      <div key={q.id} className="p-3 bg-gray-50 rounded-xl">
+                        <p className="text-xs font-medium text-gray-800 mb-2">{qi + 1}. {q.question}</p>
+                        <div className="space-y-1.5">
+                          {q.options.map((opt, oi) => {
+                            const selected = quizAnswers[qi] === oi;
+                            const isCorrect = graded ? oi === q.answerIndex : false;
+                            const isWrongSelected = graded && selected && !graded.correct;
+                            return (
+                              <button
+                                key={oi}
+                                disabled={Boolean(quizGrade)}
+                                onClick={() => setQuizAnswers(prev => {
+                                  const next = [...prev];
+                                  next[qi] = oi;
+                                  return next;
+                                })}
+                                className={`w-full text-left text-xs px-2.5 py-1.5 rounded-lg border transition-colors ${
+                                  isCorrect
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                                    : isWrongSelected
+                                      ? 'bg-red-50 border-red-300 text-red-700'
+                                      : selected
+                                        ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
+                                        : 'bg-white border-gray-200 text-gray-600 hover:border-indigo-200'
+                                }`}
+                              >
+                                {String.fromCharCode(65 + oi)}. {opt}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {graded && q.explanation && (
+                          <p className="text-[11px] text-gray-500 mt-2">解析：{q.explanation}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!quizGrade ? (
+                    <button
+                      onClick={() => handleSubmitQuiz(detailMaterial.id)}
+                      className="w-full py-2 bg-indigo-600 text-white rounded-lg text-xs font-medium"
+                    >
+                      提交答案
+                    </button>
+                  ) : (
+                    <p className="text-xs text-center text-emerald-700 font-medium">
+                      答对 {quizGrade.correct}/{quizGrade.total} 题
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex gap-2">
