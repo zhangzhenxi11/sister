@@ -296,6 +296,19 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
 
+  /**
+   * 心跳保活。
+   *
+   * iOS Safari 对长期无数据的连接会判定超时并中断（报 "Load failed"）。
+   * 分析链路单个模型调用可能耗时数十秒，期间没有任何字节发出，
+   * 所以每 15 秒推一行 SSE 注释（以 ':' 开头，客户端解析时自动忽略）保活。
+   */
+  const heartbeat = setInterval(() => {
+    if (!res.writableEnded) res.write(': ping\n\n');
+  }, 15_000);
+  res.on('close', () => clearInterval(heartbeat));
+  res.on('error', () => clearInterval(heartbeat));
+
   const userId = currentUser(req);
 
   try {

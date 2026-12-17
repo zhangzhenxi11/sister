@@ -79,16 +79,35 @@ async function unwrap<T>(res: Response): Promise<T> {
 }
 
 /**
+ * 把底层错误转成用户看得懂的话。
+ *
+ * iOS Safari 在连接被中断时抛 "Load failed"，Chrome 抛
+ * "Failed to fetch"，直接透传会让用户一头雾水。
+ */
+function friendlyError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e ?? '');
+  if (/load failed|failed to fetch|networkerror/i.test(raw)) {
+    return '连接中断了，请重试（若在手机上，请确认与服务端仍在同一网络）';
+  }
+  if (/timed? ?out|timeout/i.test(raw)) {
+    return '分析超时，请重试';
+  }
+  return raw || '发送失败';
+}
+
+/**
  * 消费 SSE 流，返回 done 事件的数据。
  * onEvent 用于逐步回调（分析进度）。
  *
- * idleTimeoutMs：多久没收到任何事件就判定卡死。分析链路较长，
- * 但每一步都会推 step 事件，所以正常不会超过这个间隔。
+ * idleTimeoutMs：多久没收到任何字节就判定卡死。
+ * 后端每 15 秒推送一行 SSE 心跳注释保活，因此 60 秒仍无数据即视为断线。
+ * 这个值必须小于 iOS Safari 的连接空闲超时，否则浏览器会先掐断连接，
+ * 前端只能拿到笼统的 "Load failed" 而不是明确的超时提示。
  */
 async function consumeStream(
   body: ReadableStream<Uint8Array>,
   onEvent: (evt: { event: string; data: unknown }) => void,
-  idleTimeoutMs = 180_000,
+  idleTimeoutMs = 60_000,
 ): Promise<unknown> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -285,7 +304,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
 
       void get().loadList(personId);
     } catch (e) {
-      set({ error: e instanceof Error ? e.message : '发送失败', steps: [] });
+      set({ error: friendlyError(e), steps: [] });
       const cur = get().current;
       if (cur) {
         set({ current: { ...cur, messages: cur.messages.filter(m => m.localId !== localId) } });
