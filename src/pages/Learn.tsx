@@ -585,26 +585,36 @@ export default function Learn() {
             </h2>
             <div className="space-y-2">
               {failedMaterials.map(material => (
-                <div key={material.id} className="flex items-start gap-3 p-3 bg-red-50 rounded-xl">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-800 truncate">{material.title}</p>
-                    <p className="text-xs text-red-600 mt-1 break-all">{material.error || '处理失败'}</p>
+                <div key={material.id} className="p-3 bg-red-50 rounded-xl">
+                  <div className="flex items-start gap-3">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-gray-800 truncate">{material.title}</p>
+                      <p className="text-xs text-red-600 mt-1 break-all whitespace-pre-wrap">{material.error || '处理失败'}</p>
+                    </div>
+                    <button
+                      onClick={() => handleReprocess(material)}
+                      disabled={reprocessingId === material.id}
+                      className="px-3 py-1.5 bg-white text-indigo-600 text-xs rounded-full border border-indigo-200 flex items-center gap-1 disabled:opacity-50 flex-shrink-0"
+                    >
+                      <RotateCcw className={`w-3 h-3 ${reprocessingId === material.id ? 'animate-spin' : ''}`} />
+                      重试
+                    </button>
+                    <button
+                      onClick={() => handleDeleteMaterial(material)}
+                      className="p-1.5 text-gray-400 hover:text-red-500 flex-shrink-0"
+                      title="删除"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
-                  <button
-                    onClick={() => handleReprocess(material)}
-                    disabled={reprocessingId === material.id}
-                    className="px-3 py-1.5 bg-white text-indigo-600 text-xs rounded-full border border-indigo-200 flex items-center gap-1 disabled:opacity-50"
-                  >
-                    <RotateCcw className={`w-3 h-3 ${reprocessingId === material.id ? 'animate-spin' : ''}`} />
-                    重试
-                  </button>
-                  <button
-                    onClick={() => handleDeleteMaterial(material)}
-                    className="p-1.5 text-gray-400 hover:text-red-500"
-                    title="删除"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {(material.error || '').includes('大模型') || (material.error || '').includes('API Key') || (material.error || '').includes('模型') ? (
+                    <Link
+                      to="/settings"
+                      className="inline-block mt-2 text-xs text-indigo-600 font-medium"
+                    >
+                      去设置页配置大模型 →
+                    </Link>
+                  ) : null}
                 </div>
               ))}
             </div>

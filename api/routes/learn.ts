@@ -56,6 +56,44 @@ function fileHash(filePath: string): string {
   return crypto.createHash('sha1').update(fs.readFileSync(filePath)).digest('hex');
 }
 
+/**
+ * 把底层（可能是英文/带状态码）的错误翻译成用户能看懂的中文提示。
+ * 原始错误仍会打到服务端日志，便于排查。
+ */
+function toFriendlyError(raw: string): string {
+  const msg = raw || '';
+  const lower = msg.toLowerCase();
+
+  if (lower.includes('openai_api_key') && (lower.includes('missing') || lower.includes('empty'))) {
+    return '未配置大模型 API Key：请到「设置 → 大模型配置」填写 Key、Base URL 与模型名后重试';
+  }
+  if (lower.includes('401') || lower.includes('invalid api key') || lower.includes('incorrect api key')) {
+    return 'API Key 无效或已过期：请到「设置 → 大模型配置」检查 Key 是否正确';
+  }
+  if (lower.includes('403') || lower.includes('not authorized') || lower.includes('permission')) {
+    return `当前 API Key 无权访问该模型：请在「设置 → 大模型配置」中把「模型名」改成该 Key 可用的模型后重试（原始信息：${msg}）`;
+  }
+  if (lower.includes('404') || lower.includes('model_not_found') || lower.includes('does not exist')) {
+    return '模型名或 Base URL 不正确：请到「设置 → 大模型配置」检查模型名与 Base URL';
+  }
+  if (lower.includes('429') || lower.includes('rate limit') || lower.includes('quota')) {
+    return '模型调用频率/额度受限：请稍后重试，或检查账户余额/配额';
+  }
+  if (lower.includes('timeout') || lower.includes('timed out') || lower.includes('aborted')) {
+    return '模型调用超时：网络较慢或模型响应过慢，请稍后重试';
+  }
+  if (lower.includes('econnrefused') || lower.includes('fetch failed') || lower.includes('connection error')) {
+    return '连接大模型服务失败：请检查网络或「设置 → 大模型配置」中的 Base URL';
+  }
+  if (msg.includes('图片识别失败')) {
+    return `${msg}（请检查设置中的大模型 Key/模型名，或换一张更清晰的图片重试）`;
+  }
+  if (msg.includes('未提取到文本') || msg.includes('扫描件')) {
+    return '该 PDF 未提取到文本（可能是扫描件），请改用图片上传或先转成文字';
+  }
+  return msg;
+}
+
 /** 按类型做内容提取 */
 async function extractByType(materialType: MaterialType, filePath: string) {
   switch (materialType) {
@@ -157,9 +195,10 @@ router.post(
           ...(isEmbeddingDegraded() ? { degraded: true } : {}),
         });
       } catch (processError) {
-        // 处理失败：落库状态 + 原因，便于前端重试
+        // 处理失败：落库状态 + 中文原因，便于前端展示与重试
+        console.error('[learn/upload] 处理失败:', errorMessage(processError, String(processError)));
         material.status = 'failed';
-        material.error = errorMessage(processError, '处理失败');
+        material.error = toFriendlyError(errorMessage(processError, '处理失败'));
         const materials = getMaterials();
         const index = materials.findIndex(m => m.id === material.id);
         if (index !== -1) {
@@ -205,8 +244,9 @@ router.post('/materials/:id/reprocess', async (req: Request, res: Response): Pro
 
     res.json({ success: true, data: material, ...(isEmbeddingDegraded() ? { degraded: true } : {}) });
   } catch (error) {
+    console.error('[learn/reprocess] 处理失败:', errorMessage(error, String(error)));
     material.status = 'failed';
-    material.error = errorMessage(error, '重新处理失败');
+    material.error = toFriendlyError(errorMessage(error, '重新处理失败'));
     saveMaterials(getMaterials());
     res.status(500).json({ success: false, error: material.error, data: material });
   }

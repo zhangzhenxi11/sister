@@ -88,7 +88,7 @@ export async function analyzeImage(imageData: string, prompt: string): Promise<s
     console.warn('Vision 分析失败，降级为本地 OCR:', errorMessage(error, String(error)));
   }
 
-  // 2) 兜底：Tesseract OCR
+  // 2) 兜底：Tesseract OCR（Vision 失败/无 Key/403 授权不足时都能拿到文字内容）
   try {
     const result = await Tesseract.recognize(uri, 'chi_sim+eng', { logger: () => {} });
     const ocrText = result.data.text.trim();
@@ -97,7 +97,8 @@ export async function analyzeImage(imageData: string, prompt: string): Promise<s
     console.error('OCR 兜底也失败:', errorMessage(error, String(error)));
   }
 
-  return '[图片分析失败]';
+  // 3) 两路都失败：抛出可读的中文原因，而不是返回「[图片分析失败]」让上游误以为成功
+  throw new Error('图片识别失败：视觉模型调用失败且本地 OCR 未提取到文字（图片可能不含可识别文字）');
 }
 
 /** 用 ffmpeg 提取音轨为临时 mp3（失败返回 null，不影响视频处理主流程） */
@@ -180,14 +181,18 @@ export async function processVideo(
     }
   }
 
-  // 抽帧理解（带时间戳）
+  // 抽帧理解（带时间戳）；单帧识别失败不阻断整个视频，降级为跳过该帧
   const frameLines: string[] = [];
   for (const frame of frames) {
-    const analysis = await analyzeImage(
-      frame.file,
-      '这是视频的一帧，请用一两句话描述画面中的关键内容（人物/动作/文字/场景）'
-    );
-    frameLines.push(`[${formatTime(frame.timeSec)}] 画面：${analysis}`);
+    try {
+      const analysis = await analyzeImage(
+        frame.file,
+        '这是视频的一帧，请用一两句话描述画面中的关键内容（人物/动作/文字/场景）'
+      );
+      frameLines.push(`[${formatTime(frame.timeSec)}] 画面：${analysis}`);
+    } catch (error) {
+      console.warn(`第 ${frame.timeSec}s 帧识别失败，跳过:`, errorMessage(error, String(error)));
+    }
   }
 
   const sections: string[] = [];
@@ -230,15 +235,20 @@ export async function processAudio(filePath: string): Promise<ProcessedMaterial>
 }
 
 export async function processImage(filePath: string): Promise<ProcessedMaterial> {
+  // analyzeImage 已在内部做 Vision 优先、OCR 兜底；这里的 summary 只是锦上添花，
+  // 它失败（如模型 403/无 Key）不该让已经拿到的 OCR 文本作废。
   const description = await analyzeImage(
     filePath,
     '请描述这张图片的内容，并完整转录其中出现的文字（若有）'
   );
 
-  const summary = await summarizeContent(
-    description,
-    '请总结这张图片的内容'
-  );
+  let summary: string | undefined;
+  try {
+    summary = await summarizeContent(description, '请总结这张图片的内容');
+  } catch (error) {
+    console.warn('图片摘要生成失败，保留识别原文:', errorMessage(error, String(error)));
+    summary = description.slice(0, 200);
+  }
 
   return {
     id: path.basename(filePath),
@@ -263,10 +273,16 @@ export async function processPdf(filePath: string): Promise<ProcessedMaterial> {
     };
   }
 
-  const summary = await summarizeContent(
-    cleanContent,
-    '请用简洁的语言总结这份PDF文档的主要内容'
-  );
+  let summary: string | undefined;
+  try {
+    summary = await summarizeContent(
+      cleanContent,
+      '请用简洁的语言总结这份PDF文档的主要内容'
+    );
+  } catch (error) {
+    console.warn('PDF 摘要生成失败，保留提取原文:', errorMessage(error, String(error)));
+    summary = cleanContent.slice(0, 200);
+  }
 
   return {
     id: path.basename(filePath),
@@ -282,10 +298,17 @@ export async function processText(filePath: string): Promise<ProcessedMaterial> 
     content.replace(/<[^>]*>/g, ' ')
   );
 
-  const summary = await summarizeContent(
-    cleanContent,
-    '请用简洁的语言总结这段文本的主要内容'
-  );
+  // 摘要失败（模型 403/无 Key/超时）不阻断：保留正文就能后续检索，摘要降级为正文开头
+  let summary: string | undefined;
+  try {
+    summary = await summarizeContent(
+      cleanContent,
+      '请用简洁的语言总结这段文本的主要内容'
+    );
+  } catch (error) {
+    console.warn('文本摘要生成失败，保留原文:', errorMessage(error, String(error)));
+    summary = cleanContent.slice(0, 200);
+  }
 
   return {
     id: path.basename(filePath),
