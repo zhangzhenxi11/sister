@@ -128,26 +128,33 @@ export function reconstructOcrText(data: { words?: OcrWord[]; text?: string }): 
 
   if (lines.length === 0) return '';
 
-  // 3. 行首 x 聚类为缩进层级（间距 > 1.5 倍平均字宽视为新一级）
+  // 3. 行首 x 聚类为缩进层级（树形还原）
+  //    阈值取 max(60px, 3 倍平均字高)：兼容脑图节点内边距抖动，
+  //    超宽间距才视为新一級；层级超 6 级时并归到末级，避免碎片化
   const uniqX = Array.from(new Set(lines.map(l => l.x0))).sort((a, b) => a - b);
+  const mergeGap = Math.max(60, avgH * 3);
   const xGroups: number[][] = [];
   for (const x of uniqX) {
     const group = xGroups[xGroups.length - 1];
-    const gap = Math.max(avgH * 1.5, 30);
-    if (group && x - group[group.length - 1] <= gap) {
+    if (group && x - group[group.length - 1] <= mergeGap) {
       group.push(x);
     } else {
       xGroups.push([x]);
     }
   }
-  const depthOf = (x: number): number =>
-    xGroups.findIndex(g => x >= g[0] - 1 && x <= g[g.length - 1] + 1);
+  const depthOf = (x: number): number => {
+    const idx = xGroups.findIndex(g => x >= g[0] - 1 && x <= g[g.length - 1] + 1);
+    return Math.min(Math.max(0, idx), 5);
+  };
+  const useIndent = xGroups.length > 1;
 
-  // 层级数过多（≥8）说明是普通排版而非树状图，退化为无缩进
-  const useIndent = xGroups.length > 1 && xGroups.length < 8;
-
+  // 4. 树形输出：按 y 顺序，深度缩进 + 分支符
   return lines
-    .map(l => (useIndent ? '  '.repeat(Math.max(0, depthOf(l.x0))) : '') + l.text)
+    .map(l => {
+      if (!useIndent) return l.text;
+      const d = depthOf(l.x0);
+      return '  '.repeat(d) + (d > 0 ? '├─ ' : '') + l.text;
+    })
     .join('\n');
 }
 
