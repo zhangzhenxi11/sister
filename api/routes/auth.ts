@@ -12,19 +12,29 @@ import { sendCode, verifyCode } from '../services/auth/sms.js';
 import { signToken } from '../services/auth/token.js';
 import { requireAuth } from '../middleware/auth.js';
 import { errorMessage } from '../services/errors.js';
-import { addUser, findUserByPhone, findUserById, touchUserLogin } from '../data/store.js';
+import { addUser, findUserByPhone, findUserById, touchUserLogin, updateUser, type User } from '../data/store.js';
 
 const router = Router();
 
 const PHONE_RE = /^1[3-9]\d{9}$/;
 
-function sanitizeUser(user: { id: string; phone: string; nickname: string; createdAt: Date; lastLoginAt: Date }) {
+function sanitizeUser(user: User) {
   return {
     id: user.id,
     phone: user.phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2'),
     nickname: user.nickname,
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt,
+    preferences: user.preferences || null,
+    // llmConfig 只回掩码：Key 永不回传客户端（服务端直接使用）
+    llmConfig: user.llmConfig
+      ? {
+          hasKey: Boolean(user.llmConfig.apiKey),
+          keyTail: user.llmConfig.apiKey ? user.llmConfig.apiKey.slice(-4) : '',
+          baseUrl: user.llmConfig.baseUrl || '',
+          model: user.llmConfig.model || '',
+        }
+      : null,
   };
 }
 
@@ -97,6 +107,42 @@ router.post('/verify', (req: Request, res: Response): void => {
 
 router.get('/me', requireAuth, (req: Request, res: Response): void => {
   const user = findUserById(req.user!.uid);
+  if (!user) {
+    res.status(401).json({ success: false, error: '账号不存在' });
+    return;
+  }
+  res.json({ success: true, data: sanitizeUser(user) });
+});
+
+/**
+ * PUT /api/auth/me —— 更新账号资料
+ * { nickname?, preferences?, llmConfig? { apiKey?, baseUrl?, model? } }
+ * 偏好设置与大模型配置随账号持久化：登录任何设备自动生效，无需逐设备配置。
+ */
+router.put('/me', requireAuth, (req: Request, res: Response): void => {
+  const { nickname, preferences, llmConfig } = req.body || {};
+
+  if (nickname !== undefined) {
+    const n = String(nickname).trim();
+    if (!n || n.length > 20) {
+      res.status(400).json({ success: false, error: '昵称须为 1-20 个字符' });
+      return;
+    }
+  }
+  if (preferences !== undefined && typeof preferences !== 'object') {
+    res.status(400).json({ success: false, error: 'preferences 格式不正确' });
+    return;
+  }
+  if (llmConfig !== undefined && typeof llmConfig !== 'object') {
+    res.status(400).json({ success: false, error: 'llmConfig 格式不正确' });
+    return;
+  }
+
+  const user = updateUser(req.user!.uid, {
+    nickname: nickname !== undefined ? String(nickname).trim() : undefined,
+    preferences: preferences !== undefined ? preferences : undefined,
+    llmConfig: llmConfig !== undefined ? llmConfig : undefined,
+  });
   if (!user) {
     res.status(401).json({ success: false, error: '账号不存在' });
     return;

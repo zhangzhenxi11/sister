@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Heart, MessageCircle, Sparkles, Moon, Sun, KeyRound, Eye, EyeOff, Check, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Heart, MessageCircle, Sparkles, Moon, Sun, KeyRound, Eye, EyeOff, Check, RotateCcw, CloudUpload } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settingsStore';
+import { useAuthStore, updateMe } from '@/stores/authStore';
 
 export default function Settings() {
   const { preferences, setPreferences, theme, setTheme, apiKey, llmBaseUrl, llmModel, setLlmConfig } = useSettingsStore();
+  const { token, user } = useAuthStore();
 
   const [keyInput, setKeyInput] = useState(apiKey);
   const [baseUrlInput, setBaseUrlInput] = useState(llmBaseUrl);
@@ -12,8 +14,36 @@ export default function Settings() {
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
 
+  /** 偏好变更：本地 + 登录时同步到账号（换设备免配置） */
+  const syncPrefs = (patch: Record<string, unknown>) => {
+    setPreferences(patch);
+    if (token) {
+      const s = useSettingsStore.getState();
+      void updateMe({
+        preferences: { ...s.preferences, theme: s.theme, ...patch },
+      }).catch(() => {});
+    }
+  };
+
+  const syncTheme = (t: 'light' | 'dark') => {
+    setTheme(t);
+    if (token) {
+      const s = useSettingsStore.getState();
+      void updateMe({ preferences: { ...s.preferences, theme: t } }).catch(() => {});
+    }
+  };
+
   const handleSaveLlm = () => {
     setLlmConfig({ apiKey: keyInput, baseUrl: baseUrlInput, model: modelInput });
+    if (token) {
+      // apiKey 为空时不覆盖服务器已存 Key（baseUrl/model 照常更新）
+      const llmConfig: { apiKey?: string; baseUrl?: string; model?: string } = {
+        baseUrl: baseUrlInput.trim(),
+        model: modelInput.trim(),
+      };
+      if (keyInput.trim()) llmConfig.apiKey = keyInput.trim();
+      void updateMe({ llmConfig }).catch(() => {});
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
@@ -23,6 +53,9 @@ export default function Settings() {
     setBaseUrlInput('');
     setModelInput('');
     setLlmConfig({ apiKey: '', baseUrl: '', model: '' });
+    if (token) {
+      void updateMe({ llmConfig: { apiKey: '', baseUrl: '', model: '' } }).catch(() => {});
+    }
   };
 
   const relationshipOptions = [
@@ -65,8 +98,14 @@ export default function Settings() {
             <h2 className="font-semibold text-gray-800">大模型配置</h2>
           </div>
           <p className="text-[11px] text-gray-400 mb-3">
-            填写后所有 AI 功能（截图分析、聊天、学习）使用你的 Key；留空则使用服务器默认配置。Key 只保存在本机浏览器。
+            填写后所有 AI 功能使用你的 Key；登录后会同步到账号，换设备免配置。留空则使用服务器默认配置。
           </p>
+          {token && user?.llmConfig?.hasKey && !apiKey && (
+            <p className="flex items-center gap-1 text-[11px] text-emerald-600 bg-emerald-50 rounded-lg px-3 py-2 mb-3">
+              <CloudUpload className="w-3.5 h-3.5" />
+              账号云端已保存配置（模型 {user.llmConfig.model || '默认'} / Key 尾号 {user.llmConfig.keyTail}），本机及其他设备自动生效
+            </p>
+          )}
 
           <label className="block text-xs text-gray-500 mb-1">API Key</label>
           <div className="relative mb-3">
@@ -140,7 +179,7 @@ export default function Settings() {
             {relationshipOptions.map(option => (
               <button
                 key={option.value}
-                onClick={() => setPreferences({ relationshipStatus: option.value })}
+                onClick={() => syncPrefs({ relationshipStatus: option.value })}
                 className={`py-2 px-3 rounded-xl text-sm font-medium transition-colors ${
                   preferences.relationshipStatus === option.value
                     ? 'bg-indigo-600 text-white'
@@ -171,7 +210,7 @@ export default function Settings() {
                     const newInterests = isSelected
                       ? preferences.interests.filter(i => i !== option.value)
                       : [...preferences.interests, option.value];
-                    setPreferences({ interests: newInterests });
+                    syncPrefs({ interests: newInterests });
                   }}
                   className={`py-2 px-3 rounded-xl text-sm font-medium transition-colors ${
                     isSelected
@@ -198,7 +237,7 @@ export default function Settings() {
             {styleOptions.map(option => (
               <button
                 key={option.value}
-                onClick={() => setPreferences({ aiStyle: option.value as 'gentle' | 'rational' | 'humorous' })}
+                onClick={() => syncPrefs({ aiStyle: option.value })}
                 className={`w-full p-3 rounded-xl text-left transition-colors ${
                   preferences.aiStyle === option.value
                     ? 'bg-gradient-to-r from-indigo-600 to-indigo-700 text-white'
@@ -230,7 +269,7 @@ export default function Settings() {
             </div>
             
             <button
-              onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+              onClick={() => syncTheme(theme === 'light' ? 'dark' : 'light')}
               className={`w-12 h-6 rounded-full transition-colors ${
                 theme === 'dark' ? 'bg-indigo-500' : 'bg-gray-200'
               }`}

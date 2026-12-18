@@ -1,12 +1,36 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, User, Settings, LogOut, Phone, CalendarDays } from 'lucide-react';
+import { ArrowLeft, User, Settings, LogOut, Phone, CalendarDays, Pencil, Check, X } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { useAuthStore } from '@/stores/authStore';
+import { useAuthStore, updateMe } from '@/stores/authStore';
 import LoginCard from '@/components/LoginCard';
 
 export default function Profile() {
   const { preferences } = useSettingsStore();
   const { token, user, clearAuth } = useAuthStore();
+
+  const [editingName, setEditingName] = useState(false);
+  const [nameInput, setNameInput] = useState('');
+  const [savingName, setSavingName] = useState(false);
+
+  const startEditName = () => {
+    setNameInput(user?.nickname || '');
+    setEditingName(true);
+  };
+
+  const saveName = async () => {
+    const n = nameInput.trim();
+    if (!n || savingName) return;
+    setSavingName(true);
+    try {
+      await updateMe({ nickname: n });
+      setEditingName(false);
+    } catch {
+      /* 网络异常时保留编辑态 */
+    } finally {
+      setSavingName(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
@@ -26,7 +50,24 @@ export default function Profile() {
                 <User className="w-8 h-8 text-white" />
               </div>
               <div className="flex-1 min-w-0">
-                <h2 className="text-lg font-semibold text-gray-800 truncate">{user.nickname}</h2>
+                {editingName ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={nameInput}
+                      onChange={e => setNameInput(e.target.value)}
+                      maxLength={20}
+                      autoFocus
+                      className="flex-1 min-w-0 px-2 py-1 text-sm bg-gray-100 rounded-lg text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                    />
+                    <button onClick={saveName} className="p-1 text-emerald-600"><Check className="w-4 h-4" /></button>
+                    <button onClick={() => setEditingName(false)} className="p-1 text-gray-400"><X className="w-4 h-4" /></button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <h2 className="text-lg font-semibold text-gray-800 truncate">{user.nickname}</h2>
+                    <button onClick={startEditName} className="p-1 text-gray-400"><Pencil className="w-3.5 h-3.5" /></button>
+                  </div>
+                )}
                 <div className="flex items-center gap-1.5 text-gray-500 text-sm mt-0.5">
                   <Phone className="w-3.5 h-3.5" />
                   {user.phone}
@@ -42,9 +83,14 @@ export default function Profile() {
           <LoginCard />
         )}
 
-        {/* 当前设置 */}
+        {/* 当前设置（登录后随账号同步） */}
         <div className="bg-white rounded-2xl shadow-lg p-4">
-          <h2 className="font-semibold text-gray-800 mb-3">当前设置</h2>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="font-semibold text-gray-800">当前设置</h2>
+            {token && (
+              <span className="text-[10px] text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full">已随账号同步</span>
+            )}
+          </div>
 
           <div className="space-y-3">
             <div className="flex justify-between items-center py-2 border-b border-gray-100">

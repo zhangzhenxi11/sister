@@ -25,3 +25,16 @@ export function withLlmOverride<T>(override: LlmOverride, fn: () => T): T {
 export function getLlmOverride(): LlmOverride {
   return als.getStore() || {};
 }
+
+/**
+ * 登录用户的账号级 LLM 配置合入（鉴权中间件调用）。
+ * 仅填充未被请求头设置的字段：请求头 > 账号配置 > 环境默认。
+ */
+export function mergeLlmOverride(partial: LlmOverride): void {
+  const current = als.getStore() || {};
+  const merged: LlmOverride = { ...current };
+  if (!merged.apiKey && partial.apiKey) merged.apiKey = partial.apiKey;
+  if (!merged.baseURL && partial.baseURL) merged.baseURL = partial.baseURL;
+  if (!merged.model && partial.model) merged.model = partial.model;
+  als.enterWith(merged);
+}

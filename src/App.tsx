@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import Home from "@/pages/Home";
 import Chat from "@/pages/Chat";
@@ -7,8 +8,14 @@ import Settings from "@/pages/Settings";
 import Profile from "@/pages/Profile";
 import RulesLab from "@/pages/RulesLab";
 import BottomNav from "@/components/BottomNav";
+import { hydrateMe } from "@/stores/authStore";
 
 export default function App() {
+  // 启动时若已有登录态：拉取账号资料（偏好设置/大模型配置随账号生效）
+  useEffect(() => {
+    void hydrateMe();
+  }, []);
+
   return (
     <Router>
       {/* pb-24 为移动端底部导航留出空间（桌面端隐藏导航则无影响可忽略） */}

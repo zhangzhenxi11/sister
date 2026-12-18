@@ -6,6 +6,8 @@
  */
 import type { Request, Response, NextFunction } from 'express';
 import { verifyToken, type TokenPayload } from '../services/auth/token.js';
+import { findUserById } from '../data/store.js';
+import { mergeLlmOverride } from '../services/llmContext.js';
 
 function extractToken(req: Request): string | null {
   const header = req.headers.authorization;
@@ -21,12 +23,26 @@ declare module 'express-serve-static-core' {
   }
 }
 
+/** 将登录用户账号中保存的大模型配置合入请求链（用户一次配置，所有设备免配） */
+function applyUserLlmConfig(payload: TokenPayload): void {
+  const user = findUserById(payload.uid);
+  const cfg = user?.llmConfig;
+  if (cfg && (cfg.apiKey || cfg.baseUrl || cfg.model)) {
+    mergeLlmOverride({
+      apiKey: cfg.apiKey,
+      baseURL: cfg.baseUrl,
+      model: cfg.model,
+    });
+  }
+}
+
 export function optionalAuth(req: Request, _res: Response, next: NextFunction): void {
   const token = extractToken(req);
   if (token) {
     const payload = verifyToken(token);
     if (payload) {
       req.user = payload;
+      applyUserLlmConfig(payload);
     }
   }
   next();
@@ -40,5 +56,6 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     return;
   }
   req.user = payload;
+  applyUserLlmConfig(payload);
   next();
 }

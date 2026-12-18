@@ -2,18 +2,35 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { useSettingsStore } from './settingsStore';
 
+export interface UserPreferences {
+  relationshipStatus?: string;
+  interests?: string[];
+  aiStyle?: 'gentle' | 'rational' | 'humorous';
+  theme?: 'light' | 'dark';
+}
+
+export interface LlmConfigMasked {
+  hasKey: boolean;
+  keyTail: string;
+  baseUrl: string;
+  model: string;
+}
+
 export interface AuthUser {
   id: string;
   phone: string;
   nickname: string;
   createdAt: string;
   lastLoginAt: string;
+  preferences: UserPreferences | null;
+  llmConfig: LlmConfigMasked | null;
 }
 
 interface AuthState {
   token: string | null;
   user: AuthUser | null;
   setAuth: (token: string, user: AuthUser) => void;
+  setUser: (user: AuthUser) => void;
   clearAuth: () => void;
 }
 
@@ -22,7 +39,11 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       token: null,
       user: null,
-      setAuth: (token, user) => set({ token, user }),
+      setAuth: (token, user) => {
+        set({ token, user });
+        applyServerPreferences(user.preferences);
+      },
+      setUser: (user) => set({ user }),
       clearAuth: () => set({ token: null, user: null }),
     }),
     { name: 'emotion-ai-auth' }
@@ -76,4 +97,52 @@ export async function verifySmsCode(phone: string, code: string): Promise<{ toke
     throw new Error(json.error || '验证失败');
   }
   return json.data as { token: string; user: AuthUser; isNewUser: boolean };
+}
+
+/** 应用账号偏好到本地设置（登录/启动时调用，服务端为权威来源） */
+function applyServerPreferences(prefs: UserPreferences | null): void {
+  if (!prefs) return;
+  const s = useSettingsStore.getState();
+  const patch: Record<string, unknown> = {};
+  if (prefs.relationshipStatus) patch.relationshipStatus = prefs.relationshipStatus;
+  if (prefs.interests) patch.interests = prefs.interests;
+  if (prefs.aiStyle) patch.aiStyle = prefs.aiStyle;
+  if (Object.keys(patch).length > 0) s.setPreferences(patch);
+  if (prefs.theme && prefs.theme !== s.theme) s.setTheme(prefs.theme);
+}
+
+/** 拉取最新账号资料（含账号级偏好与大模型配置），登录态恢复时调用 */
+export async function hydrateMe(): Promise<void> {
+  if (!useAuthStore.getState().token) return;
+  try {
+    const res = await authFetch('/api/auth/me');
+    const json = await res.json();
+    if (json.success) {
+      useAuthStore.getState().setUser(json.data as AuthUser);
+      applyServerPreferences((json.data as AuthUser).preferences);
+    }
+  } catch { /* 离线容忍 */ }
+}
+
+/**
+ * 更新账号资料并同步服务端（昵称 / 偏好设置 / 大模型配置）。
+ * llmConfig.apiKey 传空串表示清除服务器已存 Key；不传则保持不变。
+ */
+export async function updateMe(patch: {
+  nickname?: string;
+  preferences?: UserPreferences;
+  llmConfig?: { apiKey?: string; baseUrl?: string; model?: string };
+}): Promise<AuthUser> {
+  const res = await authFetch('/api/auth/me', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const json = await res.json();
+  if (!json.success) {
+    throw new Error(json.error || '保存失败');
+  }
+  const user = json.data as AuthUser;
+  useAuthStore.getState().setUser(user);
+  return user;
 }

@@ -307,12 +307,30 @@ export function persistConversations(): void {
 /* 用户持久化（手机号账号）                                             */
 /* ------------------------------------------------------------------ */
 
+export interface UserPreferences {
+  relationshipStatus?: string;
+  interests?: string[];
+  aiStyle?: 'gentle' | 'rational' | 'humorous';
+  theme?: 'light' | 'dark';
+}
+
+export interface UserLlmConfig {
+  /** 服务端存储的自定义大模型 Key（敏感：GET /me 只回掩码，不回原文） */
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+}
+
 export interface User {
   id: string;
   phone: string;
   nickname: string;
   createdAt: Date;
   lastLoginAt: Date;
+  /** 账号级偏好设置（登录即下发，换设备免配置） */
+  preferences?: UserPreferences;
+  /** 账号级大模型配置（服务端生效，请求链自动应用） */
+  llmConfig?: UserLlmConfig;
 }
 
 const usersFile = path.join(dataDir, 'users.json');
@@ -363,4 +381,29 @@ export function touchUserLogin(id: string): void {
     user.lastLoginAt = new Date();
     saveUsers();
   }
+}
+
+/** 更新账号资料（昵称/偏好/大模型配置） */
+export function updateUser(
+  id: string,
+  patch: {
+    nickname?: string;
+    preferences?: UserPreferences;
+    llmConfig?: UserLlmConfig;
+  },
+): User | undefined {
+  const user = findUserById(id);
+  if (!user) return undefined;
+  if (patch.nickname !== undefined) user.nickname = patch.nickname;
+  if (patch.preferences !== undefined) user.preferences = patch.preferences;
+  if (patch.llmConfig !== undefined) {
+    const next: UserLlmConfig = { ...(user.llmConfig || {}) };
+    // apiKey 字段仅在显式传入时变更（传空串表示清除）；其余字段直接覆盖
+    if (patch.llmConfig.apiKey !== undefined) next.apiKey = patch.llmConfig.apiKey || undefined;
+    if (patch.llmConfig.baseUrl !== undefined) next.baseUrl = patch.llmConfig.baseUrl || undefined;
+    if (patch.llmConfig.model !== undefined) next.model = patch.llmConfig.model || undefined;
+    user.llmConfig = next;
+  }
+  saveUsers();
+  return user;
 }
