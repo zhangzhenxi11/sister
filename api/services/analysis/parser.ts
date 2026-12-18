@@ -7,6 +7,7 @@
  *       LLM 失败时降级启发式（逐行 unknown，保住原始文字）。
  */
 import Tesseract from 'tesseract.js';
+import { reconstructOcrText } from '../multimodal.js';
 import { chatJSON, visionJSON, MOCK_MODE } from './llm.js';
 import { errorMessage } from '../errors.js';
 import { pick, pickString } from '../json.js';
@@ -45,12 +46,12 @@ function toDataUrl(base64: string): string {
   return `data:${mime};base64,${base64}`;
 }
 
-/** 本地 OCR 单张截图（tesseract 支持 data URL 直读） */
+/** 本地 OCR 单张截图（tesseract 支持 data URL 直读）；坐标重建保留对话行序、滤除状态栏噪声 */
 async function ocrImage(base64: string): Promise<string> {
   const result = await Tesseract.recognize(toDataUrl(base64), 'chi_sim+eng', {
     logger: () => {},
   });
-  return (result.data.text || '').trim();
+  return reconstructOcrText(result.data);
 }
 
 /** 启发式降级：OCR 文本逐行转为 unknown 轮次，保住原始内容 */

@@ -57,6 +57,100 @@ function toDataUri(input: string): string {
   return `data:image/jpeg;base64,${input}`;
 }
 
+/* ------------------------------------------------------------------ */
+/* OCR 文本重建：坐标聚类 → 行合并 → 噪声过滤 → 缩进还原层级            */
+/* 对思维导图/脑图类图片尤其关键：默认 text 输出会打散结构、混入状态栏噪声 */
+/* ------------------------------------------------------------------ */
+
+interface OcrWord {
+  text: string;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+}
+
+const CJK_RE = /[\u4e00-\u9fff\u3400-\u4dbf]/;
+
+/** 词拼接：中英文之间留空格，CJK 字符之间去空格 */
+function joinWords(words: string[]): string {
+  return words
+    .join(' ')
+    .replace(/([\u4e00-\u9fff\u3400-\u4dbf])\s+(?=[\u4e00-\u9fff\u3400-\u4dbf])/g, '$1')
+    .replace(/([\u4e00-\u9fff\u3400-\u4dbf])\s+(?=[，。：；！？、）】」])/g, '$1')
+    .replace(/([（【「])\s+(?=[\u4e00-\u9fff\u3400-\u4dbf])/g, '$1')
+    .trim();
+}
+
+/** 行是否有意义：至少含一个 CJK 字符，或 3 个以上的字母数字 */
+function isMeaningfulLine(text: string): boolean {
+  if (CJK_RE.test(text)) return true;
+  return (text.match(/[a-zA-Z0-9]/g) || []).length >= 3;
+}
+
+/**
+ * 从 tesseract 结构化结果重建文本。
+ * 行内按 x 排序、行间按 y 排序；按行首 x 坐标聚类出缩进层级，
+ * 还原思维导图/大纲的树状结构，并过滤状态栏等纯符号噪声行。
+ */
+export function reconstructOcrText(data: { words?: OcrWord[]; text?: string }): string {
+  const words = (data.words || []).filter(w => w.text && w.text.trim());
+  if (words.length === 0) {
+    return (data.text || '').trim();
+  }
+
+  const avgH = words.reduce((s, w) => s + (w.bbox.y1 - w.bbox.y0), 0) / words.length || 10;
+
+  // 1. 按 y 中心聚类成行
+  const sorted = words
+    .map(w => ({ ...w, cy: (w.bbox.y0 + w.bbox.y1) / 2 }))
+    .sort((a, b) => a.cy - b.cy);
+  const lineWords: Array<Array<OcrWord & { cy: number }>> = [];
+  for (const w of sorted) {
+    const last = lineWords[lineWords.length - 1];
+    const lastCy = last ? last.reduce((s, x) => s + x.cy, 0) / last.length : -1e9;
+    if (last && Math.abs(w.cy - lastCy) < avgH * 0.7) {
+      last.push(w);
+    } else {
+      lineWords.push([w]);
+    }
+  }
+
+  // 2. 行内 x 排序拼接 + 噪声过滤
+  const lines = lineWords
+    .map(ws => {
+      ws.sort((a, b) => a.bbox.x0 - b.bbox.x0);
+      return {
+        x0: Math.min(...ws.map(w => w.bbox.x0)),
+        y0: Math.min(...ws.map(w => w.bbox.y0)),
+        text: joinWords(ws.map(w => w.text)),
+      };
+    })
+    .filter(l => isMeaningfulLine(l.text))
+    .sort((a, b) => a.y0 - b.y0);
+
+  if (lines.length === 0) return '';
+
+  // 3. 行首 x 聚类为缩进层级（间距 > 1.5 倍平均字宽视为新一级）
+  const uniqX = Array.from(new Set(lines.map(l => l.x0))).sort((a, b) => a - b);
+  const xGroups: number[][] = [];
+  for (const x of uniqX) {
+    const group = xGroups[xGroups.length - 1];
+    const gap = Math.max(avgH * 1.5, 30);
+    if (group && x - group[group.length - 1] <= gap) {
+      group.push(x);
+    } else {
+      xGroups.push([x]);
+    }
+  }
+  const depthOf = (x: number): number =>
+    xGroups.findIndex(g => x >= g[0] - 1 && x <= g[g.length - 1] + 1);
+
+  // 层级数过多（≥8）说明是普通排版而非树状图，退化为无缩进
+  const useIndent = xGroups.length > 1 && xGroups.length < 8;
+
+  return lines
+    .map(l => (useIndent ? '  '.repeat(Math.max(0, depthOf(l.x0))) : '') + l.text)
+    .join('\n');
+}
+
 /**
  * 图片理解：Vision 优先、本地 OCR 兜底。
  *
@@ -70,17 +164,17 @@ export async function analyzeImage(imageData: string, prompt: string): Promise<s
   try {
     const openai = getOpenAI();
     const response = await openai.chat.completions.create({
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      model: getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini',
       messages: [
         {
           role: 'user',
           content: [
             { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: uri, detail: 'low' } },
+            { type: 'image_url', image_url: { url: uri, detail: 'high' } },
           ],
         },
       ],
-      max_tokens: 500,
+      max_tokens: 1500,
     });
     const text = response.choices[0]?.message?.content?.trim();
     if (text) return text;
@@ -91,7 +185,7 @@ export async function analyzeImage(imageData: string, prompt: string): Promise<s
   // 2) 兜底：Tesseract OCR（Vision 失败/无 Key/403 授权不足时都能拿到文字内容）
   try {
     const result = await Tesseract.recognize(uri, 'chi_sim+eng', { logger: () => {} });
-    const ocrText = result.data.text.trim();
+    const ocrText = reconstructOcrText(result.data);
     if (ocrText) return `图片文字内容：\n${ocrText}`;
   } catch (error) {
     console.error('OCR 兜底也失败:', errorMessage(error, String(error)));

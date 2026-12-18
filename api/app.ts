@@ -72,8 +72,8 @@ app.use((req: Request, _res: Response, next: NextFunction): void => {
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 
 app.use('/api/auth', authRoutes)
-app.use('/api/learn', learnRoutes)
-app.use('/api/learn', personaRoutes)
+app.use('/api/learn', optionalAuth, learnRoutes)
+app.use('/api/learn', optionalAuth, personaRoutes)
 // optionalAuth：有 token 则挂载 req.user（用于按用户隔离会话），无则匿名放行
 app.use('/api/chat', optionalAuth, chatRoutes)
 app.use('/api/analyze', optionalAuth, analyzeRoutes)
