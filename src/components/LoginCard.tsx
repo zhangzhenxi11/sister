@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
-import { LogIn, Loader2 } from 'lucide-react';
-import { useAuthStore, sendSmsCode, verifySmsCode } from '@/stores/authStore';
+import { LogIn, Loader2, Wrench } from 'lucide-react';
+import { useAuthStore, sendSmsCode, verifySmsCode, devLogin } from '@/stores/authStore';
 
 /** 手机号 + 验证码登录卡片（Analyze / Profile 共用） */
 export default function LoginCard() {
@@ -10,7 +10,20 @@ export default function LoginCard() {
   const [devCode, setDevCode] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState<'send' | 'login' | null>(null);
+  const [busy, setBusy] = useState<'send' | 'login' | 'dev' | null>(null);
+
+  const handleDevLogin = async () => {
+    setError('');
+    setBusy('dev');
+    try {
+      const data = await devLogin();
+      setAuth(data.token, data.user);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -88,6 +101,14 @@ export default function LoginCard() {
       >
         {busy === 'login' && <Loader2 className="w-4 h-4 animate-spin" />}
         登录
+      </button>
+      <button
+        onClick={handleDevLogin}
+        disabled={busy === 'dev'}
+        className="w-full py-2 rounded-xl text-gray-400 text-xs flex items-center justify-center gap-1.5 hover:text-indigo-500"
+      >
+        {busy === 'dev' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wrench className="w-3.5 h-3.5" />}
+        开发者一键登录（免验证码，仅测试环境）
       </button>
     </div>
   );

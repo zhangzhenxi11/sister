@@ -105,6 +105,37 @@ router.post('/verify', (req: Request, res: Response): void => {
   });
 });
 
+/**
+ * POST /api/auth/dev-login —— 开发者一键登录（免验证码）
+ * 仅在 SMS_PROVIDER=mock（测试环境）下开放；生产配置真实短信服务后自动失效。
+ */
+router.post('/dev-login', (req: Request, res: Response): void => {
+  // 与 sms.ts 判定一致：未配置或 mock 均为测试环境；配置真实服务商后自动失效
+  if ((process.env.SMS_PROVIDER || 'mock') !== 'mock') {
+    res.status(403).json({ success: false, error: '开发者登录仅在测试环境可用' });
+    return;
+  }
+  const DEV_PHONE = '10000000000';
+  let user = findUserByPhone(DEV_PHONE);
+  let isNewUser = false;
+  if (!user) {
+    isNewUser = true;
+    user = {
+      id: uuidv4(),
+      phone: DEV_PHONE,
+      nickname: '开发者',
+      createdAt: new Date(),
+      lastLoginAt: new Date(),
+    };
+    addUser(user);
+  } else {
+    touchUserLogin(user.id);
+  }
+  const token = signToken(user.id, user.phone);
+  console.log(`[auth] 开发者一键登录: ${user.phone}`);
+  res.json({ success: true, data: { token, isNewUser, user: sanitizeUser(user) } });
+});
+
 router.get('/me', requireAuth, (req: Request, res: Response): void => {
   const user = findUserById(req.user!.uid);
   if (!user) {

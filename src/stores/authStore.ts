@@ -99,6 +99,16 @@ export async function verifySmsCode(phone: string, code: string): Promise<{ toke
   return json.data as { token: string; user: AuthUser; isNewUser: boolean };
 }
 
+/** 开发者一键登录（仅测试环境，生产返回 403） */
+export async function devLogin(): Promise<{ token: string; user: AuthUser; isNewUser: boolean }> {
+  const res = await fetch('/api/auth/dev-login', { method: 'POST' });
+  const json = await res.json();
+  if (!json.success) {
+    throw new Error(json.error || '开发者登录不可用');
+  }
+  return json.data as { token: string; user: AuthUser; isNewUser: boolean };
+}
+
 /** 应用账号偏好到本地设置（登录/启动时调用，服务端为权威来源） */
 function applyServerPreferences(prefs: UserPreferences | null): void {
   if (!prefs) return;
