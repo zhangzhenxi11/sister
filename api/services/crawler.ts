@@ -1,15 +1,19 @@
 /**
- * 开发者专用的网页爬取服务
+ * 开发者专用的网页爬取服务（含 JS 渲染）
  *
- * 场景：课程站点需要登录才能看内容，用户把自己浏览器的 Cookie 提供进来，
- * 由服务端带着 Cookie 去抓页面并提取正文，入学习库。
+ * 普通 fetch 抓 SPA 只能拿到空壳（正文由 JS 渲染），
+ * 所以正文过短时会改用本机 Chrome（无头模式 + DevTools Protocol）渲染后再取 HTML。
  *
- * 安全约束：
- * - 只接受 http/https
- * - 禁止抓取内网地址（SSRF 防护）：localhost、10.x、172.16-31.x、192.168.x、169.254.x
+ * 安全约束（与之前一致）：
+ * - 只接受 http/https，拒绝内网地址（SSRF 防护）
  * - 超时、大小上限
- * - 仅开发者可用（由路由层的 x-dev-key 校验，见 routes/dev.ts）
+ * - 仅开发者可用（x-dev-key，由 routes/dev.ts 校验）
  */
+import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
 import { errorMessage } from './errors.js';
 
 export interface CrawlOptions {
@@ -27,10 +31,14 @@ export interface CrawlResult {
   text: string;
   /** 原始 HTML 长度（诊断用） */
   htmlLength: number;
+  /** 是否走了 Chrome 渲染路径 */
+  rendered: boolean;
 }
 
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
-const DEFAULT_TIMEOUT_MS = 20_000;
+const DEFAULT_TIMEOUT_MS = 40_000;
+/** 页面 load 后额外等待：让异步数据/字体渲染完 */
+const RENDER_WAIT_MS = 2500;
 
 /** 判断是否内网地址（SSRF 防护） */
 function isPrivateHost(host: string): boolean {
@@ -41,17 +49,45 @@ function isPrivateHost(host: string): boolean {
   if (/^192\.168\./.test(h)) return true;
   if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(h)) return true;
   if (/^169\.254\./.test(h)) return true;
-  // IPv6 本机/内网
   if (h === '[::1]' || h === '::1' || /^\[?fe80:/i.test(h) || /^\[?f[cd][0-9a-f]{2}:/i.test(h)) return true;
   return false;
 }
 
-/**
- * 去掉 script/style 等非正文标签，再按块级标签换行，最后压缩空白。
- * 不追求完美解析，够用即可（后续可替换为正文提取库）。
- */
+/** 找一个空闲端口 */
+function findFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => resolve(port));
+    });
+    srv.on('error', reject);
+  });
+}
+
+/** 在常见位置找 Chrome/Edge */
+function findChrome(): string | null {
+  const candidates = [
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) return p;
+    } catch { /* 忽略 */ }
+  }
+  return null;
+}
+
+/** 去掉非正文标签，按块级标签换行，压缩空白 */
 function extractMainText(html: string): string {
-  // 去掉 script/style/noscript/svg/nav/header/footer/iframe 等
   let s = html.replace(/<script[\s\S]*?<\/script>/gi, ' ');
   s = s.replace(/<style[\s\S]*?<\/style>/gi, ' ');
   s = s.replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ');
@@ -59,10 +95,8 @@ function extractMainText(html: string): string {
   s = s.replace(/<nav[\s\S]*?<\/nav>/gi, ' ');
   s = s.replace(/<header[\s\S]*?<\/header>/gi, ' ');
   s = s.replace(/<footer[\s\S]*?<\/footer>/gi, ' ');
-  // 块级元素前后换行
   s = s.replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, '\n');
   s = s.replace(/<[^>]+>/g, ' ');
-  // HTML 实体解码
   s = s
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
@@ -72,7 +106,6 @@ function extractMainText(html: string): string {
     .replace(/&#39;/g, "'")
     .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
-  // 逐行压缩空白，丢掉空行
   return s
     .split('\n')
     .map(l => l.replace(/[ \t\u00a0]+/g, ' ').trim())
@@ -87,10 +120,176 @@ function extractTitle(html: string): string {
   return m[1].replace(/\s+/g, ' ').trim();
 }
 
+/* ---------------- CDP 最小客户端 ---------------- */
+
+interface CdpConnection {
+  send(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  on(event: string, handler: (params: Record<string, unknown>) => void): void;
+  close(): void;
+}
+
+/** 连上 CDP 的 WebSocket 端点 */
+async function connectCdp(wsUrl: string): Promise<CdpConnection> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    let nextId = 1;
+    const pending = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
+    const listeners = new Map<string, Array<(params: Record<string, unknown>) => void>>();
+
+    ws.addEventListener('open', () => {
+      resolve({
+        send(method, params = {}) {
+          return new Promise((res, rej) => {
+            const id = nextId++;
+            pending.set(id, { resolve: res, reject: rej });
+            ws.send(JSON.stringify({ id, method, params }));
+          });
+        },
+        on(event, handler) {
+          if (!listeners.has(event)) listeners.set(event, []);
+          listeners.get(event)!.push(handler);
+        },
+        close() {
+          try { ws.close(); } catch { /* 忽略 */ }
+        },
+      });
+    });
+    ws.addEventListener('message', (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as {
+          id?: number; method?: string; params?: Record<string, unknown>;
+          result?: Record<string, unknown>; error?: { message?: string };
+        };
+        if (msg.id && pending.has(msg.id)) {
+          const p = pending.get(msg.id)!;
+          pending.delete(msg.id);
+          if (msg.error) p.reject(new Error(msg.error.message || 'CDP 错误'));
+          else p.resolve(msg.result ?? {});
+        } else if (msg.method && listeners.has(msg.method)) {
+          for (const h of listeners.get(msg.method)!) h(msg.params ?? {});
+        }
+      } catch { /* 忽略 */ }
+    });
+    ws.addEventListener('error', () => reject(new Error('CDP 连接失败')));
+    ws.addEventListener('close', () => {
+      for (const p of pending.values()) p.reject(new Error('CDP 连接已关闭'));
+    });
+  });
+}
+
+/** 轮询 /json/version 拿 browser ws 端点 */
+async function getBrowserWs(port: number): Promise<string> {
+  for (let i = 0; i < 40; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json/version`);
+      const j = (await res.json()) as { webSocketDebuggerUrl?: string };
+      if (j.webSocketDebuggerUrl) return j.webSocketDebuggerUrl;
+    } catch { /* Chrome 还没起好 */ }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  throw new Error('Chrome 调试端口未就绪');
+}
+
+/** 启动无头 Chrome 渲染页面，返回渲染后的 HTML */
+async function renderWithChrome(url: string, cookie: string | undefined, timeoutMs: number): Promise<string> {
+  const chromePath = findChrome();
+  if (!chromePath) throw new Error('未找到 Chrome/Edge，无法渲染 JS 页面');
+
+  const port = await findFreePort();
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guanlan-crawl-'));
+
+  const args = [
+    `--remote-debugging-port=${port}`,
+    `--user-data-dir=${userDataDir}`,
+    '--headless=new',
+    '--disable-gpu',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    '--disable-extensions',
+    '--window-size=1280,2000',
+    'about:blank',
+  ];
+
+  let proc: ChildProcess | null = null;
+  let browserCdp: CdpConnection | null = null;
+  let tabCdp: CdpConnection | null = null;
+
+  try {
+    proc = spawn(chromePath, args, { stdio: 'ignore', windowsHide: true });
+
+    const browserWs = await getBrowserWs(port);
+    browserCdp = await connectCdp(browserWs);
+
+    // 新建标签页
+    const created = (await browserCdp.send('Target.createTarget', { url: 'about:blank' })) as { targetId?: string };
+    const targetId = created.targetId;
+    if (!targetId) throw new Error('无法新建标签页');
+
+    // 关闭 browser 级连接，改用该 tab 的页面级 ws（避免 flatten sessionId 的复杂度）
+    browserCdp.close();
+    browserCdp = null;
+
+    const tabList = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as Array<{ id: string; type?: string; webSocketDebuggerUrl: string }>;
+    const tab = tabList.find(t => t.id === targetId) ?? tabList.find(t => t.type === 'page');
+    if (!tab?.webSocketDebuggerUrl) throw new Error('找不到标签页调试端点');
+
+    tabCdp = await connectCdp(tab.webSocketDebuggerUrl);
+
+    // 注入 Cookie（设置到目标域名）
+    let host = '';
+    try { host = new URL(url).hostname; } catch { /* 忽略 */ }
+    if (cookie && cookie.trim() && host) {
+      const cookies = cookie
+        .split(';')
+        .map(s => s.trim())
+        .filter(s => s.includes('='))
+        .map(s => {
+          const idx = s.indexOf('=');
+          return { name: s.slice(0, idx).trim(), value: s.slice(idx + 1).trim(), domain: host, path: '/' };
+        });
+      if (cookies.length > 0) {
+        try {
+          await tabCdp.send('Network.setCookies', { cookies });
+        } catch (e) {
+          console.warn('[crawler] 设置 Cookie 失败:', errorMessage(e, String(e)));
+        }
+      }
+    }
+
+    // 导航并等待 load
+    const loaded = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('页面加载超时')), timeoutMs);
+      tabCdp!.on('Page.loadEventFired', () => { clearTimeout(timer); resolve(); });
+    });
+    await tabCdp.send('Page.enable');
+    await tabCdp.send('Page.navigate', { url });
+
+    try {
+      await loaded;
+    } catch {
+      // load 没来不一定失败（有的页面很晚），继续尝试取 DOM
+    }
+    // 额外等待：让异步数据渲染
+    await new Promise(r => setTimeout(r, RENDER_WAIT_MS));
+
+    const evalRes = (await tabCdp.send('Runtime.evaluate', {
+      expression: 'document.documentElement.outerHTML',
+      returnByValue: true,
+    })) as { result?: { value?: string } };
+    return evalRes?.result?.value || '';
+  } finally {
+    try { tabCdp?.close(); } catch { /* 忽略 */ }
+    try { browserCdp?.close(); } catch { /* 忽略 */ }
+    try { proc?.kill(); } catch { /* 忽略 */ }
+    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+}
+
 /**
  * 抓取一个网页并提取正文。
  *
- * @throws {Error} 网络失败/超时/非 2xx/响应过大
+ * 先试普通 fetch（快）；正文过短（SPA 空壳）时自动改用 Chrome 渲染后再取。
  */
 export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
   const { url, cookie, timeoutMs = DEFAULT_TIMEOUT_MS } = opts;
@@ -108,45 +307,61 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
     throw new Error('不允许抓取内网地址');
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
+  // ── 第一步：普通 fetch ──
+  let html = '';
   try {
-    const headers: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-    };
-    if (cookie && cookie.trim()) headers.Cookie = cookie.trim();
-
-    const res = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
-
-    if (!res.ok) {
-      throw new Error(`抓取失败：HTTP ${res.status}（可能 Cookie 失效或需要登录）`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 20_000));
+    try {
+      const headers: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+      };
+      if (cookie && cookie.trim()) headers.Cookie = cookie.trim();
+      const res = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
+      if (res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (/text\/html|application\/xhtml|text\/plain/i.test(ct)) {
+          html = await res.text();
+        }
+      }
+    } finally {
+      clearTimeout(timer);
     }
-    const contentType = res.headers.get('content-type') || '';
-    if (!/text\/html|application\/xhtml|text\/plain/i.test(contentType)) {
-      throw new Error(`不是网页内容（Content-Type: ${contentType || '未知'}）`);
-    }
-
-    const html = await res.text();
-    if (html.length > MAX_HTML_BYTES) {
-      throw new Error(`页面过大（${(html.length / 1024 / 1024).toFixed(1)}MB），超出上限`);
-    }
-
-    const title = extractTitle(html) || parsed.pathname;
-    const text = extractMainText(html);
-
-    return { url, title, text, htmlLength: html.length };
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`抓取超时（${timeoutMs / 1000} 秒）`);
-    }
-    // 已是我们构造的中文错误就直接抛出
-    if (error instanceof Error && /^[\u4e00-\u9fa5]/.test(error.message)) throw error;
-    throw new Error(`抓取失败：${errorMessage(error, '网络异常')}`);
-  } finally {
-    clearTimeout(timer);
+  } catch {
+    /* fetch 失败，继续用 Chrome 渲染 */
   }
+
+  let text = html ? extractMainText(html) : '';
+  let rendered = false;
+
+  // ── 第二步：正文过短（SPA 空壳）→ Chrome 渲染 ──
+  if (text.length < 200) {
+    try {
+      const renderedHtml = await renderWithChrome(url, cookie, timeoutMs);
+      if (renderedHtml.length > html.length) {
+        html = renderedHtml;
+        text = extractMainText(html);
+        rendered = true;
+      }
+    } catch (e) {
+      const msg = errorMessage(e, String(e));
+      console.warn('[crawler] Chrome 渲染失败:', msg);
+      if (text.length < 50) throw new Error(`页面内容过短（可能 JS 渲染失败：${msg}）`);
+    }
+  }
+
+  if (html.length > MAX_HTML_BYTES) {
+    throw new Error(`页面过大（${(html.length / 1024 / 1024).toFixed(1)}MB），超出上限`);
+  }
+
+  return {
+    url,
+    title: extractTitle(html) || parsed.pathname,
+    text,
+    htmlLength: html.length,
+    rendered,
+  };
 }

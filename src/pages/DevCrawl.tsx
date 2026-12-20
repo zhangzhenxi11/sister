@@ -16,6 +16,8 @@ interface CrawlOk {
   deduped?: boolean;
   textLength: number;
   chunkCount?: number;
+  /** 是否走了 Chrome 渲染路径 */
+  rendered?: boolean;
 }
 
 /** 读取开发者 key（存本机，不上传服务器） */
@@ -163,6 +165,7 @@ export default function DevCrawl() {
             <div className="flex gap-3 text-[11px] text-gray-500">
               <span>正文 {result.textLength} 字</span>
               <span>分块 {result.chunkCount ?? result.material.chunks?.length ?? 0} 段</span>
+              {result.rendered && <span className="text-indigo-500">JS 渲染</span>}
             </div>
             {result.material.content && (
               <div className="relative">

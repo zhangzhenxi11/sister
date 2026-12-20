@@ -72,7 +72,7 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
     if (!crawled.text || crawled.text.length < 20) {
       res.status(400).json({
         success: false,
-        error: '提取到的正文过短（可能页面需要登录、或内容是 JS 渲染）。请检查 Cookie 是否有效。',
+        error: '提取到的正文过短（可能 Cookie 失效、需要登录，或页面正文没被渲染出来）。',
       });
       return;
     }
@@ -81,7 +81,10 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
     const hash = contentHash(crawled.text);
     const existing = getMaterials().find((m) => m.hash === hash && m.status === 'completed');
     if (existing) {
-      res.json({ success: true, data: { material: existing, deduped: true, textLength: crawled.text.length } });
+      res.json({
+        success: true,
+        data: { material: existing, deduped: true, textLength: crawled.text.length, rendered: crawled.rendered },
+      });
       return;
     }
 
@@ -120,7 +123,7 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
 
     res.json({
       success: true,
-      data: { material, textLength: crawled.text.length, chunkCount: chunks.length },
+      data: { material, textLength: crawled.text.length, chunkCount: chunks.length, rendered: crawled.rendered },
     });
   } catch (error) {
     console.error('[dev/crawl] 失败:', errorMessage(error, String(error)));
