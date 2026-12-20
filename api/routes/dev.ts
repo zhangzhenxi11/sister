@@ -9,6 +9,8 @@
  */
 import express, { type Request, type Response, type NextFunction } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { crawlPage } from '../services/crawler.js';
 import { addVectors } from '../services/vectorStore.js';
@@ -107,6 +109,19 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
     addMaterial(material);
     saveMaterials(getMaterials());
 
+    // 把正文另存一份 txt 到本地，方便直接查看/归档
+    let savedFile = '';
+    try {
+      const crawlDir = path.join(process.cwd(), 'uploads', 'crawled');
+      if (!fs.existsSync(crawlDir)) fs.mkdirSync(crawlDir, { recursive: true });
+      const safeTitle = material.title.replace(/[^\u4e00-\u9fa5a-zA-Z0-9_-]/g, '_').slice(0, 40) || 'crawl';
+      savedFile = path.join(crawlDir, `${safeTitle}-${material.id.slice(0, 8)}.txt`);
+      fs.writeFileSync(savedFile, crawled.text, 'utf-8');
+      console.log('[dev/crawl] 正文已保存到本地:', savedFile);
+    } catch (e) {
+      console.warn('[dev/crawl] 保存 txt 失败:', errorMessage(e, String(e)));
+    }
+
     // 向量化（失败不阻断入库）
     try {
       await addVectors(
@@ -123,7 +138,13 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
 
     res.json({
       success: true,
-      data: { material, textLength: crawled.text.length, chunkCount: chunks.length, rendered: crawled.rendered },
+      data: {
+        material,
+        textLength: crawled.text.length,
+        chunkCount: chunks.length,
+        rendered: crawled.rendered,
+        savedFile,
+      },
     });
   } catch (error) {
     console.error('[dev/crawl] 失败:', errorMessage(error, String(error)));

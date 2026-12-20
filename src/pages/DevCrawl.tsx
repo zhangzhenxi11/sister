@@ -175,12 +175,29 @@ export default function DevCrawl() {
                 </pre>
               </div>
             )}
-            <Link
-              to="/learn"
-              className="inline-block text-xs text-indigo-600 hover:underline"
-            >
-              去学习页查看 →
-            </Link>
+            <div className="flex items-center gap-3">
+              <Link
+                to="/learn"
+                className="text-xs text-indigo-600 hover:underline"
+              >
+                去学习页查看 →
+              </Link>
+              {result.material.content && (
+                <button
+                  onClick={() => {
+                    const blob = new Blob([result.material.content || ''], { type: 'text/plain;charset=utf-8' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `${result.material.title || 'crawl'}.txt`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  }}
+                  className="text-xs text-emerald-600 hover:underline"
+                >
+                  下载正文 .txt
+                </button>
+              )}
+            </div>
           </div>
         )}
 

@@ -37,8 +37,6 @@ export interface CrawlResult {
 
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 40_000;
-/** 页面 load 后额外等待：让异步数据/字体渲染完 */
-const RENDER_WAIT_MS = 2500;
 
 /** 判断是否内网地址（SSRF 防护） */
 function isPrivateHost(host: string): boolean {
@@ -240,20 +238,34 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
     let host = '';
     try { host = new URL(url).hostname; } catch { /* 忽略 */ }
     if (cookie && cookie.trim() && host) {
-      const cookies = cookie
+      // 先启用 Network 域，否则 setCookies 可能被忽略
+      try { await tabCdp.send('Network.enable'); } catch { /* 忽略 */ }
+
+      const pairs = cookie
         .split(';')
         .map(s => s.trim())
         .filter(s => s.includes('='))
         .map(s => {
           const idx = s.indexOf('=');
-          return { name: s.slice(0, idx).trim(), value: s.slice(idx + 1).trim(), domain: host, path: '/' };
+          return { name: s.slice(0, idx).trim(), value: s.slice(idx + 1).trim() };
         });
-      if (cookies.length > 0) {
+
+      if (pairs.length > 0) {
+        // 用 url 形式设置：由 Chrome 自行匹配域名，避免 domain 精确匹配失败
+        // （Frappe 的 sid 等 cookie 常设在父域 .layfcdn.com 上）
         try {
-          await tabCdp.send('Network.setCookies', { cookies });
+          await tabCdp.send('Network.setCookies', {
+            cookies: pairs.map(p => ({ ...p, url })),
+          });
         } catch (e) {
-          console.warn('[crawler] 设置 Cookie 失败:', errorMessage(e, String(e)));
+          console.warn('[crawler] 设置 Cookie 失败(按 url):', errorMessage(e, String(e)));
         }
+        // 兜底：再按域名设一遍（覆盖精确 host 的情况）
+        try {
+          await tabCdp.send('Network.setCookies', {
+            cookies: pairs.map(p => ({ ...p, domain: host, path: '/' })),
+          });
+        } catch { /* 忽略 */ }
       }
     }
 
@@ -270,14 +282,55 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
     } catch {
       // load 没来不一定失败（有的页面很晚），继续尝试取 DOM
     }
-    // 额外等待：让异步数据渲染
-    await new Promise(r => setTimeout(r, RENDER_WAIT_MS));
 
-    const evalRes = (await tabCdp.send('Runtime.evaluate', {
-      expression: 'document.documentElement.outerHTML',
-      returnByValue: true,
-    })) as { result?: { value?: string } };
-    return evalRes?.result?.value || '';
+    // 等页面渲染出正文：轮询取文本长度，直到稳定或超时。
+    // 登录后的 SPA 往往在 load 之后还要异步拉数据。
+    // 正文也可能在 iframe 里（Frappe LMS 的 lesson 常嵌 iframe）：
+    // 把主文档 + 所有可访问 iframe 的 HTML 拼起来。
+    const htmlExpr = `(() => {
+      let all = document.documentElement.outerHTML;
+      for (const f of document.querySelectorAll('iframe')) {
+        try {
+          const d = f.contentDocument;
+          if (d && d.body) all += '\\n<!--iframe-->\\n' + d.body.innerHTML;
+        } catch (e) { /* 跨域 iframe 读不到，忽略 */ }
+      }
+      return all;
+    })()`;
+
+    const deadline = Date.now() + Math.min(timeoutMs, 25_000);
+    let lastLen = 0;
+    let lastHtml = '';
+    let stableCount = 0;
+    while (Date.now() < deadline) {
+      const evalRes = (await tabCdp.send('Runtime.evaluate', {
+        expression: htmlExpr,
+        returnByValue: true,
+      })) as { result?: { value?: string } };
+      const html = evalRes?.result?.value || '';
+      const textLen = extractMainText(html).length;
+
+      // 内容变多 → 继续等；连续两次不变 → 认为渲染完成
+      if (textLen > lastLen) {
+        lastLen = textLen;
+        stableCount = 0;
+      } else {
+        stableCount++;
+        if (stableCount >= 2 && textLen > 100) break; // 稳定且有内容
+      }
+      lastHtml = html;
+      await new Promise(r => setTimeout(r, 800));
+    }
+
+    // 兜底再取一次最新的
+    if (!lastHtml) {
+      const evalRes = (await tabCdp.send('Runtime.evaluate', {
+        expression: htmlExpr,
+        returnByValue: true,
+      })) as { result?: { value?: string } };
+      lastHtml = evalRes?.result?.value || '';
+    }
+    return lastHtml;
   } finally {
     try { tabCdp?.close(); } catch { /* 忽略 */ }
     try { browserCdp?.close(); } catch { /* 忽略 */ }
