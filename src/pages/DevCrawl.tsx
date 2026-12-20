@@ -17,6 +17,18 @@ interface CrawlResource {
   type: string;
   size: number;
   materialId?: string;
+  error?: string;
+}
+
+/** 按资源类型给出徽标（PDF / 图片 / 音频 / 视频 / 其他） */
+function resourceKindOf(r: { file: string; type?: string }): { label: string; cls: string } {
+  const ext = (r.file.split('.').pop() || '').toLowerCase();
+  const ct = (r.type || '').toLowerCase();
+  if (ext === 'pdf' || ct.includes('pdf')) return { label: 'PDF', cls: 'bg-orange-100 text-orange-700' };
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext) || ct.startsWith('image/')) return { label: '图片', cls: 'bg-green-100 text-green-700' };
+  if (['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'].includes(ext) || ct.startsWith('audio/')) return { label: '音频', cls: 'bg-blue-100 text-blue-700' };
+  if (['mp4', 'mov', 'webm', 'mkv', 'avi'].includes(ext) || ct.startsWith('video/')) return { label: '视频', cls: 'bg-red-100 text-red-700' };
+  return { label: '其他', cls: 'bg-gray-100 text-gray-600' };
 }
 
 interface CrawlOk {
@@ -186,20 +198,27 @@ export default function DevCrawl() {
               </div>
             )}
 
-            {/* 页面里发现的资源（如 PDF 电子书）：已下载到本地并入库 */}
+            {/* 页面里发现的资源（图片/音频/视频/PDF）：已下载到本地并入库 */}
             {result.resources && result.resources.length > 0 && (
               <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-2 space-y-1">
                 <p className="text-[11px] font-medium text-emerald-700">
                   发现并下载了 {result.resources.length} 个资源
                 </p>
-                {result.resources.map((r, idx) => (
-                  <div key={idx} className="flex items-center justify-between gap-2 text-[10px] text-emerald-700">
-                    <span className="truncate">{r.file.split(/[\\/]/).pop()}</span>
-                    <span className="flex-shrink-0 text-emerald-600">
-                      {(r.size / 1024).toFixed(0)}KB{r.materialId ? ' · 已入库' : ''}
-                    </span>
-                  </div>
-                ))}
+                {result.resources.map((r, idx) => {
+                  const kind = resourceKindOf(r);
+                  return (
+                    <div key={idx} className="flex items-center justify-between gap-2 text-[10px] text-emerald-700">
+                      <span className="flex items-center gap-1 min-w-0">
+                        <span className={`px-1 py-0.5 rounded text-[9px] flex-shrink-0 ${kind.cls}`}>{kind.label}</span>
+                        <span className="truncate">{r.file.split(/[\\/]/).pop()}</span>
+                      </span>
+                      <span className="flex-shrink-0 text-emerald-600">
+                        {(r.size / 1024).toFixed(0)}KB
+                        {r.error ? ' · 处理失败' : r.materialId ? ' · 已入库' : ''}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
 

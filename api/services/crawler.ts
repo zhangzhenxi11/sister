@@ -191,10 +191,10 @@ async function getBrowserWs(port: number): Promise<string> {
 }
 
 /** 启动无头 Chrome 渲染页面，返回渲染后的 HTML */
-/** 渲染结果：HTML + 页面里发现的资源链接（iframe/PDF 等） */
+/** 渲染结果：HTML + 页面里发现的资源链接（iframe/PDF/图片/音频/视频） */
 export interface RenderResult {
   html: string;
-  /** 页面中 iframe 的 src（多为 PDF 或外部文档），已转成绝对地址 */
+  /** 页面中发现的资源（iframe 的 src / img / audio / video），已转成绝对地址 */
   resources: string[];
 }
 
@@ -353,23 +353,57 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
       console.log('[crawler] 渲染完成:', locRes?.result?.value);
     } catch { /* 忽略 */ }
 
-    // 采集页面里的资源链接：iframe 的 src（Frappe LMS 的电子书是 iframe 里的 PDF）
+    // 采集页面里的资源链接：iframe / img / audio / video（Frappe LMS 的电子书是 iframe 里的 PDF，
+    // 课程里还可能有图片、音频、视频等）。统一收集，交给下载阶段按类型处理。
     let resources: string[] = [];
     try {
-      const resExpr = `JSON.stringify(
-        Array.from(document.querySelectorAll('iframe')).map(f => f.getAttribute('src') || '').filter(Boolean)
-      )`;
+      const resExpr = `(() => {
+        const out = [];
+        const push = (u) => { if (u) out.push(u); };
+
+        // iframe：可能是 PDF / 文档 / 嵌入视频页
+        document.querySelectorAll('iframe').forEach(f => push(f.getAttribute('src') || f.src || ''));
+
+        // 图片：优先取当前真实地址（懒加载后 src 可能变），排除 1x1 追踪图/明显小图标
+        document.querySelectorAll('img').forEach(im => {
+          const src = im.currentSrc || im.getAttribute('data-src') || im.src || '';
+          // naturalWidth 为 0 可能是懒加载/未加载完，不用它判断大小
+          const w = im.naturalWidth || im.width || 0;
+          if (w >= 100) push(src);
+        });
+
+        // 音频：<audio> 及其 <source>
+        document.querySelectorAll('audio').forEach(a => {
+          push(a.getAttribute('src') || a.src || '');
+          a.querySelectorAll('source').forEach(s => push(s.getAttribute('src') || s.src || ''));
+        });
+
+        // 视频：<video> 及其 <source>；海报图也收
+        document.querySelectorAll('video').forEach(v => {
+          push(v.getAttribute('src') || v.src || '');
+          v.querySelectorAll('source').forEach(s => push(s.getAttribute('src') || s.src || ''));
+          const poster = v.getAttribute('poster');
+          if (poster) push(poster);
+        });
+
+        return JSON.stringify(out);
+      })()`;
       const resEval = (await tabCdp.send('Runtime.evaluate', {
         expression: resExpr,
         returnByValue: true,
       })) as { result?: { value?: string } };
       const raw = resEval?.result?.value || '[]';
       const list = JSON.parse(raw) as string[];
-      // 相对地址转绝对
-      resources = list.map(s => {
-        try { return new URL(s, url).toString(); } catch { return ''; }
-      }).filter(Boolean);
-      if (resources.length > 0) console.log('[crawler] 发现 iframe 资源:', resources.length, '个');
+      // 相对地址转绝对，去重
+      const seen = new Set<string>();
+      resources = [];
+      for (const s of list) {
+        if (!s) continue;
+        let abs = '';
+        try { abs = new URL(s, url).toString(); } catch { continue; }
+        if (!seen.has(abs)) { seen.add(abs); resources.push(abs); }
+      }
+      if (resources.length > 0) console.log('[crawler] 发现页面资源:', resources.length, '个');
     } catch { /* 忽略 */ }
 
     return { html: lastHtml, resources };
