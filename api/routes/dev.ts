@@ -8,11 +8,13 @@
  *   POST /api/dev/crawl   带 Cookie 抓网页 → 提取正文 → 入学习库
  */
 import express, { type Request, type Response, type NextFunction } from 'express';
+import { spawn } from 'node:child_process';
+import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
-import { crawlPage } from '../services/crawler.js';
+import { crawlPage, looksLikeLoginPage, normalizeCookie } from '../services/crawler.js';
 import { processPdf, processImage, processAudio, processVideo } from '../services/multimodal.js';
 import { addVectors } from '../services/vectorStore.js';
 import { chunkText } from '../services/chunking.js';
@@ -104,6 +106,32 @@ function extensionFor(type: string, ct: string): string {
  *   - 视频   → processVideo 抽帧 + 音轨转写
  * @param prefixId 用于给本地文件加前缀（传资料 id 前 8 位）
  */
+async function downloadHls(resUrl: string, outputFile: string, cookie: string): Promise<void> {
+  const headers = [`Referer: ${new URL(resUrl).origin}/`];
+  if (cookie) headers.push(`Cookie: ${cookie}`);
+  const args = [
+    '-y', '-loglevel', 'error',
+    '-headers', `${headers.join('\r\n')}\r\n`,
+    '-i', resUrl,
+    '-c', 'copy', '-bsf:a', 'aac_adtstoasc', outputFile,
+  ];
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(ffmpegInstaller.path, args, { windowsHide: true });
+    let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('HLS 视频下载超时'));
+    }, 180_000);
+    child.stderr.on('data', chunk => { stderr = `${stderr}${chunk}`.slice(-4000); });
+    child.on('error', err => { clearTimeout(timer); reject(err); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      if (code === 0 && fs.existsSync(outputFile) && fs.statSync(outputFile).size > 0) resolve();
+      else reject(new Error(`HLS 视频下载超时${stderr ? `?${stderr.trim()}` : ''}`));
+    });
+  });
+}
+
 async function downloadResources(
   resources: string[],
   cookie: string | undefined,
@@ -113,54 +141,68 @@ async function downloadResources(
   const downloaded: Array<{ url: string; file: string; type: string; size: number; materialId?: string; error?: string }> = [];
   const crawlDir = path.join(process.cwd(), 'uploads', 'crawled');
   if (!fs.existsSync(crawlDir)) fs.mkdirSync(crawlDir, { recursive: true });
+  const normalizedCookie = normalizeCookie(cookie);
 
-  // 一次抓取最多处理 30 个资源，避免页面上大量图片/音频拖垮整次请求
   const MAX_RESOURCES = 30;
-  const limited = resources.slice(0, MAX_RESOURCES);
+  const limited = [...new Set(resources)].slice(0, MAX_RESOURCES);
   if (resources.length > MAX_RESOURCES) {
     console.warn(`[dev/crawl] 发现 ${resources.length} 个资源，仅处理前 ${MAX_RESOURCES} 个`);
   }
 
   for (const resUrl of limited) {
     try {
+      const parsedResource = new URL(resUrl);
+      if (parsedResource.protocol !== 'http:' && parsedResource.protocol !== 'https:') continue;
       const r = await fetch(resUrl, {
         headers: {
-          Cookie: cookie && cookie.trim() ? cookie : '',
+          Cookie: normalizedCookie,
           'User-Agent': 'Mozilla/5.0',
+          Referer: `${parsedResource.origin}/`,
         },
+        redirect: 'follow',
       });
-      if (!r.ok) {
-        console.warn(`[dev/crawl] 资源下载失败 HTTP ${r.status}:`, resUrl);
-        continue;
-      }
-      const buf = Buffer.from(await r.arrayBuffer());
-      const ct = r.headers.get('content-type') || '';
-      // 文件名从 URL 推（优先 file_url 参数 / 路径末段）
+      if (!r.ok) throw new Error(`资源下载失败 HTTP ${r.status}`);
+      let ct = r.headers.get('content-type') || '';
       let name = 'resource';
       try {
         const u = new URL(resUrl);
         const fu = u.searchParams.get('file_url');
         name = fu ? path.basename(decodeURIComponent(fu)) : path.basename(decodeURIComponent(u.pathname));
       } catch { /* 忽略 */ }
+      if (!name || name === '/') name = 'resource';
 
-      const kind = classifyResource(name, ct);
-      if (!path.extname(name)) {
-        name += extensionFor(kind, ct);
+      let kind = classifyResource(name, ct);
+      const isHls = /\.m3u8$/i.test(name) || /mpegurl/i.test(ct);
+      if (/text\/html/i.test(ct)) {
+        const body = await r.text();
+        if (looksLikeLoginPage(r.url || resUrl, body)) throw new Error('资源地址跳转到了登录页，请更新 Cookie');
+        throw new Error('资源地址返回 HTML，而不是可下载的媒体文件');
+      }
+
+      let buf: Buffer;
+      if (!path.extname(name)) name += extensionFor(kind, ct);
+      if (isHls) {
+        name = name.replace(/\.m3u8$/i, '') || 'video';
+        if (!/\.mp4$/i.test(name)) name += '.mp4';
+        kind = 'video';
+        ct = 'video/mp4';
       }
       const safeName = name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 80) || 'resource';
       const localFile = path.join(crawlDir, `${prefixId}-${safeName}`);
-      fs.writeFileSync(localFile, buf);
+      if (isHls) {
+        await downloadHls(resUrl, localFile, normalizedCookie);
+        buf = fs.readFileSync(localFile);
+      } else {
+        buf = Buffer.from(await r.arrayBuffer());
+        fs.writeFileSync(localFile, buf);
+      }
 
       const entry: { url: string; file: string; type: string; size: number; materialId?: string; error?: string } = {
-        url: resUrl,
-        file: localFile,
-        type: ct || kind,
-        size: buf.length,
+        url: resUrl, file: localFile, type: ct || kind, size: buf.length,
       };
       downloaded.push(entry);
       console.log(`[dev/crawl] 资源已下载: ${localFile} (${(buf.length / 1024).toFixed(0)}KB, 类型 ${kind})`);
 
-      // 按类型分别处理 → 生成文本 → 单独入库为一份资料
       if (kind === 'pdf' || kind === 'image' || kind === 'audio' || kind === 'video') {
         try {
           let processed;
@@ -172,36 +214,48 @@ async function downloadResources(
           const content = processed.content || processed.summary || '';
           const resChunks = chunkText(content);
           const resMaterial: Material = {
-            id: uuidv4(),
-            userId,
+            id: uuidv4(), userId,
             title: name.replace(/\.[a-z0-9]+$/i, ''),
             description: `抓取自 ${resUrl}`,
-            type: kind,
-            filePath: localFile,
+            type: kind, filePath: localFile,
             status: content ? 'completed' : 'failed',
-            hash: contentHash(content),
-            content,
+            hash: contentHash(content || resUrl), content,
             summary: processed.summary,
-            chunks: resChunks.map(c => c.text),
-            createdAt: new Date(),
+            chunks: resChunks.map(c => c.text), createdAt: new Date(),
           };
           addMaterial(resMaterial);
           saveMaterials(getMaterials());
-          try {
-            await addVectors(resChunks.map(c => ({
-              materialId: resMaterial.id, userId, chunkIndex: c.index,
-              content: c.text, metadata: { title: resMaterial.title, type: kind },
-            })));
-          } catch { /* 向量失败不阻断 */ }
+          if (resChunks.length > 0) {
+            try {
+              await addVectors(resChunks.map(c => ({
+                materialId: resMaterial.id, userId, chunkIndex: c.index,
+                content: c.text, metadata: { title: resMaterial.title, type: kind },
+              })));
+            } catch { /* 向量失败不阻断 */ }
+          }
           entry.materialId = resMaterial.id;
         } catch (processErr) {
           const msg = errorMessage(processErr, String(processErr));
           console.warn(`[dev/crawl] ${kind} 处理失败:`, msg);
           entry.error = msg;
+          // 下载和 AI 解析是两件事：识别失败也保留文件和失败记录，便于查看及重试。
+          const failedMaterial: Material = {
+            id: uuidv4(), userId,
+            title: name.replace(/\.[a-z0-9]+$/i, ''),
+            description: `抓取自 ${resUrl}`,
+            type: kind, filePath: localFile, status: 'failed', error: msg,
+            hash: contentHash(resUrl), content: '', summary: '资源已下载，内容解析失败', chunks: [],
+            createdAt: new Date(),
+          };
+          addMaterial(failedMaterial);
+          saveMaterials(getMaterials());
+          entry.materialId = failedMaterial.id;
         }
       }
     } catch (e) {
-      console.warn('[dev/crawl] 资源下载异常:', errorMessage(e, String(e)));
+      const msg = errorMessage(e, String(e));
+      console.warn('[dev/crawl] 资源下载异常:', msg);
+      downloaded.push({ url: resUrl, file: '', type: 'other', size: 0, error: msg });
     }
   }
   return downloaded;
