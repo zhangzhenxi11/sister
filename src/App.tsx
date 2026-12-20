@@ -7,6 +7,7 @@ import Learn from "@/pages/Learn";
 import Settings from "@/pages/Settings";
 import Profile from "@/pages/Profile";
 import RulesLab from "@/pages/RulesLab";
+import DevCrawl from "@/pages/DevCrawl";
 import BottomNav from "@/components/BottomNav";
 import { hydrateMe } from "@/stores/authStore";
 
@@ -32,6 +33,8 @@ export default function App() {
           {/* 旧入口重定向，避免旧链接或书签失效 */}
           <Route path="/analyze" element={<Navigate to="/chat" replace />} />
           <Route path="/rules" element={<RulesLab />} />
+          {/* 开发者专用：带 Cookie 抓网页入库（需 DEV_KEY） */}
+          <Route path="/dev/crawl" element={<DevCrawl />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/profile" element={<Profile />} />
         </Routes>

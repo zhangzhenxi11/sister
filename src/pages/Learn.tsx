@@ -497,6 +497,16 @@ export default function Learn() {
             <ArrowLeft className="w-5 h-5 text-gray-600" />
           </Link>
           <h1 className="font-semibold text-gray-800">多模态学习</h1>
+          {/* 仅开发者可见：本机存过 DEV_KEY 才显示抓取入口 */}
+          {typeof localStorage !== 'undefined' && localStorage.getItem('guanlan-dev-key') && (
+            <Link
+              to="/dev/crawl"
+              className="text-[11px] text-indigo-500 hover:underline"
+              title="开发者：网页抓取入库"
+            >
+              网页抓取
+            </Link>
+          )}
         </div>
         <Link to="/chat" className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-full text-sm font-medium">
           开始聊天
