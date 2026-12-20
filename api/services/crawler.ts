@@ -251,6 +251,8 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
         });
 
       if (pairs.length > 0) {
+        console.log(`[crawler] Cookie 注入：解析到 ${pairs.length} 个 → ${pairs.map(p => p.name).join(', ')}`);
+
         // 用 url 形式设置：由 Chrome 自行匹配域名，避免 domain 精确匹配失败
         // （Frappe 的 sid 等 cookie 常设在父域 .layfcdn.com 上）
         try {
@@ -266,6 +268,8 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
             cookies: pairs.map(p => ({ ...p, domain: host, path: '/' })),
           });
         } catch { /* 忽略 */ }
+      } else {
+        console.warn('[crawler] Cookie 字符串里没解析出任何 name=value 对（可能格式不对）');
       }
     }
 
@@ -330,6 +334,16 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
       })) as { result?: { value?: string } };
       lastHtml = evalRes?.result?.value || '';
     }
+
+    // 诊断：记录最终 URL 与 cookie 状态，判断是否被重定向到登录页
+    try {
+      const locRes = (await tabCdp.send('Runtime.evaluate', {
+        expression: 'JSON.stringify({ href: location.href, title: document.title, cookies: document.cookie.length })',
+        returnByValue: true,
+      })) as { result?: { value?: string } };
+      console.log('[crawler] 渲染完成:', locRes?.result?.value);
+    } catch { /* 忽略 */ }
+
     return lastHtml;
   } finally {
     try { tabCdp?.close(); } catch { /* 忽略 */ }
