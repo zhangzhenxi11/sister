@@ -18,8 +18,8 @@ export default function LoginCard() {
     try {
       const data = await devLogin();
       setAuth(data.token, data.user);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : '登录失败');
     } finally {
       setBusy(null);
     }
