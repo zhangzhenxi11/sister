@@ -11,6 +11,14 @@ import { authFetch } from '@/stores/authStore';
 
 const DEV_KEY_STORAGE = 'guanlan-dev-key';
 
+interface CrawlResource {
+  url: string;
+  file: string;
+  type: string;
+  size: number;
+  materialId?: string;
+}
+
 interface CrawlOk {
   material: { id: string; title: string; chunks?: string[]; content?: string };
   deduped?: boolean;
@@ -18,6 +26,8 @@ interface CrawlOk {
   chunkCount?: number;
   /** 是否走了 Chrome 渲染路径 */
   rendered?: boolean;
+  /** 页面里发现的资源（如 PDF 电子书）下载结果 */
+  resources?: CrawlResource[];
 }
 
 /** 读取开发者 key（存本机，不上传服务器） */
@@ -175,6 +185,24 @@ export default function DevCrawl() {
                 </pre>
               </div>
             )}
+
+            {/* 页面里发现的资源（如 PDF 电子书）：已下载到本地并入库 */}
+            {result.resources && result.resources.length > 0 && (
+              <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-2 space-y-1">
+                <p className="text-[11px] font-medium text-emerald-700">
+                  发现并下载了 {result.resources.length} 个资源
+                </p>
+                {result.resources.map((r, idx) => (
+                  <div key={idx} className="flex items-center justify-between gap-2 text-[10px] text-emerald-700">
+                    <span className="truncate">{r.file.split(/[\\/]/).pop()}</span>
+                    <span className="flex-shrink-0 text-emerald-600">
+                      {(r.size / 1024).toFixed(0)}KB{r.materialId ? ' · 已入库' : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <div className="flex items-center gap-3">
               <Link
                 to="/learn"

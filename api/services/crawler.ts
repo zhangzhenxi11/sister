@@ -33,6 +33,8 @@ export interface CrawlResult {
   htmlLength: number;
   /** 是否走了 Chrome 渲染路径 */
   rendered: boolean;
+  /** 页面中发现的资源链接（iframe 的 src，如 PDF） */
+  resources: string[];
 }
 
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
@@ -189,7 +191,14 @@ async function getBrowserWs(port: number): Promise<string> {
 }
 
 /** 启动无头 Chrome 渲染页面，返回渲染后的 HTML */
-async function renderWithChrome(url: string, cookie: string | undefined, timeoutMs: number): Promise<string> {
+/** 渲染结果：HTML + 页面里发现的资源链接（iframe/PDF 等） */
+export interface RenderResult {
+  html: string;
+  /** 页面中 iframe 的 src（多为 PDF 或外部文档），已转成绝对地址 */
+  resources: string[];
+}
+
+async function renderWithChrome(url: string, cookie: string | undefined, timeoutMs: number): Promise<RenderResult> {
   const chromePath = findChrome();
   if (!chromePath) throw new Error('未找到 Chrome/Edge，无法渲染 JS 页面');
 
@@ -344,7 +353,26 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
       console.log('[crawler] 渲染完成:', locRes?.result?.value);
     } catch { /* 忽略 */ }
 
-    return lastHtml;
+    // 采集页面里的资源链接：iframe 的 src（Frappe LMS 的电子书是 iframe 里的 PDF）
+    let resources: string[] = [];
+    try {
+      const resExpr = `JSON.stringify(
+        Array.from(document.querySelectorAll('iframe')).map(f => f.getAttribute('src') || '').filter(Boolean)
+      )`;
+      const resEval = (await tabCdp.send('Runtime.evaluate', {
+        expression: resExpr,
+        returnByValue: true,
+      })) as { result?: { value?: string } };
+      const raw = resEval?.result?.value || '[]';
+      const list = JSON.parse(raw) as string[];
+      // 相对地址转绝对
+      resources = list.map(s => {
+        try { return new URL(s, url).toString(); } catch { return ''; }
+      }).filter(Boolean);
+      if (resources.length > 0) console.log('[crawler] 发现 iframe 资源:', resources.length, '个');
+    } catch { /* 忽略 */ }
+
+    return { html: lastHtml, resources };
   } finally {
     try { tabCdp?.close(); } catch { /* 忽略 */ }
     try { browserCdp?.close(); } catch { /* 忽略 */ }
@@ -403,13 +431,16 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
 
   let text = html ? extractMainText(html) : '';
   let rendered = false;
+  let resources: string[] = [];
 
   // ── 第二步：正文过短（SPA 空壳）→ Chrome 渲染 ──
   if (text.length < 200) {
     try {
-      const renderedHtml = await renderWithChrome(url, cookie, timeoutMs);
-      if (renderedHtml.length > html.length) {
-        html = renderedHtml;
+      const renderedResult = await renderWithChrome(url, cookie, timeoutMs);
+      // 资源（iframe/PDF）始终要拿，与 HTML 大小无关
+      resources = renderedResult.resources;
+      if (renderedResult.html.length > 0) {
+        html = renderedResult.html;
         text = extractMainText(html);
         rendered = true;
       }
@@ -417,6 +448,15 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
       const msg = errorMessage(e, String(e));
       console.warn('[crawler] Chrome 渲染失败:', msg);
       if (text.length < 50) throw new Error(`页面内容过短（可能 JS 渲染失败：${msg}）`);
+    }
+  } else {
+    // 正文已够长，但页面里仍可能有 iframe 资源（如 PDF）
+    // 用渲染结果补一次资源发现（不覆盖已抓到的 HTML）
+    try {
+      const renderedResult = await renderWithChrome(url, cookie, timeoutMs);
+      resources = renderedResult.resources;
+    } catch {
+      /* 资源发现失败不影响主流程 */
     }
   }
 
@@ -430,5 +470,6 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
     text,
     htmlLength: html.length,
     rendered,
+    resources,
   };
 }

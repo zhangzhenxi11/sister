@@ -13,10 +13,12 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { crawlPage } from '../services/crawler.js';
+import { processPdf } from '../services/multimodal.js';
 import { addVectors } from '../services/vectorStore.js';
 import { chunkText } from '../services/chunking.js';
 import { getMaterials, addMaterial, saveMaterials, type Material } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
+import { currentOwner, requireOwner } from '../services/ownership.js';
 
 const router = express.Router();
 
@@ -48,6 +50,7 @@ function contentHash(text: string): string {
 }
 
 router.use(requireDevKey);
+router.use(requireOwner);
 
 /**
  * 抓取网页并入库。
@@ -55,8 +58,94 @@ router.use(requireDevKey);
  * body: { url: string, cookie?: string, title?: string }
  * 返回: { material, deduped?, textLength }
  */
+/**
+ * 下载页面里发现的资源（iframe 的 src，典型是 PDF 电子书）到本地并入库。
+ *
+ * 这些才是真正的正文——页面本身往往只有导航/目录文字。
+ * @param prefixId 用于给本地文件加前缀（传资料 id 前 8 位）
+ */
+async function downloadResources(
+  resources: string[],
+  cookie: string | undefined,
+  prefixId: string,
+  userId: string,
+): Promise<Array<{ url: string; file: string; type: string; size: number; materialId?: string }>> {
+  const downloaded: Array<{ url: string; file: string; type: string; size: number; materialId?: string }> = [];
+  const crawlDir = path.join(process.cwd(), 'uploads', 'crawled');
+  if (!fs.existsSync(crawlDir)) fs.mkdirSync(crawlDir, { recursive: true });
+
+  for (const resUrl of resources) {
+    try {
+      const r = await fetch(resUrl, {
+        headers: {
+          Cookie: cookie && cookie.trim() ? cookie : '',
+          'User-Agent': 'Mozilla/5.0',
+        },
+      });
+      if (!r.ok) {
+        console.warn(`[dev/crawl] 资源下载失败 HTTP ${r.status}:`, resUrl);
+        continue;
+      }
+      const buf = Buffer.from(await r.arrayBuffer());
+      const ct = r.headers.get('content-type') || '';
+      // 文件名从 URL 推（优先 file_url 参数 / 路径末段）
+      let name = 'resource';
+      try {
+        const u = new URL(resUrl);
+        const fu = u.searchParams.get('file_url');
+        name = fu ? path.basename(fu) : path.basename(u.pathname);
+      } catch { /* 忽略 */ }
+      if (!path.extname(name)) {
+        name += ct.includes('pdf') ? '.pdf' : ct.includes('html') ? '.html' : '.bin';
+      }
+      const safeName = name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60) || 'resource';
+      const localFile = path.join(crawlDir, `${prefixId}-${safeName}`);
+      fs.writeFileSync(localFile, buf);
+      downloaded.push({ url: resUrl, file: localFile, type: ct, size: buf.length });
+      console.log(`[dev/crawl] 资源已下载: ${localFile} (${(buf.length / 1024).toFixed(0)}KB)`);
+
+      // PDF → 走已有 processPdf 提取文本 → 单独入库为一份资料
+      if (name.toLowerCase().endsWith('.pdf') || ct.includes('pdf')) {
+        try {
+          const processed = await processPdf(localFile);
+          const pdfChunks = chunkText(processed.content || processed.summary || '');
+          const pdfMaterial: Material = {
+            id: uuidv4(),
+            userId,
+            title: name.replace(/\.pdf$/i, ''),
+            description: `抓取自 ${resUrl}`,
+            type: 'pdf',
+            filePath: localFile,
+            status: 'completed',
+            hash: contentHash(processed.content || ''),
+            content: processed.content,
+            summary: processed.summary,
+            chunks: pdfChunks.map(c => c.text),
+            createdAt: new Date(),
+          };
+          addMaterial(pdfMaterial);
+          saveMaterials(getMaterials());
+          try {
+            await addVectors(pdfChunks.map(c => ({
+              materialId: pdfMaterial.id, userId, chunkIndex: c.index,
+              content: c.text, metadata: { title: pdfMaterial.title, type: 'pdf' },
+            })));
+          } catch { /* 向量失败不阻断 */ }
+          downloaded[downloaded.length - 1].materialId = pdfMaterial.id;
+        } catch (pdfErr) {
+          console.warn('[dev/crawl] PDF 解析失败:', errorMessage(pdfErr, String(pdfErr)));
+        }
+      }
+    } catch (e) {
+      console.warn('[dev/crawl] 资源下载异常:', errorMessage(e, String(e)));
+    }
+  }
+  return downloaded;
+}
+
 router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
   try {
+    const userId = currentOwner(req);
     const { url, cookie, title } = req.body || {};
     if (typeof url !== 'string' || !url.trim()) {
       res.status(400).json({ success: false, error: '请提供网址 url' });
@@ -81,11 +170,24 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
 
     // 去重：相同正文已存在则复用
     const hash = contentHash(crawled.text);
-    const existing = getMaterials().find((m) => m.hash === hash && m.status === 'completed');
+    const existing = getMaterials().find((m) => m.userId === userId && m.hash === hash && m.status === 'completed');
     if (existing) {
+      // 即使正文命中去重，页面里的资源（如 PDF 电子书）也要下载并入库
+      const fallbackResources = await downloadResources(
+        crawled.resources || [],
+        typeof cookie === 'string' ? cookie : undefined,
+        existing.id.slice(0, 8),
+        userId,
+      );
       res.json({
         success: true,
-        data: { material: existing, deduped: true, textLength: crawled.text.length, rendered: crawled.rendered },
+        data: {
+          material: existing,
+          deduped: true,
+          textLength: crawled.text.length,
+          rendered: crawled.rendered,
+          resources: fallbackResources,
+        },
       });
       return;
     }
@@ -93,6 +195,7 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
     const chunks = chunkText(crawled.text);
     const material: Material = {
       id: uuidv4(),
+      userId,
       title: (typeof title === 'string' && title.trim()) || crawled.title || '网页内容',
       description: `抓取自 ${crawled.url}`,
       type: 'text',
@@ -127,6 +230,7 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
       await addVectors(
         chunks.map((c) => ({
           materialId: material.id,
+          userId,
           chunkIndex: c.index,
           content: c.text,
           metadata: { title: material.title, type: 'text' },
@@ -136,6 +240,10 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
       console.warn('[dev/crawl] 向量写入失败（仍已入库）:', errorMessage(vectorError, String(vectorError)));
     }
 
+    // 下载页面里发现的资源（iframe 的 src，典型是 PDF 电子书）
+    // 这些才是真正的正文——页面本身只有导航/目录文字。
+    const downloaded = await downloadResources(crawled.resources || [], typeof cookie === "string" ? cookie : undefined, material.id.slice(0, 8), userId);
+
     res.json({
       success: true,
       data: {
@@ -144,6 +252,7 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
         chunkCount: chunks.length,
         rendered: crawled.rendered,
         savedFile,
+        resources: downloaded,
       },
     });
   } catch (error) {
