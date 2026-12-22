@@ -4,8 +4,10 @@
  * 设计原则：
  * - 1-4 步（感知）由 LLM 产出，全部落在此 Schema 内，强制结构化；
  * - 第 5 步（策略决策）走确定性规则引擎，输出必须可解释（ruleId + reason）；
- * - 每条候选话术必须携带九术条目引用（tactics），保证可溯源。
+ * - 每条候选话术必须携带九术条目引用（tactics），保证可溯源；
+ * - 第 8 步（内核校验）产出的 SelfStateCheck 来自 selfTypes，此处重新导出。
  */
+import type { SelfStateCheck } from '../selfTypes.js';
 
 /** 对话轮次 */
 export interface ChatTurn {
@@ -135,6 +137,13 @@ export interface AnalysisResult {
   decision: StrategyDecision;
   tactics: TacticMatch[];
   suggestions: ReplySuggestion[];
+  /**
+   * 第 8 步：内核校验结果（P0-4b）。
+   * 未启用内核校验时为空。
+   */
+  stateCheck?: SelfStateCheck;
+  /** 是否被内核校验拦截并改写过（true 时 suggestions 为改写后的版本） */
+  blocked?: boolean;
   metadata: {
     model: string;
     mock: boolean;
@@ -143,6 +152,14 @@ export interface AnalysisResult {
     durationMs: number;
   };
 }
+
+/**
+ * 我方状态觉察（第 8 步产出）。
+ *
+ * 从 selfTypes 重新导出，保持 analysis 模块的类型自洽
+ * （调用方无需跨模块 import）。
+ */
+export type { SelfStateCheck, SelfMode, SelfSymptom } from '../selfTypes.js';
 
 /** 用户反馈（回流规则调权） */
 export interface AnalysisFeedback {

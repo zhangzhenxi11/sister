@@ -386,9 +386,16 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
       };
       await conversationRepo.append(userId, convId, userMsg);
 
-      const analysis = await analyzeScreenshots(imageList, (step, name, status, detail) => {
-        send('step', { step, name, status, detail });
-      });
+      // P0-4b：把「我」的价值体系传入内核校验层（未建档时由编排器使用中性基线）
+      const selfProfileEarly = await selfRepo.getOrEmpty(userId);
+
+      const analysis = await analyzeScreenshots(
+        imageList,
+        (step, name, status, detail) => {
+          send('step', { step, name, status, detail });
+        },
+        { values: selfProfileEarly.values },
+      );
 
       if (person) {
         await personRepo.applyProfile(userId, person.id, {
@@ -566,7 +573,11 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
 
       let analysis: AnalysisResult;
       try {
-        analysis = await analyzeScreenshots(imageList);
+        // P0-4b：传入「我」的价值体系，供内核校验层做硬约束判断
+        const selfProfileEarly = await selfRepo.getOrEmpty(userId);
+        analysis = await analyzeScreenshots(imageList, undefined, {
+          values: selfProfileEarly.values,
+        });
       } catch (err) {
         console.error('对话内分析失败:', errorMessage(err));
         res.status(500).json({ success: false, error: errorMessage(err, '分析失败，请稍后重试') });

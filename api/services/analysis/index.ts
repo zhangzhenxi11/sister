@@ -1,10 +1,16 @@
 /**
- * 分析引擎编排器：七步流水线
+ * 分析引擎编排器：八步流水线
  *
  * 1 识图解析 → 2 人格侧写 → 3 阶段判定 → 4 IOI/IOD 识别 → 5 策略决策 → 6 九术匹配 → 7 话术生成
+ *                                                                                    ↓
+ *                                                                      8 内核校验（P0-4b）
  *
  * 感知（1-4、7 的生成部分）由 LLM 完成；
- * 决策（5）与评分（4 的打分）为确定性逻辑，保证可解释、可回归。
+ * 决策（5）与评分（4 的打分）为确定性逻辑，保证可解释、可回归；
+ * 内核校验（8）为确定性检测 + 必要时 LLM 改写（硬约束拦截）。
+ *
+ * 主命题（docs/SELF-MODEL.md §3.4）：L1/L2 是 L4/L3 的表现形式。
+ * 第 8 步的存在，是为了让建议**不脱离内核**——否则就是"教小男孩更熟练地讨好"。
  */
 import { v4 as uuidv4 } from 'uuid';
 import { parseScreenshots } from './parser.js';
@@ -14,6 +20,8 @@ import { detectSignals } from './signals.js';
 import { decideStrategy } from './strategy.js';
 import { generateReplies } from './reply.js';
 import { getModel } from './llm.js';
+import { checkSelfStateDeterministic, applySelfGate } from './selfState.js';
+import { NEUTRAL_SELF_BASELINE, type SelfValue } from '../selfTypes.js';
 import type { AnalysisResult } from './types.js';
 
 export * from './types.js';
@@ -27,6 +35,7 @@ export const PIPELINE_STEPS = [
   '策略决策',
   '九术匹配',
   '话术生成',
+  '内核校验',
 ] as const;
 
 export type StepStatus = 'running' | 'done';
@@ -39,9 +48,18 @@ export type StepStatus = 'running' | 'done';
  */
 export type OnStep = (step: number, name: string, status: StepStatus, detail?: string) => void;
 
+/** 内核校验的输入（P0-4b）：我的价值体系 */
+export interface SelfGateInput {
+  /** 我的价值体系；为空时使用中性基线 */
+  values?: SelfValue[];
+  /** 是否启用内核校验（默认启用） */
+  enabled?: boolean;
+}
+
 export async function analyzeScreenshots(
   images: string[],
   onStep?: OnStep,
+  selfGate?: SelfGateInput,
 ): Promise<AnalysisResult> {
   const start = Date.now();
   let usedMock = false;
@@ -127,6 +145,50 @@ export async function analyzeScreenshots(
   step(7, 'running');
   step(7, 'done', `生成 ${replies.suggestions.length} 条候选话术`);
 
+  /* ---------- 8. 内核校验（P0-4b）：让建议不脱离内核 ---------- */
+  let finalSuggestions = replies.suggestions;
+  let stateCheck: AnalysisResult['stateCheck'];
+  let blocked = false;
+
+  if (selfGate?.enabled !== false) {
+    step(8, 'running');
+
+    // 8.1 状态觉察（确定性，无需 LLM）
+    stateCheck = checkSelfStateDeterministic(parsed.dialog, signaled.summary);
+
+    // 8.2 硬约束拦截：小男孩模式下改写话术
+    const values = selfGate?.values && selfGate.values.length > 0
+      ? selfGate.values
+      : NEUTRAL_SELF_BASELINE.values.map((v, i) => ({
+          id: `baseline-${i}`,
+          category: v.category,
+          content: v.content,
+          weight: v.weight,
+          source: 'manual' as const,
+          status: 'confirmed' as const,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }));
+
+    if (stateCheck.mode === 'boy') {
+      const result = await applySelfGate(replies.suggestions, stateCheck, values);
+      if (result.revised) {
+        finalSuggestions = result.suggestions;
+        blocked = true;
+        markMock(8, false);
+        step(8, 'done', `检出「小男孩模式」，已改写 ${result.suggestions.length} 条话术`);
+      } else {
+        // 改写失败：不给原话术（可能违反内核），清空并由前端提示
+        finalSuggestions = [];
+        blocked = true;
+        step(8, 'done', '检出「小男孩模式」，改写未完成，本次暂不给话术');
+      }
+    } else {
+      step(8, 'done', stateCheck.mode === 'man' ? '状态稳定，话术通过内核校验' : '略有波动，话术通过内核校验');
+    }
+    console.log(`[analysis] self-state: mode=${stateCheck.mode} symptoms=${stateCheck.symptoms.join(',') || 'none'} blocked=${blocked}`);
+  }
+
   return {
     id: uuidv4(),
     createdAt: new Date(),
@@ -137,7 +199,9 @@ export async function analyzeScreenshots(
     signals: signaled.summary,
     decision,
     tactics: replies.tactics,
-    suggestions: replies.suggestions,
+    suggestions: finalSuggestions,
+    stateCheck,
+    blocked: blocked || undefined,
     metadata: {
       model: getModel(),
       mock: usedMock,
