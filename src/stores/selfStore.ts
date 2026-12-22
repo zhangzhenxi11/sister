@@ -114,6 +114,13 @@ interface SelfState {
   updateValue: (id: string, patch: { content?: string; weight?: number; status?: 'confirmed' | 'pending' }) => Promise<void>;
   removeValue: (id: string) => Promise<void>;
   extractStyle: (texts: string[]) => Promise<{ ok: boolean; sampleCount?: number }>;
+  /**
+   * 标记"正在处理语料"（导入文件 / 识别截图时由页面调用）。
+   *
+   * 与 extractStyle 内置的 extracting 状态共用同一个标志位——
+   * 这三种入口对用户而言是同类操作，UI 上应表现一致（都禁用、都转圈）。
+   */
+  setExtracting: (v: boolean) => void;
   clearStyle: () => Promise<void>;
   loadGrowth: () => Promise<void>;
   clearError: () => void;
@@ -255,8 +262,9 @@ export const useSelfStore = create<SelfState>()((set, get) => ({
     }
   },
 
-  clearStyle: async () => {
-    try {
+  setExtracting: v => set({ extracting: v }),
+
+  clearStyle: async () => {    try {
       const res = await authFetch('/api/self/style', { method: 'DELETE' });
       await unwrap<unknown>(res);
       const { profile } = get();

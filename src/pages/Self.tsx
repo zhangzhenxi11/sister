@@ -14,12 +14,14 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Sparkles, MessageSquareQuote, Plus, Trash2, X,
   Loader2, AlertCircle, Check, Layers, Compass, ShieldAlert,
+  Image as ImageIcon, FileText,
 } from 'lucide-react';
 import {
   useSelfStore, VALUE_CATEGORIES, categoryLabel,
   type SelfValue, type SelfValueCategory,
 } from '@/stores/selfStore';
-import { useAuthStore } from '@/stores/authStore';
+import { useAuthStore, authFetch } from '@/stores/authStore';
+import { compressImage, blobToBase64 } from '@/lib/imageCompress';
 
 /** 成长六关（对应 L4 资料的六道关卡） */
 const GROWTH_THEMES: Record<string, string> = {
@@ -37,9 +39,19 @@ export default function Self() {
     profile, established, baseline, growthLogs,
     loading, saving, extracting, error,
     load, update, addValue, removeValue, extractStyle, clearStyle, loadGrowth, clearError,
+    setExtracting,
   } = useSelfStore();
 
   const [corpusInput, setCorpusInput] = useState('');
+  /** 采集方式：贴文字 / 传截图 / 导入文件 */
+  const [mode, setMode] = useState<'text' | 'image' | 'file'>('text');
+  /** 文本类文件需要指定本人昵称（用于判定归属） */
+  const [selfNickname, setSelfNickname] = useState('');
+  /** 导入结果提示 */
+  const [fileHint, setFileHint] = useState('');
+  const [imageHint, setImageHint] = useState('');
+  const shotRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [showAddValue, setShowAddValue] = useState(false);
   const [newCategory, setNewCategory] = useState<SelfValueCategory>('character');
   const [newContent, setNewContent] = useState('');
@@ -94,6 +106,106 @@ export default function Self() {
     if (ok) {
       setNewContent('');
       setShowAddValue(false);
+    }
+  };
+
+  /**
+   * 传截图：压缩后送后端识别，复用分析流水线的说话人区分能力。
+   */
+  const handleImages = async (files: File[]) => {
+    setImageHint('');
+    setExtracting(true);
+    try {
+      const images: string[] = [];
+      for (const f of files.slice(0, 9)) {
+        try {
+          const compressed = await compressImage(f);
+          images.push(`data:image/jpeg;base64,${await blobToBase64(compressed)}`);
+        } catch {
+          console.error('图片压缩失败:', f.name);
+        }
+      }
+      if (images.length === 0) {
+        setImageHint('图片读取失败，请重试');
+        return;
+      }
+
+      const res = await authFetch('/api/self/style/extract-from-images', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ images }),
+      });
+      const json = await res.json();
+      if (!json?.success) {
+        setImageHint(json?.error || '识别失败');
+        return;
+      }
+      const d = json.data;
+      setImageHint(
+        `识别到 ${d.totalCount} 条消息，其中你的发言 ${d.userCount} 条已收录` +
+        (d.fused ? '，风格已更新' : ''),
+      );
+      await load();
+    } catch (e) {
+      setImageHint(e instanceof Error ? e.message : '识别失败');
+    } finally {
+      setExtracting(false);
+    }
+  };
+
+  /**
+   * 导入文本文件：前端读文本 → 送后端解析。
+   *
+   * 只读文本内容，不做任何二进制解析——合规要求（不碰聊天数据库/加密包）。
+   */
+  const handleFile = async (file: File) => {
+    setFileHint('');
+    // 明确拒绝二进制/排版类文件，给出可执行提示
+    const lower = file.name.toLowerCase();
+    if (/\.(pdf|docx?|html?|mht|bak|db|sqlite)$/.test(lower)) {
+      setFileHint('暂不支持 PDF / Word / HTML / 加密备份包，请导出为 CSV 或 TXT');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setFileHint('文件过大（上限 10MB）');
+      return;
+    }
+
+    setExtracting(true);
+    try {
+      const content = await file.text();
+      const res = await authFetch('/api/self/style/import-file', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename: file.name,
+          content,
+          selfNickname: selfNickname.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!json?.success) {
+        setFileHint(json?.error || '解析失败');
+        return;
+      }
+      const d = json.data;
+      const fmtLabel: Record<string, string> = {
+        'wechat-csv': '微信留痕 CSV',
+        'wechat-forward': '微信合并转发文本',
+        'generic-txt': '通用文本',
+        'timestamped-txt': '带时间戳文本',
+        unknown: '未知格式（按通用文本解析）',
+      };
+      setFileHint(
+        `识别为「${fmtLabel[d.format] ?? d.format}」：共 ${d.totalCount} 条消息，` +
+        `你的发言 ${d.userCount} 条已收录` +
+        (d.fused ? '，风格已更新' : ''),
+      );
+      await load();
+    } catch (e) {
+      setFileHint(e instanceof Error ? e.message : '解析失败');
+    } finally {
+      setExtracting(false);
     }
   };
 
@@ -227,42 +339,152 @@ export default function Self() {
             </p>
           )}
 
-          {/* 语料输入 */}
+          {/* 语料输入：三种方式 */}
           <div className="border-t border-gray-100 pt-3">
-            <p className="text-xs font-medium text-gray-700 mb-1.5">贴几句你自己发过的话</p>
-            <div className="bg-gray-50 rounded-xl p-3 mb-2">
-              <p className="text-[11px] text-gray-500 leading-relaxed">
-                · 从微信里挑你平时怎么说话的，<strong>越随意越好</strong>
-                （带点错别字、语气词反而更准）<br />
-                · <strong>20-50 句能用，50 句以上最像</strong>；一次贴不完就分几次<br />
-                · 每次都会和已有的融合，<strong>越贴越像</strong><br />
-                · ⚠️ 我只看你怎么说话，<strong>不看内容</strong>
-              </p>
+            {/* 方式切换 */}
+            <div className="flex gap-1.5 mb-3 bg-gray-100 p-1 rounded-xl">
+              {([
+                { key: 'text', label: '贴文字' },
+                { key: 'image', label: '传截图' },
+                { key: 'file', label: '导入文件' },
+              ] as const).map(m => (
+                <button
+                  key={m.key}
+                  onClick={() => setMode(m.key)}
+                  className={`flex-1 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    mode === m.key ? 'bg-white text-indigo-700 shadow-sm' : 'text-gray-500'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
             </div>
-            <textarea
-              value={corpusInput}
-              onChange={e => setCorpusInput(e.target.value)}
-              placeholder={'在此粘贴你说过的话，每行一句即可\n例如：\n哈哈哈 确实\n在忙 等我一下\nemmm 让我想想'}
-              rows={5}
-              className="w-full bg-gray-100 rounded-xl px-3 py-2.5 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300"
-            />
-            <div className="flex gap-2 mt-2">
-              <button
-                onClick={() => void handleExtract()}
-                disabled={extracting || !corpusInput.trim()}
-                className="flex-1 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl text-sm font-medium disabled:opacity-40 flex items-center justify-center gap-1.5"
-              >
-                {extracting ? (
+
+            <div className="bg-gray-50 rounded-xl p-3 mb-2.5">
+              <p className="text-[11px] text-gray-500 leading-relaxed">
+                {mode === 'text' && (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" /> 正在提取…
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-4 h-4" /> 提取我的说话风格
+                    · 从微信里挑你平时怎么说话的，<strong>越随意越好</strong>
+                    （带点错别字、语气词反而更准）<br />
+                    · <strong>20-50 句能用，50 句以上最像</strong>；一次贴不完就分几次<br />
+                    · 每次都会和已有的融合，<strong>越贴越像</strong><br />
+                    · ⚠️ 我只看你怎么说话，<strong>不看内容</strong>
                   </>
                 )}
-              </button>
+                {mode === 'image' && (
+                  <>
+                    · 传你和 TA 的聊天截图，我会<strong>自己认出哪句是你说的</strong><br />
+                    · 可一次传多张（最多 9 张），越清晰越准<br />
+                    · ⚠️ 我只看你怎么说话，<strong>不看内容</strong>
+                  </>
+                )}
+                {mode === 'file' && (
+                  <>
+                    · 支持你自己导出的聊天记录文件：<strong>微信留痕 CSV / TXT / 通用文本</strong><br />
+                    · 请用<strong>你自己导出</strong>的文件——我不会读取你的聊天数据库<br />
+                    · 只提取<strong>你说的话</strong>，对方的发言不会进入档案
+                  </>
+                )}
+              </p>
             </div>
+
+            {/* 方式一：贴文字 */}
+            {mode === 'text' && (
+              <>
+                <textarea
+                  value={corpusInput}
+                  onChange={e => setCorpusInput(e.target.value)}
+                  placeholder={'在此粘贴你说过的话，每行一句即可\n例如：\n哈哈哈 确实\n在忙 等我一下\nemmm 让我想想'}
+                  rows={5}
+                  className="w-full bg-gray-100 rounded-xl px-3 py-2.5 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                />
+                <button
+                  onClick={() => void handleExtract()}
+                  disabled={extracting || !corpusInput.trim()}
+                  className="w-full mt-2 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl text-sm font-medium disabled:opacity-40 flex items-center justify-center gap-1.5"
+                >
+                  {extracting ? (
+                    <><Loader2 className="w-4 h-4 animate-spin" /> 正在提取…</>
+                  ) : (
+                    <><Sparkles className="w-4 h-4" /> 提取我的说话风格</>
+                  )}
+                </button>
+              </>
+            )}
+
+            {/* 方式二：传截图 */}
+            {mode === 'image' && (
+              <>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  ref={shotRef}
+                  onChange={e => {
+                    const files = Array.from(e.target.files || []);
+                    if (files.length > 0) void handleImages(files);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <button
+                  onClick={() => shotRef.current?.click()}
+                  disabled={extracting}
+                  className="w-full py-2.5 border border-dashed border-indigo-300 rounded-xl text-sm text-indigo-600 hover:bg-indigo-50 disabled:opacity-40 flex items-center justify-center gap-1.5"
+                >
+                  {extracting ? (
+                    <><Loader2 className="w-4 h-4 animate-spin" /> 正在识别…</>
+                  ) : (
+                    <><ImageIcon className="w-4 h-4" /> 选择聊天截图</>
+                  )}
+                </button>
+                {imageHint && <p className="text-[11px] text-emerald-600 mt-2">{imageHint}</p>}
+              </>
+            )}
+
+            {/* 方式三：导入文件 */}
+            {mode === 'file' && (
+              <>
+                <input
+                  type="file"
+                  accept=".txt,.csv,.json,.md,text/plain,text/csv"
+                  ref={fileRef}
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleFile(f);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <button
+                  onClick={() => fileRef.current?.click()}
+                  disabled={extracting}
+                  className="w-full py-2.5 border border-dashed border-indigo-300 rounded-xl text-sm text-indigo-600 hover:bg-indigo-50 disabled:opacity-40 flex items-center justify-center gap-1.5"
+                >
+                  {extracting ? (
+                    <><Loader2 className="w-4 h-4 animate-spin" /> 正在解析…</>
+                  ) : (
+                    <><FileText className="w-4 h-4" /> 选择聊天记录文件</>
+                  )}
+                </button>
+
+                {/* 本人昵称（文本类文件需要，用于判定哪句是自己说的） */}
+                <div className="mt-2.5">
+                  <label className="text-[11px] text-gray-500 block mb-1">
+                    你的昵称（选填，但能显著提高准确率）
+                  </label>
+                  <input
+                    value={selfNickname}
+                    onChange={e => setSelfNickname(e.target.value)}
+                    placeholder="聊天记录里显示的你的名字"
+                    maxLength={24}
+                    className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                  />
+                </div>
+                {fileHint && <p className="text-[11px] text-emerald-600 mt-2">{fileHint}</p>}
+              </>
+            )}
+
             <p className="text-[10px] text-gray-400 mt-2 leading-relaxed">
               提示：在「情感顾问」里聊天、发截图分析，你的说话方式也会被自动累积，越用越像。
             </p>

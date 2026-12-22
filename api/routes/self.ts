@@ -17,6 +17,9 @@ import express, { type Request, type Response } from 'express';
 import { errorMessage } from '../services/errors.js';
 import { selfRepo } from '../services/selfRepo.js';
 import { extractStyleCard } from '../services/self/styleExtract.js';
+import { parseChatFile } from '../services/self/chatFileParser.js';
+import { fuseStyle } from '../services/self/collect.js';
+import { parseScreenshots } from '../services/analysis/parser.js';
 import { NEUTRAL_SELF_BASELINE, type SelfValueCategory } from '../services/selfTypes.js';
 import { requireAuth } from '../middleware/auth.js';
 
@@ -242,6 +245,148 @@ router.delete('/style', requireAuth, async (req: Request, res: Response): Promis
   } catch (error) {
     console.error('Clear style error:', error);
     res.status(500).json({ success: false, error: errorMessage(error, '清空失败') });
+  }
+});
+
+/* ==================== 聊天记录导入（P0-3c） ==================== */
+
+/**
+ * POST /api/self/style/import-file
+ * body: { filename: string, content: string, selfNickname?: string }
+ *
+ * 解析用户**自己导出的**聊天记录文件（CSV / TXT），抽取我方发言入池。
+ *
+ * ⚠️ 合规边界：只解析纯文本文件，不读取任何聊天软件数据库。
+ */
+router.post('/style/import-file', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { filename, content, selfNickname } = req.body || {};
+    if (typeof filename !== 'string' || !filename.trim()) {
+      res.status(400).json({ success: false, error: '缺少文件名' });
+      return;
+    }
+    if (typeof content !== 'string' || !content.trim()) {
+      res.status(400).json({ success: false, error: '文件内容为空' });
+      return;
+    }
+    // 单文件上限 10MB 文本，防止异常大文件拖垮服务
+    if (content.length > 10 * 1024 * 1024) {
+      res.status(413).json({ success: false, error: '文件过大（上限 10MB）' });
+      return;
+    }
+
+    const parsed = parseChatFile(
+      filename,
+      content,
+      typeof selfNickname === 'string' ? selfNickname : undefined,
+    );
+
+    if (parsed.userTurns.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: parsed.totalCount === 0
+          ? '未能从文件中识别到聊天记录，请确认文件格式'
+          : `识别到 ${parsed.totalCount} 条消息，但无法判定哪句是你说的。请指定你的昵称后重试。`,
+        data: { format: parsed.format, totalCount: parsed.totalCount },
+      });
+      return;
+    }
+
+    const userId = currentUser(req);
+    await selfRepo.appendCorpus(userId, { source: 'manual', texts: parsed.userTurns });
+
+    // 导入即融合：用户刚导了文件，期望立刻看到风格结果
+    // （与被动采集的阈值策略不同——那是后台顺带的事，这是用户的明确动作）
+    const fused = await fuseStyle(userId);
+
+    res.json({
+      success: true,
+      data: {
+        format: parsed.format,
+        totalCount: parsed.totalCount,
+        userCount: parsed.userTurns.length,
+        rivalCount: parsed.rivalCount,
+        unknownCount: parsed.unknownCount,
+        fused,
+      },
+    });
+  } catch (error) {
+    console.error('Import chat file error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '解析文件失败') });
+  }
+});
+
+/**
+ * POST /api/self/style/extract-from-images
+ * body: { images: string[] }  —— data URI 数组
+ *
+ * 传聊天截图 → 识别并区分说话人 → 抽取我方发言入池。
+ *
+ * 复用分析流水线的 parser（视觉优先，OCR 兜底），保证与截图分析一致的质量。
+ */
+router.post('/style/extract-from-images', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { images } = req.body || {};
+    if (!Array.isArray(images) || images.length === 0) {
+      res.status(400).json({ success: false, error: '请提供截图' });
+      return;
+    }
+    const list = images
+      .filter((i): i is string => typeof i === 'string' && i.length > 0)
+      .map(i => (i.startsWith('data:') ? i : `data:image/jpeg;base64,${i}`));
+
+    if (list.length === 0) {
+      res.status(400).json({ success: false, error: '截图数据无效' });
+      return;
+    }
+    // 单次上限 9 张，与分析页保持一致
+    if (list.length > 9) {
+      res.status(400).json({ success: false, error: '一次最多 9 张截图' });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = await parseScreenshots(list);
+    } catch (e) {
+      res.status(400).json({ success: false, error: errorMessage(e, '未能识别截图内容，请换更清晰的截图') });
+      return;
+    }
+
+    const userTurns = parsed.dialog.turns
+      .filter(t => t.speaker === 'user')
+      .map(t => t.text.trim())
+      .filter(t => t.length > 0);
+    const rivalCount = parsed.dialog.turns.filter(t => t.speaker === 'rival').length;
+    const unknownCount = parsed.dialog.turns.filter(t => t.speaker === 'unknown').length;
+
+    if (userTurns.length === 0) {
+      res.status(400).json({
+        success: false,
+        error: '识别到对话，但未能判定哪句是你说的。请提供包含双方气泡的清晰截图。',
+      });
+      return;
+    }
+
+    const userId = currentUser(req);
+    await selfRepo.appendCorpus(userId, { source: 'manual', texts: userTurns });
+
+    // 导入即融合（同 import-file：这是用户的明确动作，应立即出结果）
+    const fused = await fuseStyle(userId);
+
+    res.json({
+      success: true,
+      data: {
+        totalCount: parsed.dialog.turns.length,
+        userCount: userTurns.length,
+        rivalCount,
+        unknownCount,
+        fused,
+      },
+    });
+  } catch (error) {
+    console.error('Extract from images error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '识别截图失败') });
   }
 });
 
