@@ -16,6 +16,9 @@ import { analyzeImage } from '../services/multimodal.js';
 import { createPersonaAgent } from '../services/personaAgent.js';
 import { analyzeScreenshots } from '../services/analysis/index.js';
 import { collectFromAnalysis, collectSelfCorpus } from '../services/self/collect.js';
+import { selfRepo } from '../services/selfRepo.js';
+import { buildStyleContext } from '../services/self/styleExtract.js';
+import { NEUTRAL_SELF_BASELINE, type SelfProfile } from '../services/selfTypes.js';
 import type { AnalysisResult } from '../services/analysis/types.js';
 import { searchSimilar } from '../services/vectorStore.js';
 import { conversationRepo } from '../services/chatRepo.js';
@@ -54,6 +57,47 @@ function buildPersonContext(person: Person): string {
     if (person.signals.assessment) parts.push(`信号总评：${person.signals.assessment}`);
   }
   if (person.stageReason) parts.push(`阶段判定依据：${person.stageReason}`);
+  return parts.join('\n');
+}
+
+/**
+ * 把「我」的档案转成给模型看的一段背景描述（P0-4）。
+ *
+ * 与 buildPersonContext 对称：那个描述对方，这个描述我。
+ * 关键约束：boundary（底线）类价值必须以"禁止"措辞给出，作为硬约束。
+ */
+function buildSelfContext(profile: SelfProfile): string {
+  const parts: string[] = [];
+
+  if (profile.positioning) parts.push(`自我定位：${profile.positioning}`);
+
+  // 未建档：使用中性基线（冷启动不跳过内核层）
+  const values = profile.values.length > 0 ? profile.values : NEUTRAL_SELF_BASELINE.values.map(v => ({
+    category: v.category,
+    content: v.content,
+    weight: v.weight,
+  }));
+
+  const byCategory = (cat: string) => values.filter(v => v.category === cat);
+
+  const boundaries = byCategory('boundary');
+  if (boundaries.length > 0) {
+    parts.push(`底线（硬约束，不可违背）：${boundaries.map(v => v.content).join('；')}`);
+  }
+
+  const ideals = byCategory('ideal');
+  if (ideals.length > 0) {
+    parts.push(`想成为的样子：${ideals.map(v => v.content).join('；')}`);
+  }
+
+  const others = values.filter(v => v.category !== 'boundary' && v.category !== 'ideal');
+  if (others.length > 0) {
+    parts.push(`自我认知：${others.map(v => v.content).join('；')}`);
+  }
+
+  if (!profile.positioning && values.length === 0) {
+    return '';
+  }
   return parts.join('\n');
 }
 
@@ -413,10 +457,17 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
       .filter(m => m.role === 'user' || m.role === 'assistant')
       .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
 
+    // P0-4：注入「我」的内核与说话风格（先确立我是谁，再谈对方是谁）
+    const self = await selfRepo.getOrEmpty(userId);
+    const selfContext = buildSelfContext(self);
+    const styleContext = buildStyleContext(self.styleCard);
+
     const reply = await generateAgentReply({
       history,
       userMessage: text,
       personContext: person ? buildPersonContext(person) : undefined,
+      selfContext: selfContext || undefined,
+      styleContext: styleContext || undefined,
       systemPrompt: resolveTutorPrompt(req.body?.tutorId),
       useRag: Boolean(useRag),
     });
@@ -593,12 +644,19 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
     const personContext = person ? buildPersonContext(person) : undefined;
     const systemPrompt = resolveTutorPrompt(req.body?.tutorId);
 
+    // P0-4：注入「我」的内核与说话风格
+    const self = await selfRepo.getOrEmpty(userId);
+    const selfContext = buildSelfContext(self);
+    const styleContext = buildStyleContext(self.styleCard);
+
     let reply: string;
     try {
       reply = await generateAgentReply({
         history,
         userMessage: text,
         personContext,
+        selfContext: selfContext || undefined,
+        styleContext: styleContext || undefined,
         systemPrompt,
         useRag: Boolean(useRag),
       });

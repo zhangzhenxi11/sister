@@ -137,6 +137,16 @@ export interface AgentReplyOptions {
   materialIds?: string[];
   /** 该人物的画像摘要，作为背景注入让回答更贴合对象 */
   personContext?: string;
+  /**
+   * 用户自己的内核摘要（P0-4）。
+   *
+   * 注入顺序在 personContext **之前**：先确立"我是谁"，再谈"对方是谁"。
+   * 主命题（docs/SELF-MODEL.md §3.4）：L1/L2 是 L4/L3 的表现形式，
+   * 脱离内核谈技巧 = 教会小男孩更熟练地讨好。
+   */
+  selfContext?: string;
+  /** 用户自己的说话风格摘要（P0-4）：让回复"像我"而非像通用顾问 */
+  styleContext?: string;
   /** 本轮图片对应的文本描述（P3-4 多模态检索用；不传时若有 image 会尝试自动识图提取） */
   imageQuery?: string;
 }
@@ -163,9 +173,24 @@ async function buildImageQuery(image: string, userMessage: string): Promise<stri
  * 历史只带文本；本轮图片以 image_url 形式临时附在最后一条用户消息上。
  */
 export async function generateAgentReply(opts: AgentReplyOptions): Promise<string> {
-  const { history, userMessage, image, systemPrompt, historyLimit = 12, useRag = false, personContext } = opts;
+  const { history, userMessage, image, systemPrompt, historyLimit = 12, useRag = false, personContext, selfContext, styleContext } = opts;
 
   let system = systemPrompt || DEFAULT_SYSTEM_PROMPT;
+
+  /**
+   * 注入顺序（P0-4，重要）：
+   *   1. selfContext  —— 我是谁、我的价值排序（内核优先）
+   *   2. styleContext —— 我怎么说话（让回复像我）
+   *   3. personContext—— 对方是谁
+   *
+   * 先确立"我"，再谈"对方"：主命题要求建议不能脱离内核。
+   */
+  if (selfContext) {
+    system += `\n\n# 关于「我」（使用者的自我档案）\n${selfContext}\n\n注意：以上是使用者本人的内核与价值排序。给建议时必须与之保持一致——若某条建议会违背其中「底线」项，则不要给出该建议。`;
+  }
+  if (styleContext) {
+    system += `\n\n# 「我」的说话风格\n${styleContext}\n\n当给出可直接发送的话术时，请使用上述风格（这是使用者本人的说话方式），而不是通用的礼貌腔调。`;
+  }
 
   // 人物画像作为背景，让回复贴合"跟谁聊"
   if (personContext) {
