@@ -107,11 +107,17 @@ export interface SelfProfile {
   /** 累计语料条数（用于"越贴越像"的进度反馈） */
   corpusSamples: number;
   /**
-   * 距上次风格融合后新增的语料条数。
-   * 达到阈值（见 CORPUS_FUSION_THRESHOLD）时自动触发一次风格融合，
+   * 距上次风格融合**尝试**后新增的语料条数。
+   * 达到阈值（见 CORPUS_FUSION_THRESHOLD）时触发一次风格融合，
    * 避免每来一条语料就调一次 LLM。
+   *
+   * 注意：**降级时也会清零**（见 selfRepo.markFused 注释）。
+   * 否则 LLM 持续不可用（如 API 欠费）时，
+   * 每新增一条语料都会重复触发一次注定失败的融合。
    */
   pendingCorpus: number;
+  /** 上次融合尝试时间（用于降级退避的可观测性） */
+  lastFusionAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

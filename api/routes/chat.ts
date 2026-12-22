@@ -15,6 +15,7 @@ import { errorField, errorMessage } from '../services/errors.js';
 import { analyzeImage } from '../services/multimodal.js';
 import { createPersonaAgent } from '../services/personaAgent.js';
 import { analyzeScreenshots } from '../services/analysis/index.js';
+import { collectFromAnalysis, collectSelfCorpus } from '../services/self/collect.js';
 import type { AnalysisResult } from '../services/analysis/types.js';
 import { searchSimilar } from '../services/vectorStore.js';
 import { conversationRepo } from '../services/chatRepo.js';
@@ -355,6 +356,13 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
         }).catch(e => console.error('画像回写失败:', errorMessage(e)));
       }
 
+      // P0-3b 被动采集：把识别出的「我方发言」沉淀进 Self 语料池。
+      // 不 await 结果——采集失败不应影响分析主流程（用户看到分析结果才是首要的）。
+      if (analysis.dialog.turns.length > 0) {
+        void collectFromAnalysis(userId, analysis.dialog, person?.id)
+          .catch(e => console.error('Self 语料采集失败（不影响分析）:', errorMessage(e)));
+      }
+
       // P3-4 多模态检索：有图且开启 RAG 时，用「用户文字 + 识别出的对话」作为查询词检索学习资料
       let ragLines: string[] = [];
       if (useRag) {
@@ -420,6 +428,12 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
       createdAt: new Date().toISOString(),
     };
     await conversationRepo.append(userId, convId, userMsg);
+
+    // P0-3b 被动采集：用户日常输入的文字也计入语料池（通道 B）
+    if (text) {
+      void collectSelfCorpus({ userId, source: 'chat', texts: [text], personId: person?.id })
+        .catch(e => console.error('Self 语料采集失败（不影响对话）:', errorMessage(e)));
+    }
 
     const updated = await conversationRepo.append(userId, convId, {
       role: 'assistant',
@@ -519,6 +533,12 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
         }).catch(e => console.error('画像回写失败:', errorMessage(e)));
       }
 
+      // P0-3b 被动采集：把识别出的「我方发言」沉淀进 Self 语料池
+      if (analysis.dialog.turns.length > 0) {
+        void collectFromAnalysis(userId, analysis.dialog, person?.id)
+          .catch(e => console.error('Self 语料采集失败（不影响分析）:', errorMessage(e)));
+      }
+
       // P3-4 多模态检索：有图且开启 RAG 时，用识别出的对话作为查询词检索学习资料
       let ragHits: Array<{ label: string; content: string }> = [];
       if (useRag) {
@@ -593,6 +613,12 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
       createdAt: new Date().toISOString(),
     };
     await conversationRepo.append(userId, convId, userMsg);
+
+    // P0-3b 被动采集：用户日常输入的文字也计入语料池（通道 B）
+    if (text) {
+      void collectSelfCorpus({ userId, source: 'chat', texts: [text], personId: person?.id })
+        .catch(e => console.error('Self 语料采集失败（不影响对话）:', errorMessage(e)));
+    }
 
     const assistantMsg: StoredMessage = {
       role: 'assistant',

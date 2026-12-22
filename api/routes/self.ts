@@ -217,8 +217,11 @@ router.post('/style/extract', requireAuth, async (req: Request, res: Response): 
       corpus.length,
     );
 
-    // 3. 写回（保留累计语料条数为 sampleCount 基准）
-    await selfRepo.setStyleCard(userId, card);
+    // 3. 写回（sampleCount 以累计语料条数为基准）
+    //    降级时不覆盖旧卡，保持已有成果
+    if (!degraded) {
+      await selfRepo.setStyleCard(userId, card);
+    }
     await selfRepo.markFused(userId);
 
     res.json({

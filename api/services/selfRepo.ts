@@ -79,7 +79,15 @@ export interface SelfRepository {
   /** 是否需要触发风格融合（pendingCorpus >= 阈值） */
   needsFusion(userId: string): Promise<boolean>;
 
-  /** 标记已融合（清空 pendingCorpus） */
+  /**
+   * 标记"已完成一次融合尝试"（清零 pendingCorpus）。
+   *
+   * 语义说明：**无论融合成功还是降级，都应调用**。
+   * 原因：pendingCorpus 是"距上次尝试"的计数器，不是"待处理"队列。
+   *   - 若降级时不清零，LLM 持续不可用（如 API 欠费）时，
+   *     每新增一条语料都会重复触发一次注定失败的融合，造成无谓等待。
+   *   - 清零后需再累积满阈值才会重试，天然形成退避。
+   */
   markFused(userId: string): Promise<void>;
 
   // ── 成长轨迹 ──
@@ -388,6 +396,7 @@ class FileSelfRepository implements SelfRepository {
     const profile = this.readProfile(userId);
     if (!profile) return;
     profile.pendingCorpus = 0;
+    profile.lastFusionAt = new Date();
     this.writeProfile(profile);
   }
 
