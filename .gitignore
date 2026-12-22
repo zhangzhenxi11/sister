@@ -30,7 +30,14 @@ uploads/*
 *.bak
 
 # 工作区内部数据
-.workbuddy/
+# 注意写法：必须用 `.workbuddy/*` 而非 `.workbuddy/`。
+# 原因：`.workbuddy/` 会排除整个目录，导致 git 不再进入该目录，
+# 内部的 `!` 例外规则（放行 memory/）会失效——
+# 这是 gitignore 的已知行为：无法重新包含"被排除目录之内的文件"。
+.workbuddy/*
+# 放行项目记忆：设计决策、技术基线、待办需跨设备同步
+!/.workbuddy/memory/
+!/.workbuddy/memory/**
 
 # 原生壳工程（可通过 npx cap add android/ios 重新生成）
 android/
