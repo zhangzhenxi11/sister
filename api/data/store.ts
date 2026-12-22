@@ -14,6 +14,14 @@ const personasFile = path.join(dataDir, 'personas.json');
 
 export interface Material {
   id: string;
+  /**
+   * 归属用户 id。
+   *
+   * 可选：历史数据（用户体系建立前产生的材料）没有此字段，
+   * 读取时按 undefined 处理，不做批量迁移；
+   * 新写入的材料都应带上，以支持多用户隔离与后台按人查看。
+   */
+  userId?: string;
   title: string;
   description: string;
   type: string;
