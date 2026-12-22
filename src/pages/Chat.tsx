@@ -16,6 +16,7 @@ import {
 import { useAgentStore, type AgentMessage, type StepProgress } from '@/stores/agentStore';
 import { usePersonStore, avatarClass, stageProgress, STAGE_ORDER, type Person } from '@/stores/personStore';
 import { useAuthStore } from '@/stores/authStore';
+import { useSelfStore } from '@/stores/selfStore';
 import { compressImage, blobToBase64 } from '@/lib/imageCompress';
 import type { AnalysisResult } from '../../api/services/analysis/types';
 
@@ -333,6 +334,10 @@ function Bubble({ msg, person }: { msg: AgentMessage; person: Person | null }) {
 /* ---------------- 主页面 ---------------- */
 export default function Chat() {
   const { token } = useAuthStore();
+  /** P0-6 冷启动引导：未建档时在消息区顶部提示建立人设 */
+  const selfEstablished = useSelfStore(s => s.established);
+  const selfLoaded = useSelfStore(s => s.profile !== null);
+  const loadSelf = useSelfStore(s => s.load);
   const {
     persons, activePersonId, load: loadPersons, create: createPerson,
     update: updatePerson, remove: removePerson, setActive,
@@ -362,6 +367,11 @@ export default function Chat() {
   useEffect(() => {
     void loadPersons();
   }, [loadPersons]);
+
+  // P0-6：加载自我档案，用于判断是否展示建档引导
+  useEffect(() => {
+    if (token) void loadSelf();
+  }, [token, loadSelf]);
 
   // 切换人物 → 重新加载该人物的会话并清空当前
   useEffect(() => {
@@ -715,6 +725,29 @@ export default function Chat() {
             <>
               {/* 消息区 */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
+                {/* P0-6 冷启动引导：未建档时提示（建立后自动消失） */}
+                {token && selfLoaded && !selfEstablished && (
+                  <Link
+                    to="/self"
+                    className="block bg-gradient-to-r from-violet-50 to-indigo-50 border border-indigo-100 rounded-2xl px-3.5 py-3 hover:border-indigo-200 transition-colors"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 bg-violet-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                        <GraduationCap className="w-4 h-4 text-violet-600" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium text-gray-800">
+                          先建立「我的人设」
+                        </p>
+                        <p className="text-[11px] text-gray-500 leading-relaxed mt-0.5">
+                          设置之后，建议会用你自己的口吻，并遵守你设定的底线。
+                        </p>
+                      </div>
+                      <ChevronDown className="w-3.5 h-3.5 text-indigo-400 -rotate-90 flex-shrink-0 mt-1" />
+                    </div>
+                  </Link>
+                )}
+
                 {messages.length === 0 && (
                   <div className="text-center py-12 px-4">
                     <Avatar person={activePerson} size="lg" />

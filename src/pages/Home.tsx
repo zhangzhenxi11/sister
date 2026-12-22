@@ -1,7 +1,31 @@
 import { Link } from 'react-router-dom';
-import { MessageCircle, BookOpen, Heart, Settings, User, Brain, FlaskConical } from 'lucide-react';
+import { MessageCircle, BookOpen, Heart, Settings, User, Brain, FlaskConical, Layers } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useAuthStore, authFetch } from '@/stores/authStore';
 
 export default function Home() {
+  const { token } = useAuthStore();
+  /** 是否已建立自我档案（未建档时入口卡片显示引导角标） */
+  const [selfEstablished, setSelfEstablished] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!token) {
+      setSelfEstablished(null);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await authFetch('/api/self');
+        const json = await res.json();
+        if (!cancelled) setSelfEstablished(Boolean(json?.data?.established));
+      } catch {
+        if (!cancelled) setSelfEstablished(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [token]);
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
       <div className="max-w-md mx-auto px-4 py-8">
@@ -13,6 +37,34 @@ export default function Home() {
         </div>
 
         <div className="space-y-4">
+          {/* 我的人设：产品中心从"TA"迁到"我"，故置于最顶部 */}
+          <Link
+            to="/self"
+            className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02] ring-1 ring-indigo-100"
+          >
+            <div className="flex items-center gap-4">
+              <div className="w-14 h-14 bg-gradient-to-br from-violet-600 to-indigo-700 rounded-2xl flex items-center justify-center">
+                <Layers className="w-7 h-7 text-white" />
+              </div>
+              <div className="flex-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="font-semibold text-gray-800">我的人设</h3>
+                  {selfEstablished === false && (
+                    <span className="text-[10px] bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded-full">
+                      未设置
+                    </span>
+                  )}
+                  {selfEstablished === true && (
+                    <span className="text-[10px] bg-emerald-50 text-emerald-600 px-1.5 py-0.5 rounded-full">
+                      已建立
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm text-gray-500">让 AI 用你自己的口吻，守住你的底线</p>
+              </div>
+            </div>
+          </Link>
+
           {/* 对话与分析已合并：发图即分析，可继续追问 */}
           <Link
             to="/chat"

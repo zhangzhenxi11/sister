@@ -8,6 +8,7 @@ import Settings from "@/pages/Settings";
 import Profile from "@/pages/Profile";
 import RulesLab from "@/pages/RulesLab";
 import DevCrawl from "@/pages/DevCrawl";
+import Self from "@/pages/Self";
 import BottomNav from "@/components/BottomNav";
 import { hydrateMe } from "@/stores/authStore";
 
@@ -23,6 +24,8 @@ export default function App() {
       <div className="pb-16 md:pb-0">
         <Routes>
           <Route path="/" element={<Home />} />
+          {/* 我的人设：Self 中心化的采集入口（说话风格 + 价值体系 + 成长） */}
+          <Route path="/self" element={<Self />} />
           {/* 对话与分析已合并到 /chat：发文字聊天、发图自动分析 */}
           <Route path="/chat" element={<Chat />} />
           <Route path="/chat/:id" element={<Chat />} />
