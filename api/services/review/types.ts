@@ -58,6 +58,8 @@ export interface ReviewResult {
   id: string;
   createdAt: Date;
   userId?: string;
+  /** 归档到的人物（匿名复盘为空） */
+  personId?: string;
   source: {
     fileName: string;
     format: string;

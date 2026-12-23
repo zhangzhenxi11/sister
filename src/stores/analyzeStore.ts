@@ -11,6 +11,8 @@ import { analyzeWithStream, type StepEvent } from '@/lib/analyzeStream';
 const MAX_IMAGES = 9;
 
 interface AnalyzeState {
+  /** 页签：截图速析 / 复盘总结（挂全局防路由切换丢失） */
+  activeTab: 'quick' | 'review';
   files: File[];
   previews: string[];
   steps: StepEvent[];
@@ -18,6 +20,7 @@ interface AnalyzeState {
   result: AnalysisResult | null;
   error: string;
 
+  setActiveTab: (t: 'quick' | 'review') => void;
   addFiles: (incoming: File[]) => void;
   removeAt: (index: number) => void;
   /** personId：分析结果回写到该人物画像（可选） */
@@ -26,12 +29,15 @@ interface AnalyzeState {
 }
 
 export const useAnalyzeStore = create<AnalyzeState>()((set, get) => ({
+  activeTab: 'quick',
   files: [],
   previews: [],
   steps: [],
   uploading: false,
   result: null,
   error: '',
+
+  setActiveTab: (t) => set({ activeTab: t }),
 
   addFiles: (incoming) => {
     const valid = incoming.filter(f => f.type.startsWith('image/'));

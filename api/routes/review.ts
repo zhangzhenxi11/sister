@@ -77,6 +77,11 @@ router.post('/stream', (req: Request, res: Response, next: NextFunction): void =
         send('step', { step: stepNum, name, status, detail });
       });
       result.userId = (req as { user?: { uid: string } }).user?.uid ?? undefined;
+      // 归档到人物（可选）：multipart body.personId
+      const personId = typeof req.body?.personId === 'string' && req.body.personId.trim()
+        ? req.body.personId.trim()
+        : undefined;
+      result.personId = personId;
       addReview(result);
       send('done', result);
     } catch (error) {
@@ -92,17 +97,21 @@ router.post('/stream', (req: Request, res: Response, next: NextFunction): void =
   })();
 });
 
-router.get('/', (_req: Request, res: Response): void => {
-  const list = getReviews().map(r => ({
-    id: r.id,
-    createdAt: r.createdAt,
-    fileName: r.source.fileName,
-    messageCount: r.source.messageCount,
-    stage: r.insight.stage,
-    strategyLabel: r.decision.strategyLabel,
-    timeStart: r.stats.timeStart,
-    timeEnd: r.stats.timeEnd,
-  }));
+router.get('/', (req: Request, res: Response): void => {
+  const personId = typeof req.query.personId === 'string' ? req.query.personId : undefined;
+  const list = getReviews()
+    .filter(r => !personId || r.personId === personId)
+    .map(r => ({
+      id: r.id,
+      createdAt: r.createdAt,
+      fileName: r.source.fileName,
+      messageCount: r.source.messageCount,
+      stage: r.insight.stage,
+      strategyLabel: r.decision.strategyLabel,
+      timeStart: r.stats.timeStart,
+      timeEnd: r.stats.timeEnd,
+      personId: r.personId,
+    }));
   res.json({ success: true, data: list });
 });
 

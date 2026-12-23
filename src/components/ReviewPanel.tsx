@@ -1,0 +1,322 @@
+/**
+ * 复盘面板：上传聊天记录文件 → 四步 SSE 进度 → 统计 + AI 复盘 + 策略建议。
+ * 状态挂在 reviewStore（路由切换不丢）。
+ */
+import { useRef, useState, useEffect, useCallback } from 'react';
+import {
+  FileText, X, Loader2, Check, Trash2,
+  Users, CalendarDays, MessageSquare, Clock, MoonStar, UserPlus,
+} from 'lucide-react';
+import { useReviewStore, REVIEW_ACCEPT } from '@/stores/reviewStore';
+import { usePersonStore } from '@/stores/personStore';
+import { authFetch } from '@/stores/authStore';
+import type { ReviewResult } from '../../api/services/review/types';
+
+const STRATEGY_STYLES: Record<string, { badge: string; bg: string }> = {
+  advance: { badge: 'bg-emerald-100 text-emerald-700', bg: 'from-emerald-50 to-teal-50 border-emerald-200' },
+  hold: { badge: 'bg-amber-100 text-amber-700', bg: 'from-amber-50 to-yellow-50 border-amber-200' },
+  retreat_unload: { badge: 'bg-rose-100 text-rose-700', bg: 'from-rose-50 to-indigo-50 border-rose-200' },
+  retreat_freeze: { badge: 'bg-red-100 text-red-700', bg: 'from-red-50 to-rose-50 border-red-200' },
+};
+
+interface HistoryItem {
+  id: string;
+  createdAt: string;
+  fileName: string;
+  messageCount: number;
+  stage: string;
+  strategyLabel: string;
+  timeStart: string | null;
+  timeEnd: string | null;
+}
+
+/* ---------------- 结果视图 ---------------- */
+function ReviewResultView({ result }: { result: ReviewResult }) {
+  const style = STRATEGY_STYLES[result.decision.strategy] || STRATEGY_STYLES.hold;
+  const { stats, insight } = result;
+
+  const metrics = [
+    { icon: MessageSquare, label: '总消息', value: `${stats.totalMessages}` },
+    { icon: CalendarDays, label: '跨度', value: stats.days ? `${stats.days} 天` : '—' },
+    { icon: Users, label: '日均', value: stats.avgPerDay ? `${stats.avgPerDay} 条` : '—' },
+    { icon: Clock, label: '活跃时段', value: stats.topHour !== null ? `${stats.topHour} 点` : '—' },
+    { icon: MoonStar, label: '最长沉默', value: stats.longestSilenceDays ? `${stats.longestSilenceDays} 天` : '—' },
+    { icon: UserPlus, label: '发起人', value: stats.initiators[0]?.name ?? '—' },
+  ];
+
+  return (
+    <div className="space-y-4">
+      {/* 降级提示 */}
+      {result.metadata.mock && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+          <p className="text-xs font-medium text-amber-800">大模型部分环节不可用（已降级）</p>
+          <p className="text-[11px] text-amber-700 mt-1 leading-relaxed">
+            降级环节：{result.metadata.degradedSteps.join('、') || 'AI 复盘'}。
+            全量统计为本地真实计算，不受影响。
+          </p>
+        </div>
+      )}
+
+      {/* 策略横幅 */}
+      <div className={`rounded-2xl border bg-gradient-to-br p-5 ${style.bg}`}>
+        <div className="flex items-center justify-between mb-2">
+          <span className={`text-xs font-medium px-2.5 py-1 rounded-full ${style.badge}`}>
+            {result.decision.strategyLabel}
+          </span>
+          <span className="text-[10px] text-gray-400">规则 {result.decision.ruleId}</span>
+        </div>
+        <p className="text-sm text-gray-800 font-medium">{result.decision.action}</p>
+        {result.decision.reason.length > 0 && (
+          <p className="text-[11px] text-gray-500 mt-2">{result.decision.reason.join('；')}</p>
+        )}
+      </div>
+
+      {/* 全量统计 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4">
+        <h3 className="font-semibold text-gray-800 mb-3 text-sm">
+          全量统计
+          <span className="text-[10px] text-gray-400 font-normal ml-2">
+            {result.source.fileName} · 采样 {result.source.sampledCount}/{result.source.messageCount} 条用于 AI 复盘
+          </span>
+        </h3>
+        <div className="grid grid-cols-3 gap-2">
+          {metrics.map(m => (
+            <div key={m.label} className="bg-gray-50 rounded-xl p-2.5 text-center">
+              <m.icon className="w-4 h-4 text-indigo-400 mx-auto mb-1" />
+              <p className="text-sm font-semibold text-gray-800">{m.value}</p>
+              <p className="text-[10px] text-gray-400">{m.label}</p>
+            </div>
+          ))}
+        </div>
+        {stats.speakers.length > 0 && (
+          <div className="mt-3 space-y-1.5">
+            {stats.speakers.slice(0, 3).map(s => (
+              <div key={s.name} className="flex items-center gap-2">
+                <span className="text-xs text-gray-600 w-16 truncate">{s.name}</span>
+                <div className="flex-1 h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-400 rounded-full"
+                    style={{ width: `${Math.round(s.ratio * 100)}%` }}
+                  />
+                </div>
+                <span className="text-[10px] text-gray-400 w-10 text-right">{Math.round(s.ratio * 100)}%</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {stats.timeStart && (
+          <p className="text-[10px] text-gray-400 mt-3 text-center">
+            {stats.timeStart} ~ {stats.timeEnd}
+          </p>
+        )}
+      </div>
+
+      {/* AI 复盘 */}
+      <div className="bg-white rounded-2xl shadow-lg p-4 space-y-3">
+        <h3 className="font-semibold text-gray-800 text-sm">AI 复盘</h3>
+        <p className="text-xs text-gray-700 leading-relaxed">{insight.summary}</p>
+        <div className="bg-indigo-50 rounded-xl p-3">
+          <p className="text-[11px] text-indigo-700"><span className="font-medium">关系走向：</span>{insight.trajectory}</p>
+        </div>
+        <div className="bg-gray-50 rounded-xl p-3">
+          <p className="text-[11px] text-gray-600"><span className="font-medium">对方态度：</span>{insight.rivalAttitude}</p>
+          <p className="text-[10px] text-gray-400 mt-1">IOI {insight.ioiScore}/5 · IOD {insight.iodScore}/5 · 阶段「{insight.stage}」</p>
+        </div>
+        {insight.keyMoments.length > 0 && (
+          <div>
+            <p className="text-xs font-medium text-gray-700 mb-1.5">关键节点</p>
+            <ul className="space-y-1">
+              {insight.keyMoments.map((k, i) => (
+                <li key={i} className="text-[11px] text-gray-600 flex gap-1.5">
+                  <span className="text-indigo-400 flex-shrink-0">·</span>{k}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      {/* 行动建议 */}
+      {insight.advice.length > 0 && (
+        <div className="bg-white rounded-2xl shadow-lg p-4">
+          <h3 className="font-semibold text-gray-800 text-sm mb-2.5">行动建议</h3>
+          <ul className="space-y-2">
+            {insight.advice.map((a, i) => (
+              <li key={i} className="flex gap-2.5 text-xs text-gray-700">
+                <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center text-[10px] font-medium flex-shrink-0">
+                  {i + 1}
+                </span>
+                <span className="leading-relaxed">{a}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------- 主面板 ---------------- */
+export default function ReviewPanel() {
+  const { file, steps, running, result, error, setFile, clearFile, runReview, setResult } = useReviewStore();
+  const { persons, activePersonId, load: loadPersons } = usePersonStore();
+  const [personId, setPersonId] = useState<string>('');
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    void loadPersons();
+  }, [loadPersons]);
+
+  useEffect(() => {
+    if (activePersonId && !personId) setPersonId(activePersonId);
+  }, [activePersonId, personId]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/review');
+      const json = await res.json();
+      if (json.success) setHistory(json.data.slice(0, 10));
+    } catch { /* 忽略 */ }
+  }, []);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory, result]);
+
+  const openHistory = async (id: string) => {
+    try {
+      const res = await authFetch(`/api/review/${id}`);
+      const json = await res.json();
+      if (json.success) {
+        setResult(json.data as ReviewResult);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } catch { /* 忽略 */ }
+  };
+
+  const removeHistory = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await authFetch(`/api/review/${id}`, { method: 'DELETE' });
+      loadHistory();
+    } catch { /* 忽略 */ }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* 上传卡片 */}
+      <div className="bg-white rounded-2xl p-5 shadow-lg">
+        <input
+          ref={fileRef}
+          type="file"
+          accept={REVIEW_ACCEPT}
+          className="hidden"
+          onChange={e => {
+            const f = e.target.files?.[0];
+            if (f) setFile(f);
+            e.target.value = '';
+          }}
+        />
+        {file ? (
+          <div className="flex items-center gap-3 bg-gray-50 rounded-xl p-3">
+            <FileText className="w-8 h-8 text-indigo-400 flex-shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm text-gray-800 truncate">{file.name}</p>
+              <p className="text-[10px] text-gray-400">{(file.size / 1024 / 1024).toFixed(2)} MB</p>
+            </div>
+            <button onClick={clearFile} className="p-1.5 text-gray-400 hover:text-gray-600">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={() => fileRef.current?.click()}
+            className="w-full border-2 border-dashed border-indigo-200 rounded-xl py-8 flex flex-col items-center gap-2 text-indigo-400"
+          >
+            <FileText className="w-9 h-9" />
+            <span className="text-sm">选择聊天记录文件</span>
+            <span className="text-[11px] text-gray-400">MemoTrace 导出的 HTML / DOCX / XLSX / TXT / MD</span>
+          </button>
+        )}
+
+        {/* 归档到人物（可空 = 匿名复盘） */}
+        {persons.length > 0 && (
+          <div className="mt-3 flex items-center gap-2">
+            <span className="text-[11px] text-gray-500 whitespace-nowrap">归档到</span>
+            <select
+              value={personId}
+              onChange={e => setPersonId(e.target.value)}
+              className="flex-1 bg-gray-100 rounded-lg px-2.5 py-1.5 text-xs text-gray-700 focus:outline-none"
+            >
+              <option value="">不归档（匿名复盘）</option>
+              {persons.map(p => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {error && <p className="text-xs text-red-500 mt-3">{error}</p>}
+
+        {running && (
+          <div className="mt-4 bg-gray-50 rounded-xl p-3 space-y-2">
+            {steps.map(s => (
+              <div key={s.step} className="flex items-center gap-2">
+                {s.status === 'running' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500 flex-shrink-0" />
+                ) : (
+                  <Check className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                )}
+                <span className={`text-xs ${s.status === 'done' ? 'text-gray-400' : 'text-gray-700'}`}>
+                  {s.name}{s.detail ? `（${s.detail}）` : ''}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button
+          onClick={() => runReview(personId || undefined)}
+          disabled={!file || running}
+          className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
+        >
+          {running && <Loader2 className="w-4 h-4 animate-spin" />}
+          开始复盘
+        </button>
+      </div>
+
+      {/* 结果 */}
+      {result && <ReviewResultView result={result} />}
+
+      {/* 历史 */}
+      {history.length > 0 && !result && (
+        <div className="bg-white rounded-2xl p-5 shadow-lg">
+          <h3 className="font-semibold text-gray-800 mb-3 text-sm">历史复盘</h3>
+          <div className="space-y-2">
+            {history.map(h => (
+              <div
+                key={h.id}
+                onClick={() => openHistory(h.id)}
+                className="w-full flex items-center justify-between bg-gray-50 rounded-xl px-3 py-2.5 cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs text-gray-700 truncate">{h.fileName}</p>
+                  <p className="text-[10px] text-gray-400">
+                    {h.timeStart ? `${h.timeStart} ~ ${h.timeEnd} · ` : ''}{h.messageCount} 条 · {new Date(h.createdAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <span className="text-xs text-indigo-600">{h.strategyLabel}</span>
+                  <button onClick={(e) => removeHistory(h.id, e)} className="p-1 text-gray-300 hover:text-red-400">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

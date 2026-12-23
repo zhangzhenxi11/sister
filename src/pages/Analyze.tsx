@@ -7,6 +7,7 @@ import {
 import { useAuthStore, authFetch } from '@/stores/authStore';
 import { useAnalyzeStore } from '@/stores/analyzeStore';
 import { usePersonStore, avatarClass } from '@/stores/personStore';
+import ReviewPanel from '@/components/ReviewPanel';
 import LoginCard from '@/components/LoginCard';
 import type { AnalysisResult } from '../../api/services/analysis/types';
 
@@ -251,6 +252,7 @@ export default function Analyze() {
   const {
     files, previews, steps, uploading, result, error,
     addFiles, removeAt, runAnalysis, setResult,
+    activeTab, setActiveTab,
   } = useAnalyzeStore();
   // 人物档案：选了人的话，分析结果会回写到 TA 的画像
   const { persons, activePersonId, load: loadPersons, refreshOne, setActive } = usePersonStore();
@@ -308,17 +310,41 @@ export default function Analyze() {
     <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
       <div className="max-w-md mx-auto px-4 py-6 pb-28">
         {/* 头部 */}
-        <div className="flex items-center justify-between mb-5">
+        <div className="flex items-center justify-between mb-4">
           <Link to="/" className="p-2 -ml-2 text-gray-500">
             <ArrowLeft className="w-5 h-5" />
           </Link>
           <h1 className="text-lg font-bold text-gray-800 flex items-center gap-2">
             <ScanLine className="w-5 h-5 text-indigo-600" />
-            截图分析
+            情感顾问
           </h1>
           <div className="w-9" />
         </div>
 
+        {/* Tab：截图速析 / 复盘总结 */}
+        <div className="flex bg-white rounded-xl p-1 shadow-sm mb-5">
+          {([
+            { key: 'quick', label: '截图速析' },
+            { key: 'review', label: '复盘总结' },
+          ] as const).map(t => (
+            <button
+              key={t.key}
+              onClick={() => setActiveTab(t.key)}
+              className={`flex-1 py-2 rounded-lg text-sm font-medium transition-colors ${
+                activeTab === t.key
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-gray-500'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === 'review' ? (
+          <ReviewPanel />
+        ) : (
+        <>
         {/* 登录态 */}
         {token && user ? (
           <div className="flex items-center justify-between bg-white/70 rounded-xl px-4 py-2.5 mb-4">
@@ -481,6 +507,8 @@ export default function Analyze() {
               ))}
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
     </div>
