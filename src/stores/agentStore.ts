@@ -39,6 +39,13 @@ export interface SendInput {
   personId?: string;
   /** 情感导师（回复风格） */
   tutorId?: string;
+  /**
+   * 用户补充的前提/想法（P1-1「添加思路」）。
+   *
+   * 产品价值：把 AI 从"替你做决定"变成"按你的约束推演"，
+   * 提高建议相关性，也降低对结果的抵触。
+   */
+  extraThought?: string;
 }
 
 /** 分析流水线的单步进度 */
@@ -210,7 +217,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     }
   },
 
-  send: async ({ text, images, personId, tutorId }) => {
+  send: async ({ text, images, personId, tutorId, extraThought }) => {
     if (get().sending) return;
     const content = text.trim();
     const hasImages = Boolean(images && images.length > 0);
@@ -244,6 +251,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
           message: content,
           images,
           tutorId,
+          extraThought: extraThought?.trim() || undefined,
         }),
       });
 

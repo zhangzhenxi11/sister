@@ -345,6 +345,9 @@ export default function Chat() {
   const { current, sending, steps, error, loadList, startNew, send, clearError } = useAgentStore();
 
   const [input, setInput] = useState('');
+  /** P1-1「添加思路」：用户补充的前提（可选） */
+  const [thought, setThought] = useState('');
+  const [showThought, setShowThought] = useState(false);
   /** 待发送的多张图片 */
   const [selectedImages, setSelectedImages] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
@@ -506,7 +509,15 @@ export default function Chat() {
       images: imageData.length > 0 ? imageData : undefined,
       personId: activePersonId,
       tutorId,
+      // P1-1：补充思路随本次请求发出；发送后清空（避免下一轮被误带）
+      extraThought: thought.trim() || undefined,
     });
+
+    // 发送后收起并清空思路（本轮已完成使命）
+    if (thought.trim()) {
+      setThought('');
+      setShowThought(false);
+    }
   };
 
   const handleCreatePerson = async () => {
@@ -792,6 +803,48 @@ export default function Chat() {
 
               {/* 输入区 */}
               <div className="bg-white border-t p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] flex-shrink-0 chat-input-fix">
+                {/* P1-1「添加思路」：可选的前提输入，折叠在输入区上方 */}
+                {showThought ? (
+                  <div className="mb-2 bg-violet-50/70 rounded-xl p-2.5 border border-violet-100">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <p className="text-[11px] text-violet-700 font-medium">
+                        补充思路（可选）
+                      </p>
+                      <button
+                        onClick={() => { setShowThought(false); setThought(''); }}
+                        className="text-gray-400 hover:text-gray-600"
+                        title="收起并清空"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <textarea
+                      value={thought}
+                      onChange={e => setThought(e.target.value)}
+                      placeholder="例如：她说过周六要加班 / 我想先确认她到底有没有兴趣 / 我不想再加码了"
+                      rows={2}
+                      maxLength={300}
+                      className="w-full bg-white rounded-lg px-2.5 py-2 text-xs resize-none focus:outline-none focus:ring-1 focus:ring-violet-300"
+                    />
+                    <p className="text-[10px] text-violet-500 mt-1">
+                      {thought.trim()
+                        ? `已填写 ${thought.trim().length} 字 · 建议会围绕它生成`
+                        : '写下你的实际情况或想法，建议会更贴合'}
+                    </p>
+                  </div>
+                ) : (
+                  <button
+                    onClick={() => setShowThought(true)}
+                    className="mb-2 text-[11px] text-violet-600 hover:text-violet-700 flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" />
+                    添加思路（可选）
+                    {thought.trim() && (
+                      <span className="text-violet-400">· 已填写</span>
+                    )}
+                  </button>
+                )}
+
                 {imagePreviews.length > 0 && (
                   <div className="mb-2">
                     <div className="flex gap-1.5 overflow-x-auto pb-1">

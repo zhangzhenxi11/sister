@@ -24,6 +24,14 @@ interface ReplyInput {
   stageReason: string;
   summary: SignalSummary;
   decision: StrategyDecision;
+  /**
+   * 用户补充的前提/想法（P1-1「添加思路」）。
+   *
+   * 作用：把 AI 从"替你做决定"变成"按你的约束推演"，显著提升建议相关性。
+   * 注意：这是**约束**而非**指令**——若与当前策略冲突，
+   * 由 prompt 要求模型指出冲突而非盲从（见下方 prompt 第 5 条）。
+   */
+  extraThought?: string;
 }
 
 const MOCK_SUGGESTIONS = {
@@ -91,7 +99,7 @@ export async function generateReplies(input: ReplyInput): Promise<{
   suggestions: ReplySuggestion[];
   mock: boolean;
 }> {
-  const { dialog, profile, stage, stageReason, summary, decision } = input;
+  const { dialog, profile, stage, stageReason, summary, decision, extraThought } = input;
 
   const tactics = await matchTactics(decision);
   const citationIds = tactics.map(t => t.id);
@@ -104,12 +112,18 @@ export async function generateReplies(input: ReplyInput): Promise<{
     .map(t => `[${t.speaker === 'user' ? '我方' : '对方'}] ${t.text}`)
     .join('\n');
 
+  /** 用户补充的前提（P1-1）：有则注入，无则整段省略，避免 prompt 噪音 */
+  const thought = (extraThought ?? '').trim().slice(0, 300);
+  const thoughtBlock = thought
+    ? `\n【我补充的前提（必须纳入考虑）】\n${thought}\n`
+    : '';
+
   const { data, mock } = await chatJSON<{ suggestions: Array<{ text: string; risk: string; tactics?: string[] }> }>({
     label: 'analysis/reply',
     system: '你是话术生成器。基于分析结论生成候选回复，只输出 JSON。',
     user: `【对话近况】
 ${tail}
-
+${thoughtBlock}
 【对方侧写】${profile.traits.join('、')}；需求：${profile.needs.join('、')}；防御等级：${profile.defenseLevel}
 【关系阶段】${stage}（${stageReason}）
 【信号总评】${summary.assessment}（IOI ${summary.ioiScore} / IOD ${summary.iodScore} / 连续IOD ${summary.iodStreak}）
@@ -123,7 +137,9 @@ ${tacticBlock || '（无）'}
 1. 话术必须符合当前策略，策略为退/冷冻时不要给出推进话术；
 2. 每条 text 不超过 60 字，口语化，可直接发送；
 3. tactics 必须填写上方九术条目的编号；
-4. 只输出 JSON。`,
+4. 只输出 JSON。${thought ? `
+5. 必须围绕「我补充的前提」生成话术。若该前提与当前策略存在冲突，
+   在 risk 字段中明确指出冲突点，而不是无视策略强行给出推进话术。` : ''}`,
     temperature: 0.7,
     mock: MOCK_SUGGESTIONS,
   });

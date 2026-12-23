@@ -56,10 +56,18 @@ export interface SelfGateInput {
   enabled?: boolean;
 }
 
+/** 分析入参 */
+export interface AnalyzeOptions {
+  /** 内核校验配置（P0-4b） */
+  selfGate?: SelfGateInput;
+  /** 用户补充的前提/想法（P1-1「添加思路」） */
+  extraThought?: string;
+}
+
 export async function analyzeScreenshots(
   images: string[],
   onStep?: OnStep,
-  selfGate?: SelfGateInput,
+  options?: AnalyzeOptions,
 ): Promise<AnalysisResult> {
   const start = Date.now();
   let usedMock = false;
@@ -137,6 +145,8 @@ export async function analyzeScreenshots(
     stageReason: staged.stageReason,
     summary: signaled.summary,
     decision,
+    // P1-1「添加思路」：用户补充的前提透传到话术生成
+    extraThought: options?.extraThought,
   });
   usedMock = usedMock || replies.mock;
   markMock(6, replies.mock);
@@ -150,15 +160,15 @@ export async function analyzeScreenshots(
   let stateCheck: AnalysisResult['stateCheck'];
   let blocked = false;
 
-  if (selfGate?.enabled !== false) {
+  if (options?.selfGate?.enabled !== false) {
     step(8, 'running');
 
     // 8.1 状态觉察（确定性，无需 LLM）
     stateCheck = checkSelfStateDeterministic(parsed.dialog, signaled.summary);
 
     // 8.2 硬约束拦截：小男孩模式下改写话术
-    const values = selfGate?.values && selfGate.values.length > 0
-      ? selfGate.values
+    const values = options?.selfGate?.values && options.selfGate.values.length > 0
+      ? options.selfGate.values
       : NEUTRAL_SELF_BASELINE.values.map((v, i) => ({
           id: `baseline-${i}`,
           category: v.category,

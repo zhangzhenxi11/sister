@@ -315,7 +315,7 @@ router.patch('/agent/conversations/:id', async (req: Request, res: Response): Pr
  * 无图时直接用一条 step 表示"正在思考"，随后 done。
  */
 router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<void> => {
-  const { personId, conversationId, message = '', image, images, useRag = false } = req.body || {};
+  const { personId, conversationId, message = '', image, images, useRag = false, extraThought } = req.body || {};
   const text = String(message || '').trim();
 
   const imageList: string[] = [];
@@ -394,7 +394,11 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
         (step, name, status, detail) => {
           send('step', { step, name, status, detail });
         },
-        { values: selfProfileEarly.values },
+        {
+          selfGate: { values: selfProfileEarly.values },
+          // P1-1「添加思路」：用户补充的前提
+          extraThought,
+        },
       );
 
       if (person) {
@@ -526,7 +530,7 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
  */
 router.post('/agent/chat', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { personId, conversationId, message = '', image, images, useRag = false } = req.body || {};
+    const { personId, conversationId, message = '', image, images, useRag = false, extraThought } = req.body || {};
     const text = String(message || '').trim();
 
     // 统一成图片数组：兼容单图 image 与多图 images
@@ -574,9 +578,11 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
       let analysis: AnalysisResult;
       try {
         // P0-4b：传入「我」的价值体系，供内核校验层做硬约束判断
+        // P1-1：透传用户补充的前提
         const selfProfileEarly = await selfRepo.getOrEmpty(userId);
         analysis = await analyzeScreenshots(imageList, undefined, {
-          values: selfProfileEarly.values,
+          selfGate: { values: selfProfileEarly.values },
+          extraThought,
         });
       } catch (err) {
         console.error('对话内分析失败:', errorMessage(err));
