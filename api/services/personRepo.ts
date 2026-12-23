@@ -16,7 +16,7 @@ export interface PersonRepository {
   list(userId: string): Promise<Person[]>;
   get(userId: string, id: string): Promise<Person | null>;
   create(userId: string, input: CreatePersonInput): Promise<Person>;
-  update(userId: string, id: string, patch: Partial<Pick<Person, 'name' | 'note'>>): Promise<Person | null>;
+  update(userId: string, id: string, patch: Partial<Pick<Person, 'name' | 'note' | 'source' | 'meetCount' | 'goal'>>): Promise<Person | null>;
   /** 回写画像（分析后调用） */
   applyProfile(userId: string, id: string, patch: PersonProfilePatch): Promise<Person | null>;
   /** 累加消息数与活跃时间 */
@@ -92,11 +92,17 @@ class FilePersonRepository implements PersonRepository {
   async create(userId: string, input: CreatePersonInput): Promise<Person> {
     const list = this.read(userId);
     const now = new Date();
+    const meetCount = typeof input.meetCount === 'number' && input.meetCount >= 0
+      ? Math.floor(input.meetCount)
+      : undefined;
     const person: Person = {
       id: uuidv4(),
       userId,
       name: input.name.trim().slice(0, 20) || '未命名',
       note: input.note?.trim().slice(0, 200),
+      source: input.source?.trim().slice(0, 40) || undefined,
+      meetCount,
+      goal: input.goal?.trim().slice(0, 60) || undefined,
       avatarText: avatarOf(input.name),
       colorIndex: list.length % AVATAR_COLORS,
       profile: null,
@@ -117,7 +123,7 @@ class FilePersonRepository implements PersonRepository {
   async update(
     userId: string,
     id: string,
-    patch: Partial<Pick<Person, 'name' | 'note'>>,
+    patch: Partial<Pick<Person, 'name' | 'note' | 'source' | 'meetCount' | 'goal'>>,
   ): Promise<Person | null> {
     const list = this.read(userId);
     const person = list.find(p => p.id === id);
@@ -127,6 +133,14 @@ class FilePersonRepository implements PersonRepository {
       person.avatarText = avatarOf(person.name);
     }
     if (patch.note !== undefined) person.note = patch.note.trim().slice(0, 200);
+    // P1-6 建档字段：空串视为清除（与 Self 的 mbti 处理一致）
+    if (patch.source !== undefined) person.source = patch.source.trim().slice(0, 40) || undefined;
+    if (patch.goal !== undefined) person.goal = patch.goal.trim().slice(0, 60) || undefined;
+    if (patch.meetCount !== undefined) {
+      person.meetCount = typeof patch.meetCount === 'number' && patch.meetCount >= 0
+        ? Math.floor(patch.meetCount)
+        : undefined;
+    }
     person.updatedAt = new Date();
     this.write(userId, list);
     return person;

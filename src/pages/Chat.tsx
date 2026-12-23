@@ -42,8 +42,39 @@ const STRATEGY_STYLES: Record<string, string> = {
 };
 
 /* ---------------- 分析结果卡片 ---------------- */
+/**
+ * 复制文本到剪贴板，带降级。
+ *
+ * navigator.clipboard 在非 HTTPS / 非 localhost 环境下不可用
+ * （局域网 IP 访问时会失败），此时回退到 execCommand。
+ */
+async function copyText(text: string, key: string, setKey: (k: string) => void): Promise<void> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      // 降级：临时 textarea + execCommand
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    setKey(key);
+    setTimeout(() => setKey(''), 1600);
+  } catch {
+    console.error('复制失败');
+  }
+}
+
 function AnalysisCard({ data }: { data: AnalysisResult }) {
   const badge = STRATEGY_STYLES[data.decision.strategy] || STRATEGY_STYLES.hold;
+  /** 当前已复制的按钮标识（用于短暂显示"已复制"） */
+  const [copiedKey, setCopiedKey] = useState('');
+  const copy = (text: string, key: string) => copyText(text, key, setCopiedKey);
   return (
     <div className="mt-2 space-y-2.5">
       {/* 阶段 + 策略 */}
@@ -54,8 +85,15 @@ function AnalysisCard({ data }: { data: AnalysisResult }) {
         <span className={`text-[10px] px-2 py-0.5 rounded-full ${badge}`}>
           {data.decision.strategyLabel}
         </span>
-        <span className="text-[10px] text-gray-400">
+        {/* P1-5 指标口径：不只给孤立数字，标注构成 */}
+        <span
+          className="text-[10px] text-gray-400"
+          title={`净评分 = 积极信号 ${data.signals.ioiScore} 分 − 冷淡信号 ${data.signals.iodScore} 分（共 ${data.signals.ioi.length + data.signals.iod.length} 条信号）`}
+        >
           净评分 {data.signals.netScore >= 0 ? '+' : ''}{data.signals.netScore}
+          <span className="text-gray-300">
+            （+{data.signals.ioiScore}/−{data.signals.iodScore}）
+          </span>
         </span>
         {data.dialog.sourceImageCount > 0 && (
           <span className="text-[10px] text-gray-400">{data.dialog.sourceImageCount} 张截图</span>
@@ -81,9 +119,19 @@ function AnalysisCard({ data }: { data: AnalysisResult }) {
         <div className="space-y-1.5">
           <p className="text-[10px] text-gray-400">可以这样回</p>
           {data.suggestions.map((s, i) => (
-            <div key={i} className="bg-emerald-50/70 rounded-lg px-2.5 py-2">
-              <p className="text-xs text-gray-800 leading-relaxed">{s.text}</p>
+            <div key={i} className="bg-emerald-50/70 rounded-lg px-2.5 py-2 group relative">
+              <p className="text-xs text-gray-800 leading-relaxed pr-12">{s.text}</p>
               {s.risk && <p className="text-[10px] text-amber-600 mt-0.5">风险：{s.risk}</p>}
+              {/* P1-2 一键复制：贴到聊天框直接发 */}
+              <button
+                onClick={() => void copy(s.text, `s${i}`)}
+                className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded text-[10px] transition-colors
+                           bg-white/80 text-gray-400 hover:text-emerald-600 hover:bg-white
+                           opacity-0 group-hover:opacity-100 focus:opacity-100"
+                title="复制这条话术"
+              >
+                {copiedKey === `s${i}` ? '已复制' : '复制'}
+              </button>
             </div>
           ))}
         </div>
@@ -94,6 +142,61 @@ function AnalysisCard({ data }: { data: AnalysisResult }) {
         <p className="text-[10px] text-amber-600">
           部分环节调用模型失败{data.metadata.degradedSteps?.length ? `（${data.metadata.degradedSteps.join('、')}）` : ''}，其余为真实分析
         </p>
+      )}
+
+      {/* P1-4 判断依据：让结论可解释，而非黑盒 */}
+      {(data.decision.reason.length > 0 || data.stageReason || data.tactics.length > 0) && (
+        <details className="pt-1.5 border-t border-gray-100">
+          <summary className="cursor-pointer text-[10px] text-gray-400 select-none hover:text-indigo-500">
+            为什么这样判断？
+          </summary>
+          <div className="mt-2 space-y-2">
+            {/* 策略命中的规则与理由 */}
+            <div>
+              <p className="text-[10px] text-gray-400 mb-0.5">策略依据</p>
+              <p className="text-[10px] text-gray-600 leading-relaxed">
+                {data.decision.reason.map((r, i) => (
+                  <span key={i} className="block">· {r}</span>
+                ))}
+              </p>
+              <p className="text-[10px] text-gray-300 mt-0.5">规则：{data.decision.ruleId}</p>
+            </div>
+
+            {/* 阶段判定理由 */}
+            {data.stageReason && (
+              <div>
+                <p className="text-[10px] text-gray-400 mb-0.5">阶段判定</p>
+                <p className="text-[10px] text-gray-600 leading-relaxed">{data.stageReason}</p>
+              </div>
+            )}
+
+            {/* 信号明细：不只给净评分，给构成 */}
+            <div>
+              <p className="text-[10px] text-gray-400 mb-0.5">信号构成</p>
+              <p className="text-[10px] text-gray-600 leading-relaxed">
+                积极信号 {data.signals.ioi.length} 条（{data.signals.ioiScore} 分）
+                {' · '}
+                冷淡信号 {data.signals.iod.length} 条（{data.signals.iodScore} 分）
+                {data.signals.iodStreak > 0 && ` · 连续冷淡 ${data.signals.iodStreak} 轮`}
+              </p>
+              {data.signals.assessment && (
+                <p className="text-[10px] text-gray-500 mt-0.5 leading-relaxed">{data.signals.assessment}</p>
+              )}
+            </div>
+
+            {/* 引用的九术条目（可溯源） */}
+            {data.tactics.length > 0 && (
+              <div>
+                <p className="text-[10px] text-gray-400 mb-0.5">引用的九术依据</p>
+                {data.tactics.map(t => (
+                  <p key={t.id} className="text-[10px] text-gray-600 leading-relaxed">
+                    · 【{t.name}】{t.source.slice(0, 60)}{t.source.length > 60 ? '…' : ''}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        </details>
       )}
     </div>
   );
@@ -245,23 +348,36 @@ function ProfileCard({ person, onEdit }: { person: Person; onEdit: () => void })
         </p>
       )}
 
-      {/* 信号 */}
+      {/* 信号（P1-5：附口径，避免孤立数字造成误读） */}
       {signals && (
-        <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
-          <span className="text-[10px] text-gray-400">净评分</span>
-          <span className={`text-xs font-semibold tabular-nums ${signals.netScore >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-            {signals.netScore >= 0 ? '+' : ''}{signals.netScore}
-          </span>
-          {signals.iodStreak > 0 && (
-            <span className="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded">
-              连续冷淡 {signals.iodStreak} 轮
+        <div className="pt-2 border-t border-gray-100 space-y-1.5">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] text-gray-400">净评分</span>
+            <span
+              className={`text-xs font-semibold tabular-nums ${signals.netScore >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}
+              title={`净评分 = 积极信号 ${signals.ioiScore} 分 − 冷淡信号 ${signals.iodScore} 分`}
+            >
+              {signals.netScore >= 0 ? '+' : ''}{signals.netScore}
             </span>
-          )}
-          {person.lastStrategyLabel && (
-            <span className="text-[10px] text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded ml-auto">
-              {person.lastStrategyLabel}
-            </span>
-          )}
+            {signals.iodStreak > 0 && (
+              <span className="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded">
+                连续冷淡 {signals.iodStreak} 轮
+              </span>
+            )}
+            {person.lastStrategyLabel && (
+              <span className="text-[10px] text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded ml-auto">
+                {person.lastStrategyLabel}
+              </span>
+            )}
+          </div>
+          {/* 口径说明：让数字可被理解，而非盲目相信 */}
+          <p className="text-[10px] text-gray-400 leading-relaxed">
+            积极 {signals.ioi.length} 条（{signals.ioiScore} 分）
+            {' · '}
+            冷淡 {signals.iod.length} 条（{signals.iodScore} 分）
+            {' · '}
+            来源：最近一次分析
+          </p>
         </div>
       )}
     </div>
@@ -358,6 +474,10 @@ export default function Chat() {
   const [showPersonPicker, setShowPersonPicker] = useState(false);
   const [newName, setNewName] = useState('');
   const [newNote, setNewNote] = useState('');
+  /** P1-6 建档字段 */
+  const [newSource, setNewSource] = useState('');
+  const [newMeetCount, setNewMeetCount] = useState('');
+  const [newGoal, setNewGoal] = useState('');
   const [editPerson, setEditPerson] = useState<Person | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -522,11 +642,21 @@ export default function Chat() {
 
   const handleCreatePerson = async () => {
     if (!newName.trim()) return;
-    const p = await createPerson({ name: newName, note: newNote });
+    const meet = newMeetCount.trim() === '' ? undefined : Number(newMeetCount);
+    const p = await createPerson({
+      name: newName,
+      note: newNote,
+      source: newSource.trim() || undefined,
+      meetCount: Number.isFinite(meet) && (meet as number) >= 0 ? meet : undefined,
+      goal: newGoal.trim() || undefined,
+    });
     if (p) {
       setShowNewPerson(false);
       setNewName('');
       setNewNote('');
+      setNewSource('');
+      setNewMeetCount('');
+      setNewGoal('');
     }
   };
 
@@ -957,9 +1087,53 @@ export default function Chat() {
                 className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
               />
             </div>
+
+            {/* P1-6：补三笔先验，减少冷启动时的泛化建议（均可跳过） */}
+            <div className="border-t border-gray-100 pt-3 space-y-3">
+              <p className="text-[11px] text-gray-400">
+                以下几项选填 —— 填了能让第一次分析就切中情况
+              </p>
+              <div>
+                <label className="text-xs text-gray-600 block mb-1">怎么认识的</label>
+                <input
+                  value={newSource}
+                  onChange={e => setNewSource(e.target.value)}
+                  placeholder="如：朋友介绍 / 公司同事 / 社交软件"
+                  maxLength={40}
+                  className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-gray-600 block mb-1">见过几次面</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  value={newMeetCount}
+                  onChange={e => setNewMeetCount(e.target.value)}
+                  placeholder="0 表示只在线上聊过"
+                  className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-gray-600 block mb-1">当前目标</label>
+                <input
+                  value={newGoal}
+                  onChange={e => setNewGoal(e.target.value)}
+                  placeholder="如：先聊熟 / 约出来 / 确认关系"
+                  maxLength={60}
+                  className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                />
+              </div>
+            </div>
+
             <div className="flex gap-2 pt-1">
               <button
-                onClick={() => { setShowNewPerson(false); setNewName(''); setNewNote(''); }}
+                onClick={() => {
+                  setShowNewPerson(false);
+                  setNewName(''); setNewNote('');
+                  setNewSource(''); setNewMeetCount(''); setNewGoal('');
+                }}
                 className="flex-1 py-2.5 bg-gray-100 text-gray-600 rounded-xl text-sm"
               >
                 取消
@@ -999,13 +1173,59 @@ export default function Chat() {
                 className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
               />
             </div>
+
+            {/* P1-6 建档字段（选填） */}
+            <div className="border-t border-gray-100 pt-3 space-y-3">
+              <div>
+                <label className="text-xs text-gray-600 block mb-1">怎么认识的</label>
+                <input
+                  defaultValue={editPerson.source}
+                  onChange={e => setEditPerson({ ...editPerson, source: e.target.value })}
+                  placeholder="如：朋友介绍 / 社交软件"
+                  maxLength={40}
+                  className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-gray-600 block mb-1">见过几次面</label>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  defaultValue={editPerson.meetCount ?? ''}
+                  onChange={e => setEditPerson({
+                    ...editPerson,
+                    meetCount: e.target.value === '' ? undefined : Number(e.target.value),
+                  })}
+                  placeholder="0 表示只在线上"
+                  className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                />
+              </div>
+              <div>
+                <label className="text-xs text-gray-600 block mb-1">当前目标</label>
+                <input
+                  defaultValue={editPerson.goal}
+                  onChange={e => setEditPerson({ ...editPerson, goal: e.target.value })}
+                  placeholder="如：先聊熟 / 约出来"
+                  maxLength={60}
+                  className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                />
+              </div>
+            </div>
+
             <div className="flex gap-2 pt-1">
               <button onClick={() => setEditPerson(null)} className="flex-1 py-2.5 bg-gray-100 text-gray-600 rounded-xl text-sm">
                 取消
               </button>
               <button
                 onClick={async () => {
-                  await updatePerson(editPerson.id, { name: editPerson.name, note: editPerson.note });
+                  await updatePerson(editPerson.id, {
+                    name: editPerson.name,
+                    note: editPerson.note,
+                    source: editPerson.source,
+                    meetCount: editPerson.meetCount,
+                    goal: editPerson.goal,
+                  });
                   setEditPerson(null);
                 }}
                 className="flex-1 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 text-white rounded-xl text-sm"

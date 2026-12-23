@@ -18,6 +18,22 @@ export interface Person {
   name: string;
   /** 备注：怎么认识的、在哪加的等 */
   note?: string;
+  /**
+   * 来源渠道：怎么认识的（P1-6）。
+   * 如"朋友介绍""公司同事""社交软件"。
+   * 影响首轮分析的先验（不同渠道的关系起点与期望不同）。
+   */
+  source?: string;
+  /**
+   * 见过几次面（P1-6）。
+   * 0 = 只在线上聊过；影响"能否线下推进"的策略判断。
+   */
+  meetCount?: number;
+  /**
+   * 当前目标（P1-6）。
+   * 如"先聊熟""约出来""确认关系"。让建议有的放矢。
+   */
+  goal?: string;
   /** 头像用文字（取名字首字），前端渲染成彩色圆形 */
   avatarText: string;
   /** 头像配色索引 0-7，保证同一人颜色稳定 */
@@ -48,6 +64,12 @@ export interface Person {
 export interface CreatePersonInput {
   name: string;
   note?: string;
+  /** 怎么认识的（P1-6） */
+  source?: string;
+  /** 见过几次（P1-6） */
+  meetCount?: number;
+  /** 当前目标（P1-6） */
+  goal?: string;
 }
 
 /** 画像更新入参（分析结果回写） */

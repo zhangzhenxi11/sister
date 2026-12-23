@@ -13,6 +13,12 @@ export interface Person {
   id: string;
   name: string;
   note?: string;
+  /** 怎么认识的（P1-6） */
+  source?: string;
+  /** 见过几次面（P1-6）；0 = 仅线上 */
+  meetCount?: number;
+  /** 当前目标（P1-6） */
+  goal?: string;
   avatarText: string;
   colorIndex: number;
   profile: RivalProfile | null;
@@ -33,8 +39,8 @@ interface PersonState {
   error: string;
 
   load: () => Promise<void>;
-  create: (input: { name: string; note?: string }) => Promise<Person | null>;
-  update: (id: string, patch: { name?: string; note?: string }) => Promise<void>;
+  create: (input: { name: string; note?: string; source?: string; meetCount?: number; goal?: string }) => Promise<Person | null>;
+  update: (id: string, patch: { name?: string; note?: string; source?: string; meetCount?: number; goal?: string }) => Promise<void>;
   remove: (id: string) => Promise<void>;
   setActive: (id: string | null) => void;
   /** 局部刷新某人的画像（分析回写后调用） */
@@ -80,12 +86,12 @@ export const usePersonStore = create<PersonState>()(
         }
       },
 
-      create: async ({ name, note }) => {
+      create: async ({ name, note, source, meetCount, goal }) => {
         try {
           const res = await authFetch('/api/chat/persons', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, note }),
+            body: JSON.stringify({ name, note, source, meetCount, goal }),
           });
           const person = await unwrap<Person>(res);
           set(s => ({ persons: [person, ...s.persons], activePersonId: person.id }));
