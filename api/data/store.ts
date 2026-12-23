@@ -219,6 +219,54 @@ export function deleteAnalysis(id: string): void {
 }
 
 /* ------------------------------------------------------------------ */
+/* 复盘结果（长聊天记录复盘）持久化                                     */
+/* ------------------------------------------------------------------ */
+
+import type { ReviewResult } from '../services/review/types.js';
+
+const reviewsFile = path.join(dataDir, 'reviews.json');
+let reviewsCache: ReviewResult[] | null = null;
+
+export function getReviews(): ReviewResult[] {
+  if (reviewsCache === null) {
+    try {
+      reviewsCache = fs.existsSync(reviewsFile)
+        ? readJsonArray(reviewsFile).map(r => ({
+            ...(r as unknown as ReviewResult),
+            createdAt: toDate(r.createdAt),
+          }))
+        : [];
+    } catch (error) {
+      console.error('Failed to load reviews:', error);
+      reviewsCache = [];
+    }
+  }
+  return reviewsCache;
+}
+
+export function addReview(review: ReviewResult): void {
+  getReviews().unshift(review);
+  try {
+    fs.writeFileSync(reviewsFile, JSON.stringify(reviewsCache, null, 2));
+  } catch (error) {
+    console.error('Failed to save review:', error);
+  }
+}
+
+export function getReviewById(id: string): ReviewResult | undefined {
+  return getReviews().find(r => r.id === id);
+}
+
+export function deleteReview(id: string): void {
+  reviewsCache = getReviews().filter(r => r.id !== id);
+  try {
+    fs.writeFileSync(reviewsFile, JSON.stringify(reviewsCache, null, 2));
+  } catch (error) {
+    console.error('Failed to delete review:', error);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* 分析反馈持久化（回流规则调权）                                       */
 /* ------------------------------------------------------------------ */
 

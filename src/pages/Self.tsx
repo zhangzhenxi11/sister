@@ -157,34 +157,27 @@ export default function Self() {
   };
 
   /**
-   * 导入文本文件：前端读文本 → 送后端解析。
-   *
-   * 只读文本内容，不做任何二进制解析——合规要求（不碰聊天数据库/加密包）。
+   * 导入聊天记录文件：multipart 直传后端解析。
+   * 支持 MemoTrace 导出的 HTML / DOCX / XLSX / TXT / MD / CSV。
+   * HTML 与 DOCX 自带"我方"判定（is_send / 表格布局），无需昵称。
    */
   const handleFile = async (file: File) => {
     setFileHint('');
-    // 明确拒绝二进制/排版类文件，给出可执行提示
-    const lower = file.name.toLowerCase();
-    if (/\.(pdf|docx?|html?|mht|bak|db|sqlite)$/.test(lower)) {
-      setFileHint('暂不支持 PDF / Word / HTML / 加密备份包，请导出为 CSV 或 TXT');
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setFileHint('文件过大（上限 10MB）');
+    if (file.size > 50 * 1024 * 1024) {
+      setFileHint('文件过大（上限 50MB）');
       return;
     }
 
     setExtracting(true);
     try {
-      const content = await file.text();
-      const res = await authFetch('/api/self/style/import-file', {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (selfNickname.trim()) {
+        fd.append('selfNickname', selfNickname.trim());
+      }
+      const res = await authFetch('/api/self/style/import-upload', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          filename: file.name,
-          content,
-          selfNickname: selfNickname.trim() || undefined,
-        }),
+        body: fd,
       });
       const json = await res.json();
       if (!json?.success) {
@@ -193,6 +186,11 @@ export default function Self() {
       }
       const d = json.data;
       const fmtLabel: Record<string, string> = {
+        'memotrace-html': 'MemoTrace HTML',
+        'memotrace-docx': 'MemoTrace DOCX',
+        'memotrace-xlsx': 'MemoTrace XLSX',
+        'memotrace-txt': 'MemoTrace TXT',
+        'memotrace-csv': 'MemoTrace CSV',
         'wechat-csv': '微信留痕 CSV',
         'wechat-forward': '微信合并转发文本',
         'generic-txt': '通用文本',
@@ -202,6 +200,7 @@ export default function Self() {
       setFileHint(
         `识别为「${fmtLabel[d.format] ?? d.format}」：共 ${d.totalCount} 条消息，` +
         `你的发言 ${d.userCount} 条已收录` +
+        (d.unknownCount > 0 ? `，${d.unknownCount} 条未能判定归属` : '') +
         (d.fused ? '，风格已更新' : ''),
       );
       await load();
@@ -468,7 +467,7 @@ export default function Self() {
               <>
                 <input
                   type="file"
-                  accept=".txt,.csv,.json,.md,text/plain,text/csv"
+                  accept=".html,.htm,.docx,.xlsx,.xls,.txt,.md,.markdown,.csv"
                   ref={fileRef}
                   onChange={e => {
                     const f = e.target.files?.[0];
@@ -489,10 +488,10 @@ export default function Self() {
                   )}
                 </button>
 
-                {/* 本人昵称（文本类文件需要，用于判定哪句是自己说的） */}
+                {/* 本人昵称（TXT/XLSX 等无"我方"标记的格式需要） */}
                 <div className="mt-2.5">
                   <label className="text-[11px] text-gray-500 block mb-1">
-                    你的昵称（选填，但能显著提高准确率）
+                    你的昵称（HTML/DOCX 无需填写；TXT/XLSX 建议填写）
                   </label>
                   <input
                     value={selfNickname}

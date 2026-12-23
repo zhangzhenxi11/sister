@@ -27,13 +27,20 @@ const MSG_TYPE_LABELS: Record<string, string> = {
   '10000': '[系统消息]',
 };
 
-interface MemoMessage {
+export interface MemoMessage {
   type?: string;
-  is_send?: number;
+  /** Python 导出为 int 0/1；兼容 bool/字符串 */
+  is_send?: number | boolean | string;
   timestamp?: number;
   display_name?: string;
   text?: string;
   xml_dict?: Record<string, unknown>;
+}
+
+/** is_send 兼容判定：1 / true / "1" / "true" 都视为我方 */
+export function isSelfMessage(m: MemoMessage): boolean {
+  const v = m.is_send;
+  return v === 1 || v === true || v === '1' || v === 'true';
 }
 
 function formatTime(ts?: number): string {
@@ -76,7 +83,7 @@ function extractJsonArray(src: string, startIndex: number): string | null {
 /** MemoTrace 消息 JSON → 单行转写 */
 function memoMessageToLine(m: MemoMessage): string | null {
   const time = formatTime(m.timestamp);
-  const sender = m.is_send === 1 ? '我' : (m.display_name || '对方');
+  const sender = isSelfMessage(m) ? '我' : (m.display_name || '对方');
   const type = String(m.type ?? '1');
 
   let body: string;
@@ -112,6 +119,17 @@ function extractMemoTraceMessages(html: string): MemoMessage[] | null {
     /* 落入兜底 */
   }
   return null;
+}
+
+/** 结构化提取 MemoTrace HTML 消息（供人设语料等需要说话人归属的场景） */
+export function parseMemoTraceHtml(filePath: string): MemoMessage[] | null {
+  let html: string;
+  try {
+    html = fs.readFileSync(filePath, 'utf-8');
+  } catch {
+    return null;
+  }
+  return extractMemoTraceMessages(html);
 }
 
 /** 通用 HTML → 纯文本（非 MemoTrace 时的兜底） */

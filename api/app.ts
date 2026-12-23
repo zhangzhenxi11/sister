@@ -16,6 +16,7 @@ import learnRoutes from './routes/learn.js'
 import personaRoutes from './routes/persona.js'
 import chatRoutes from './routes/chat.js'
 import analyzeRoutes from './routes/analyze.js'
+import reviewRoutes from './routes/review.js'
 import devRoutes from './routes/dev.js'
 import selfRoutes from './routes/self.js'
 import { optionalAuth } from './middleware/auth.js'
@@ -79,6 +80,7 @@ app.use('/api/learn', optionalAuth, personaRoutes)
 // optionalAuth：有 token 则挂载 req.user（用于按用户隔离会话），无则匿名放行
 app.use('/api/chat', optionalAuth, chatRoutes)
 app.use('/api/analyze', optionalAuth, analyzeRoutes)
+app.use('/api/review', optionalAuth, reviewRoutes)
 // 自我档案（Self）：以"我"为中心，全部需要登录
 app.use('/api/self', selfRoutes)
 // 开发者专用（需 x-dev-key 请求头；DEV_KEY 未配置时整组禁用）

@@ -13,15 +13,42 @@
  *   - 推断类价值（source != manual）落 pending，需用户确认后才生效；
  *   - 提供 DELETE /style 一键清空风格卡与语料池。
  */
-import express, { type Request, type Response } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
+import { v4 as uuidv4 } from 'uuid';
 import { errorMessage } from '../services/errors.js';
 import { selfRepo } from '../services/selfRepo.js';
 import { extractStyleCard } from '../services/self/styleExtract.js';
 import { parseChatFile } from '../services/self/chatFileParser.js';
+import { importSelfChatFile } from '../services/self/selfFileImport.js';
 import { fuseStyle } from '../services/self/collect.js';
 import { parseScreenshots } from '../services/analysis/parser.js';
 import { NEUTRAL_SELF_BASELINE, type SelfValueCategory } from '../services/selfTypes.js';
 import { requireAuth } from '../middleware/auth.js';
+
+/** 人设导入上传（multipart）：支持 MemoTrace HTML/XLSX/DOCX/TXT/MD/CSV */
+const selfUploadDir = path.join(process.cwd(), 'uploads');
+if (!fs.existsSync(selfUploadDir)) {
+  fs.mkdirSync(selfUploadDir, { recursive: true });
+}
+const SELF_IMPORT_EXTS = ['.html', '.htm', '.docx', '.xlsx', '.xls', '.txt', '.md', '.markdown', '.csv'];
+const selfUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, selfUploadDir),
+    filename: (_req, file, cb) => cb(null, `self-import-${uuidv4()}${path.extname(file.originalname)}`),
+  }),
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (SELF_IMPORT_EXTS.includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error(`不支持的格式（支持：${SELF_IMPORT_EXTS.join(' ')}）`));
+    }
+  },
+});
 
 const router = express.Router();
 
@@ -325,6 +352,78 @@ router.post('/style/import-file', requireAuth, async (req: Request, res: Respons
     res.status(500).json({ success: false, error: errorMessage(error, '解析文件失败') });
   }
 });
+
+/**
+ * POST /api/self/style/import-upload（multipart）
+ *
+ * 人设导入主入口：直接上传文件（MemoTrace HTML/XLSX/DOCX/TXT/MD/CSV）。
+ * 与 /style/import-file（JSON 纯文本）的区别：支持二进制与结构化格式，
+ * 且各格式带"我方"判定机制（is_send / 表格布局 / 文件名排除法）。
+ */
+router.post(
+  '/style/import-upload',
+  requireAuth,
+  (req: Request, res: Response, next: NextFunction): void => {
+    selfUpload.single('file')(req, res, (err?: unknown) => {
+      if (err) {
+        res.status(400).json({ success: false, error: errorMessage(err, '文件上传失败') });
+        return;
+      }
+      next();
+    });
+  },
+  async (req: Request, res: Response): Promise<void> => {
+    if (!req.file) {
+      res.status(400).json({ success: false, error: '缺少文件：请使用 multipart 字段名 "file" 上传' });
+      return;
+    }
+    const filePath = req.file.path;
+    const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+    try {
+      const selfNickname = typeof req.body?.selfNickname === 'string' ? req.body.selfNickname : undefined;
+      const parsed = await importSelfChatFile(filePath, originalName, selfNickname);
+
+      if (parsed.userTurns.length === 0) {
+        res.status(400).json({
+          success: false,
+          error: parsed.totalCount === 0
+            ? '未能从文件中识别到聊天文本（MemoTrace 导出请选择 HTML/DOCX/XLSX/TXT 格式）'
+            : `识别到 ${parsed.totalCount} 条消息，但无法判定哪句是你说的。请填写你的微信昵称后重试。`,
+          data: {
+            format: parsed.format,
+            totalCount: parsed.totalCount,
+            needsNickname: parsed.needsNickname ?? true,
+          },
+        });
+        return;
+      }
+
+      const userId = currentUser(req);
+      await selfRepo.appendCorpus(userId, { source: 'manual', texts: parsed.userTurns });
+      const fused = await fuseStyle(userId);
+
+      res.json({
+        success: true,
+        data: {
+          format: parsed.format,
+          totalCount: parsed.totalCount,
+          userCount: parsed.userTurns.length,
+          rivalCount: parsed.rivalCount,
+          unknownCount: parsed.unknownCount,
+          selfName: parsed.selfName,
+          fused,
+        },
+      });
+    } catch (error) {
+      console.error('Import chat upload error:', error);
+      res.status(500).json({ success: false, error: errorMessage(error, '解析文件失败') });
+    } finally {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch { /* 忽略 */ }
+    }
+  },
+);
 
 /**
  * POST /api/self/style/extract-from-images
