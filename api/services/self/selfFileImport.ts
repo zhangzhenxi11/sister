@@ -31,20 +31,28 @@ function sameName(a: string, b: string): boolean {
 
 /**
  * 确定本人昵称：
- *  1. 用户显式指定（最可靠）
- *  2. 文件名 = 对方备注名（MemoTrace 命名惯例）→ 排除法
- *  3. 字面「我/自己/本人」
- *  4. 两人对话且一方名字与文件名明显不符 → 另一方
+ *  1. 用户显式指定本人昵称（最可靠）
+ *  2. 用户显式指定**对方昵称** → 排除法（TA 不是我，剩下的是我）
+ *  3. 文件名 = 对方备注名（MemoTrace 命名惯例）→ 排除法
+ *  4. 字面「我/自己/本人」
  */
 function resolveSelfName(
   speakers: string[],
   selfNickname: string | undefined,
   filenameStem: string,
+  rivalNickname?: string,
 ): string | null {
   if (selfNickname?.trim()) {
     const target = selfNickname.trim();
     const hit = speakers.find(s => sameName(s, target) || s.includes(target) || target.includes(s));
     return hit ?? target; // 指定了就用，即使文件中未出现（容忍备注差异）
+  }
+  if (rivalNickname?.trim()) {
+    const rival = rivalNickname.trim();
+    const notRival = speakers.filter(s => !sameName(s, rival) && !s.includes(rival) && !rival.includes(s));
+    if (notRival.length === 1 && speakers.length > notRival.length) {
+      return notRival[0];
+    }
   }
   const stem = filenameStem.trim();
   const literal = speakers.find(s => /^(我|自己|本人)$/.test(s));
@@ -65,24 +73,57 @@ function isStyleText(text: string): boolean {
   return !/^\[(图片|语音|视频|表情|动画表情|文件|位置|名片|转账|链接\/文件|系统消息|类型\d+)\]/.test(t);
 }
 
-/* ---------------- MemoTrace HTML（is_send 确定性） ---------------- */
+/* ---------------- MemoTrace HTML（is_send 优先，昵称排除兜底） ---------------- */
 
-function importMemoHtml(filePath: string): SelfFileImportResult | null {
+function importMemoHtml(
+  filePath: string,
+  filenameStem: string,
+  selfNickname?: string,
+  rivalNickname?: string,
+): SelfFileImportResult | null {
   const messages = parseMemoTraceHtml(filePath);
   if (!messages) return null;
+
+  const textMsgs = messages.filter(m => {
+    if (String(m.type ?? '1') !== '1') return false;
+    return !!(m.text || '').trim();
+  });
+
+  // is_send 可靠性检测：全同值（全 0 或全 1）说明该字段不可信
+  const selfFlags = textMsgs.map(isSelfMessage);
+  const hasSelf = selfFlags.some(Boolean);
+  const hasRival = selfFlags.some(f => !f);
+  const isSendReliable = hasSelf && hasRival;
 
   const userTurns: string[] = [];
   let rivalCount = 0;
   let unknownCount = 0;
-  let total = 0;
 
-  for (const m of messages) {
-    if (String(m.type ?? '1') !== '1') continue; // 只要文本消息
-    const text = (m.text || '').trim();
-    if (!text) continue;
-    total++;
-    if (isSelfMessage(m)) {
-      userTurns.push(text);
+  if (isSendReliable) {
+    // 首选：is_send 确定性判定
+    for (const m of textMsgs) {
+      if (isSelfMessage(m)) {
+        userTurns.push((m.text || '').trim());
+      } else {
+        rivalCount++;
+      }
+    }
+    return { userTurns, rivalCount, unknownCount, totalCount: textMsgs.length, format: 'memotrace-html' };
+  }
+
+  // 降级：is_send 不可信 → 按 display_name + 昵称/文件名排除法
+  const speakers = Array.from(new Set(textMsgs.map(m => (m.display_name || '').trim()).filter(Boolean)));
+  const selfName = resolveSelfName(speakers, selfNickname, filenameStem, rivalNickname);
+  console.warn(
+    `[self-import] HTML 的 is_send 字段不可信（全 ${hasSelf ? '1' : '0'}），` +
+    `降级为昵称排除法：speakers=${speakers.join('/')} self=${selfName ?? '未判定'}`,
+  );
+  for (const m of textMsgs) {
+    const name = (m.display_name || '').trim();
+    if (!selfName) {
+      unknownCount++;
+    } else if (sameName(name, selfName)) {
+      userTurns.push((m.text || '').trim());
     } else {
       rivalCount++;
     }
@@ -91,8 +132,10 @@ function importMemoHtml(filePath: string): SelfFileImportResult | null {
     userTurns,
     rivalCount,
     unknownCount,
-    totalCount: total,
+    totalCount: textMsgs.length,
     format: 'memotrace-html',
+    selfName: selfName ?? undefined,
+    needsNickname: !selfName,
   };
 }
 
@@ -171,9 +214,10 @@ function resolveBySenderColumn(
   filenameStem: string,
   selfNickname: string | undefined,
   format: string,
+  rivalNickname?: string,
 ): SelfFileImportResult {
   const speakers = Array.from(new Set(records.map(r => r.sender)));
-  const selfName = resolveSelfName(speakers, selfNickname, filenameStem);
+  const selfName = resolveSelfName(speakers, selfNickname, filenameStem, rivalNickname);
 
   const userTurns: string[] = [];
   let rivalCount = 0;
@@ -201,6 +245,7 @@ async function importMemoXlsx(
   filePath: string,
   filenameStem: string,
   selfNickname?: string,
+  rivalNickname?: string,
 ): Promise<SelfFileImportResult> {
   const mod: any = await import('xlsx');
   const XLSX = mod.default ?? mod;
@@ -230,7 +275,7 @@ async function importMemoXlsx(
     records.push({ sender, text });
   }
 
-  return resolveBySenderColumn(records, filenameStem, selfNickname, 'memotrace-xlsx');
+  return resolveBySenderColumn(records, filenameStem, selfNickname, 'memotrace-xlsx', rivalNickname);
 }
 
 /* ---------------- MemoTrace CSV（中文表头，与 XLSX 同构） ---------------- */
@@ -239,6 +284,7 @@ function importMemoCsv(
   content: string,
   filenameStem: string,
   selfNickname?: string,
+  rivalNickname?: string,
 ): SelfFileImportResult | null {
   // BOM 兼容（MemoTrace CSV 用 utf-8-sig 写入）
   const text = content.replace(/^﻿/, '');
@@ -263,7 +309,7 @@ function importMemoCsv(
   }
   if (records.length === 0) return null;
 
-  return resolveBySenderColumn(records, filenameStem, selfNickname, 'memotrace-csv');
+  return resolveBySenderColumn(records, filenameStem, selfNickname, 'memotrace-csv', rivalNickname);
 }
 
 /* ---------------- MemoTrace TXT / MD（双行条目 + 排除法） ---------------- */
@@ -272,6 +318,7 @@ function importMemoTxt(
   content: string,
   filenameStem: string,
   selfNickname?: string,
+  rivalNickname?: string,
 ): SelfFileImportResult | null {
   // 条目：「时间 昵称\n内容」，空行分隔（MemoTrace TXT 导出格式）
   const entries = content.split(/\n{2,}/).map(e => e.trim()).filter(Boolean);
@@ -291,7 +338,7 @@ function importMemoTxt(
   if (records.length < 3) return null;
 
   const speakers = Array.from(new Set(records.map(r => r.sender)));
-  const selfName = resolveSelfName(speakers, selfNickname, filenameStem);
+  const selfName = resolveSelfName(speakers, selfNickname, filenameStem, rivalNickname);
 
   const userTurns: string[] = [];
   let rivalCount = 0;
@@ -319,6 +366,7 @@ export async function importSelfChatFile(
   filePath: string,
   originalName: string,
   selfNickname?: string,
+  rivalNickname?: string,
 ): Promise<SelfFileImportResult> {
   const ext = path.extname(originalName).toLowerCase();
   const stem = path.basename(originalName, path.extname(originalName));
@@ -326,7 +374,7 @@ export async function importSelfChatFile(
   switch (ext) {
     case '.html':
     case '.htm': {
-      const memo = importMemoHtml(filePath);
+      const memo = importMemoHtml(filePath, stem, selfNickname, rivalNickname);
       if (memo) return memo;
       // 通用 HTML：剥标签后按文本处理（无法保证说话人判定）
       const text = fs.readFileSync(filePath, 'utf-8');
@@ -337,19 +385,19 @@ export async function importSelfChatFile(
       return importMemoDocx(filePath);
     case '.xlsx':
     case '.xls':
-      return importMemoXlsx(filePath, stem, selfNickname);
+      return importMemoXlsx(filePath, stem, selfNickname, rivalNickname);
     case '.txt':
     case '.md':
     case '.markdown': {
       const content = fs.readFileSync(filePath, 'utf-8');
-      const memo = importMemoTxt(content, stem, selfNickname);
+      const memo = importMemoTxt(content, stem, selfNickname, rivalNickname);
       if (memo) return memo;
       const parsed = parseChatFile(originalName, content, selfNickname);
       return { ...parsed, needsNickname: parsed.userTurns.length === 0 && parsed.totalCount > 0 };
     }
     case '.csv': {
       const content = fs.readFileSync(filePath, 'utf-8');
-      const memo = importMemoCsv(content, stem, selfNickname);
+      const memo = importMemoCsv(content, stem, selfNickname, rivalNickname);
       if (memo) return memo;
       const parsed = parseChatFile(originalName, content, selfNickname);
       return { ...parsed, needsNickname: parsed.userTurns.length === 0 && parsed.totalCount > 0 };

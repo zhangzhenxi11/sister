@@ -46,8 +46,9 @@ export default function Self() {
   const [corpusInput, setCorpusInput] = useState('');
   /** 采集方式：贴文字 / 传截图 / 导入文件 */
   const [mode, setMode] = useState<'text' | 'image' | 'file'>('text');
-  /** 文本类文件需要指定本人昵称（用于判定归属） */
+  /** 文本类文件需要指定本人/对方昵称（用于判定归属，二选一） */
   const [selfNickname, setSelfNickname] = useState('');
+  const [rivalNickname, setRivalNickname] = useState('');
   /** 导入结果提示 */
   const [fileHint, setFileHint] = useState('');
   const [imageHint, setImageHint] = useState('');
@@ -174,6 +175,9 @@ export default function Self() {
       fd.append('file', file);
       if (selfNickname.trim()) {
         fd.append('selfNickname', selfNickname.trim());
+      }
+      if (rivalNickname.trim()) {
+        fd.append('rivalNickname', rivalNickname.trim());
       }
       const res = await authFetch('/api/self/style/import-upload', {
         method: 'POST',
@@ -488,18 +492,27 @@ export default function Self() {
                   )}
                 </button>
 
-                {/* 本人昵称（TXT/XLSX 等无"我方"标记的格式需要） */}
+                {/* 昵称（TXT/XLSX 等无"我方"标记的格式：填你或对方任一即可） */}
                 <div className="mt-2.5">
                   <label className="text-[11px] text-gray-500 block mb-1">
-                    你的昵称（HTML/DOCX 无需填写；TXT/XLSX 建议填写）
+                    昵称（HTML/DOCX 通常无需填写；其他格式填你<b>或</b>对方任一即可）
                   </label>
-                  <input
-                    value={selfNickname}
-                    onChange={e => setSelfNickname(e.target.value)}
-                    placeholder="聊天记录里显示的你的名字"
-                    maxLength={24}
-                    className="w-full bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
-                  />
+                  <div className="flex gap-2">
+                    <input
+                      value={selfNickname}
+                      onChange={e => setSelfNickname(e.target.value)}
+                      placeholder="你的昵称"
+                      maxLength={24}
+                      className="flex-1 bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                    />
+                    <input
+                      value={rivalNickname}
+                      onChange={e => setRivalNickname(e.target.value)}
+                      placeholder="对方的昵称（如：杨艳琴）"
+                      maxLength={24}
+                      className="flex-1 bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                    />
+                  </div>
                 </div>
                 {fileHint && <p className="text-[11px] text-emerald-600 mt-2">{fileHint}</p>}
               </>

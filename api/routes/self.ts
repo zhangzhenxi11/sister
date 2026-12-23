@@ -381,14 +381,15 @@ router.post(
     const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
     try {
       const selfNickname = typeof req.body?.selfNickname === 'string' ? req.body.selfNickname : undefined;
-      const parsed = await importSelfChatFile(filePath, originalName, selfNickname);
+      const rivalNickname = typeof req.body?.rivalNickname === 'string' ? req.body.rivalNickname : undefined;
+      const parsed = await importSelfChatFile(filePath, originalName, selfNickname, rivalNickname);
 
       if (parsed.userTurns.length === 0) {
         res.status(400).json({
           success: false,
           error: parsed.totalCount === 0
             ? '未能从文件中识别到聊天文本（MemoTrace 导出请选择 HTML/DOCX/XLSX/TXT 格式）'
-            : `识别到 ${parsed.totalCount} 条消息，但无法判定哪句是你说的。请填写你的微信昵称后重试。`,
+            : `识别到 ${parsed.totalCount} 条消息，但无法判定哪句是你说的。请填写你的或对方的昵称后重试。`,
           data: {
             format: parsed.format,
             totalCount: parsed.totalCount,
