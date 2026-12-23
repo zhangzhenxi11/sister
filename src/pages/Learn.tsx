@@ -561,7 +561,7 @@ export default function Learn() {
             type="file"
             multiple
             onChange={handleFileSelect}
-            accept="video/*,audio/*,image/*,.txt,.md,.pdf"
+            accept="video/*,audio/*,image/*,.txt,.md,.markdown,.pdf,.html,.htm,.xlsx,.xls,.docx"
             className="hidden"
           />
 

@@ -448,7 +448,7 @@ async function summarizeOnce(content: string, prompt: string): Promise<string> {
  * 长内容总结：超过单次上限时先分段摘要再多段合并（map-reduce），
  * 避免只总结到开头 4000 字。
  */
-async function summarizeContent(content: string, prompt: string): Promise<string> {
+export async function summarizeContent(content: string, prompt: string): Promise<string> {
   const text = content.trim();
   if (!text) return '';
 

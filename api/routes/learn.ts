@@ -4,7 +4,9 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
-import { processVideo, processAudio, processImage, processText, processPdf, type MaterialType } from '../services/multimodal.js';
+import { processVideo, processAudio, processImage, processText, processPdf, summarizeContent, type MaterialType } from '../services/multimodal.js';
+import { detectImportExt, importChatFile } from '../services/parsers/chatImport.js';
+import { normalizeText } from '../services/chunking.js';
 import { addVectors, deleteVectorsByMaterial, isEmbeddingDegraded } from '../services/vectorStore.js';
 import { chunkText } from '../services/chunking.js';
 import { getMaterials, addMaterial, saveMaterials, loadMaterials, type Material } from '../data/store.js';
@@ -96,6 +98,32 @@ function toFriendlyError(raw: string): string {
 
 /** 按类型做内容提取 */
 async function extractByType(materialType: MaterialType, filePath: string) {
+  // 聊天导出格式（MemoTrace HTML / XLSX / DOCX）：优先走专用解析器
+  const importExt = detectImportExt(filePath);
+  if (importExt) {
+    const result = await importChatFile(filePath, importExt);
+    const content = normalizeText(result.text);
+    if (!content) {
+      throw new Error('未从文件中提取到有效内容（若是 MemoTrace 导出，请确认选择了包含消息的完整文件）');
+    }
+    let summary: string | undefined;
+    try {
+      summary = await summarizeContent(
+        content,
+        '请用简洁的语言总结这段聊天记录的主要内容（涉及人物、话题、关系氛围）',
+      );
+    } catch (error) {
+      console.warn('聊天导入摘要生成失败，保留原文:', errorMessage(error, String(error)));
+      summary = content.slice(0, 200);
+    }
+    console.log(`[learn/upload] 聊天导入解析完成: source=${result.source} messages=${result.messageCount ?? '-'} chars=${content.length}`);
+    return {
+      id: path.basename(filePath),
+      content,
+      summary,
+      metadata: { type: 'text', importSource: result.source, messageCount: result.messageCount },
+    };
+  }
   switch (materialType) {
     case 'video':
       return processVideo(filePath);
