@@ -99,6 +99,20 @@ function friendlyError(e: unknown): string {
   if (/timed? ?out|timeout/i.test(raw)) {
     return '分析超时，请重试';
   }
+  /**
+   * P1-3 兜底：屏蔽"原始技术报错"。
+   *
+   * 后端已做友好化（services/errors.ts 的 friendlyUpstreamError），
+   * 但万一某条链路漏了，不要把这类东西直接给用户看：
+   *   `HTTP 402: {"error":{"message":"Insufficient Balance"}}`
+   * 宁可给一句笼统但可执行的提示。
+   */
+  if (/\b(4\d{2}|5\d{2})\b/.test(raw) && /[{[]/.test(raw)) {
+    return 'AI 服务返回异常，请稍后重试；若持续出现，请检查「设置」中的 API Key 与额度。';
+  }
+  if (/insufficient|quota|balance/i.test(raw)) {
+    return 'AI 服务额度不足，请在「设置」中更换 API Key。';
+  }
   return raw || '发送失败';
 }
 

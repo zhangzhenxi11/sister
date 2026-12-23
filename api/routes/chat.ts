@@ -11,7 +11,7 @@
  */
 import express, { type Request, type Response } from 'express';
 import { generateResponse, generateAgentReply, type AgentHistoryMessage } from '../services/chat.js';
-import { errorField, errorMessage } from '../services/errors.js';
+import { errorMessage, friendlyUpstreamError } from '../services/errors.js';
 import { analyzeImage } from '../services/multimodal.js';
 import { createPersonaAgent } from '../services/personaAgent.js';
 import { analyzeScreenshots } from '../services/analysis/index.js';
@@ -45,6 +45,12 @@ function toDataUrl(image: string): string {
 function buildPersonContext(person: Person): string {
   const parts: string[] = [`对方叫「${person.name}」，当前关系阶段：${person.stage}。`];
   if (person.note) parts.push(`背景备注：${person.note}`);
+  // P1-6 建档字段：先验越充分，冷启动时越不泛化
+  if (person.source) parts.push(`认识渠道：${person.source}`);
+  if (typeof person.meetCount === 'number') {
+    parts.push(person.meetCount === 0 ? '尚未线下见过面（仅线上接触）' : `已见过 ${person.meetCount} 次面`);
+  }
+  if (person.goal) parts.push(`我当前的目标：${person.goal}`);
   if (person.profile) {
     const { traits, needs, defenseLevel, communicationStyle } = person.profile;
     if (traits.length) parts.push(`性格特质：${traits.join('、')}`);
@@ -154,12 +160,12 @@ router.get('/persons', async (req: Request, res: Response): Promise<void> => {
 
 router.post('/persons', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, note } = req.body || {};
+    const { name, note, source, meetCount, goal } = req.body || {};
     if (!name || typeof name !== 'string' || !name.trim()) {
       res.status(400).json({ success: false, error: '请填写人物名称' });
       return;
     }
-    const person = await personRepo.create(currentUser(req), { name, note });
+    const person = await personRepo.create(currentUser(req), { name, note, source, meetCount, goal });
     res.json({ success: true, data: person });
   } catch (error) {
     console.error('Create person error:', error);
@@ -183,8 +189,8 @@ router.get('/persons/:id', async (req: Request, res: Response): Promise<void> =>
 
 router.patch('/persons/:id', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { name, note } = req.body || {};
-    const person = await personRepo.update(currentUser(req), req.params.id, { name, note });
+    const { name, note, source, meetCount, goal } = req.body || {};
+    const person = await personRepo.update(currentUser(req), req.params.id, { name, note, source, meetCount, goal });
     if (!person) {
       res.status(404).json({ success: false, error: '人物不存在' });
       return;
@@ -519,7 +525,7 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
     res.end();
   } catch (error) {
     console.error('Agent stream error:', error);
-    send('error', { message: errorMessage(error, '对话失败，请稍后重试') });
+    send('error', { message: friendlyUpstreamError(error) ?? errorMessage(error, '对话失败，请稍后重试') });
     res.end();
   }
 });
@@ -720,7 +726,7 @@ router.post('/agent/chat', async (req: Request, res: Response): Promise<void> =>
     });
   } catch (error) {
     console.error('Agent chat error:', error);
-    res.status(500).json({ success: false, error: errorMessage(error, '对话失败，请稍后重试') });
+    res.status(500).json({ success: false, error: friendlyUpstreamError(error) ?? errorMessage(error, '对话失败，请稍后重试') });
   }
 });
 
@@ -829,22 +835,10 @@ router.post('/chat', async (req: Request, res: Response): Promise<void> => {
   } catch (error) {
     console.error('Chat error:', error);
 
-    let reply = '抱歉，我现在无法回复。请稍后再试。';
-    const code = errorField(error, 'code');
-    const status = errorField(error, 'status');
-    const cause = errorField(error, 'cause');
-    const causeCode = cause && typeof cause === 'object' ? errorField(cause, 'code') : undefined;
-    const msg = errorMessage(error, '');
-
-    if (code === 'ETIMEDOUT' || causeCode === 'ETIMEDOUT') {
-      reply = '网络连接超时，无法访问AI服务。请检查网络设置。';
-    } else if (status === 401) {
-      reply = 'API Key无效或已过期，请检查配置。';
-    } else if (status === 403) {
-      reply = 'API Key没有访问权限。';
-    } else if (msg.includes('API Key')) {
-      reply = msg;
-    }
+    // P1-3：统一把上游错误翻译成用户可执行的提示
+    // （此前只覆盖 401/403/超时，402 欠费、429 限流会原样透出）
+    const reply = friendlyUpstreamError(error)
+      ?? '抱歉，我现在无法回复。请稍后再试。';
 
     res.status(500).json({ success: false, error: reply });
   }
