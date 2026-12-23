@@ -92,6 +92,19 @@ export interface SelfProfile {
   displayName?: string;
   /** 一句话自我定位 */
   positioning?: string;
+  /**
+   * MBTI 人格类型（如 "INFJ"）。
+   *
+   * 采集方式：用户手填为主；语料足够时由系统推断并请用户确认
+   * （高敏感推断不可自动生效，见 docs/SELF-MODEL.md §8 原则 9）。
+   */
+  mbti?: string;
+  /**
+   * MBTI 的来源标记。
+   *   manual    —— 用户手填（可信）
+   *   inferred  —— 系统从语料推断（需用户确认后才算 manual）
+   */
+  mbtiSource?: 'manual' | 'inferred';
   /** 说话风格卡；尚未提取时为 null */
   styleCard: SelfStyleCard | null;
   /** 价值体系条目 */
@@ -172,6 +185,8 @@ export interface SelfStateCheck {
 export interface UpdateSelfInput {
   displayName?: string;
   positioning?: string;
+  /** MBTI 类型；传空串表示清除 */
+  mbti?: string;
   portrait?: SelfProfile['portrait'];
 }
 

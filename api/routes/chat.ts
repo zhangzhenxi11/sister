@@ -70,6 +70,11 @@ function buildSelfContext(profile: SelfProfile): string {
   const parts: string[] = [];
 
   if (profile.positioning) parts.push(`自我定位：${profile.positioning}`);
+  if (profile.mbti) {
+    // MBTI 影响沟通偏好，作为风格约束注入（手填的可信度高于推断）
+    const tag = profile.mbtiSource === 'inferred' ? '（系统推断，供参考）' : '';
+    parts.push(`人格类型：${profile.mbti}${tag}`);
+  }
 
   // 未建档：使用中性基线（冷启动不跳过内核层）
   const values = profile.values.length > 0 ? profile.values : NEUTRAL_SELF_BASELINE.values.map(v => ({

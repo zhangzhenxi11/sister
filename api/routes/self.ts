@@ -69,17 +69,26 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
 
 /**
  * PUT /api/self
- * body: { displayName?, positioning?, portrait?: { appearance?, career?, ability?, character?, life? } }
+ * body: { displayName?, positioning?, mbti?, portrait?: {...} }
  */
 router.put('/', requireAuth, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { displayName, positioning, portrait } = req.body || {};
+    const { displayName, positioning, mbti, portrait } = req.body || {};
     if (displayName !== undefined && typeof displayName !== 'string') {
       res.status(400).json({ success: false, error: 'displayName 格式不正确' });
       return;
     }
     if (positioning !== undefined && typeof positioning !== 'string') {
       res.status(400).json({ success: false, error: 'positioning 格式不正确' });
+      return;
+    }
+    if (mbti !== undefined && typeof mbti !== 'string') {
+      res.status(400).json({ success: false, error: 'mbti 格式不正确' });
+      return;
+    }
+    // MBTI 允许空串（表示清除），非空时须匹配 16 型
+    if (typeof mbti === 'string' && mbti.trim() && !/^(I|E)(N|S)(T|F)(J|P)$/i.test(mbti.trim())) {
+      res.status(400).json({ success: false, error: 'MBTI 类型无效（如 INFJ）' });
       return;
     }
     if (portrait !== undefined && (typeof portrait !== 'object' || portrait === null)) {
@@ -90,6 +99,7 @@ router.put('/', requireAuth, async (req: Request, res: Response): Promise<void> 
     const profile = await selfRepo.update(currentUser(req), {
       displayName,
       positioning,
+      mbti,
       portrait,
     });
     res.json({ success: true, data: profile });

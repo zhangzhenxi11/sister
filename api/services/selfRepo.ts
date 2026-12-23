@@ -247,6 +247,14 @@ class FileSelfRepository implements SelfRepository {
     if (patch.positioning !== undefined) {
       profile.positioning = patch.positioning.trim().slice(0, 200) || undefined;
     }
+    if (patch.mbti !== undefined) {
+      // 校验 16 型；非法值视为清除（避免脏数据进入生成链路）
+      const m = patch.mbti.trim().toUpperCase();
+      const valid = /^(I|E)(N|S)(T|F)(J|P)$/.test(m);
+      profile.mbti = valid ? m : undefined;
+      // 手填一律标记为 manual（推断入口后续单独提供）
+      profile.mbtiSource = valid ? 'manual' : undefined;
+    }
     if (patch.portrait !== undefined) {
       profile.portrait = { ...(profile.portrait || {}), ...patch.portrait };
     }

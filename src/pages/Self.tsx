@@ -14,10 +14,11 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Sparkles, MessageSquareQuote, Plus, Trash2, X,
   Loader2, AlertCircle, Check, Layers, Compass, ShieldAlert,
-  Image as ImageIcon, FileText,
+  Image as ImageIcon, FileText, Fingerprint, Pencil, Info,
 } from 'lucide-react';
 import {
-  useSelfStore, VALUE_CATEGORIES, categoryLabel,
+  useSelfStore, VALUE_CATEGORIES, categoryLabel, MBTI_TYPES, MBTI_DIMENSIONS,
+  filterCatchphrases,
   type SelfValue, type SelfValueCategory,
 } from '@/stores/selfStore';
 import { useAuthStore, authFetch } from '@/stores/authStore';
@@ -53,6 +54,8 @@ export default function Self() {
   const shotRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [showAddValue, setShowAddValue] = useState(false);
+  /** MBTI 选择器展开态 */
+  const [showMbtiPicker, setShowMbtiPicker] = useState(false);
   const [newCategory, setNewCategory] = useState<SelfValueCategory>('character');
   const [newContent, setNewContent] = useState('');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -220,7 +223,25 @@ export default function Self() {
     return map;
   }, [profile?.values]);
 
+  /** 内核聚合：价值取向取非 boundary/ideal 的条目（与后端 buildSelfContext 口径一致） */
+  const coreValues = useMemo(
+    () => (profile?.values ?? []).filter(v => v.category !== 'boundary' && v.category !== 'ideal'),
+    [profile?.values],
+  );
+  const idealValues = useMemo(
+    () => (profile?.values ?? []).filter(v => v.category === 'ideal'),
+    [profile?.values],
+  );
+
   const style = profile?.styleCard ?? null;
+  /**
+   * 口头禅展示前过滤。
+   * 兼容存量数据——旧版本可能已把单字虚词（我/还/都）写入卡片。
+   */
+  const catchphrases = useMemo(
+    () => filterCatchphrases(style?.catchphrases ?? []),
+    [style?.catchphrases],
+  );
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-100 to-slate-50">
@@ -291,11 +312,11 @@ export default function Self() {
                 {style.summary}
               </p>
 
-              {style.catchphrases.length > 0 && (
+              {catchphrases.length > 0 && (
                 <div>
                   <p className="text-[11px] text-gray-500 mb-1">常用口头禅</p>
                   <div className="flex flex-wrap gap-1">
-                    {style.catchphrases.map(c => (
+                    {catchphrases.map(c => (
                       <span key={c} className="text-[11px] bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full">
                         {c}
                       </span>
@@ -491,7 +512,136 @@ export default function Self() {
           </div>
         </section>
 
-        {/* ==================== 二、价值体系 ==================== */}
+        {/* ==================== 二、我的内核 ==================== */}
+        <section className="bg-white rounded-2xl shadow-lg p-4">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="w-10 h-10 bg-violet-100 rounded-xl flex items-center justify-center">
+              <Fingerprint className="w-5 h-5 text-violet-600" />
+            </div>
+            <div className="flex-1">
+              <h2 className="font-semibold text-gray-800">我的内核</h2>
+              <p className="text-[11px] text-gray-400">我是谁、在意什么</p>
+            </div>
+          </div>
+
+          {/* MBTI */}
+          <div className="mb-3">
+            <div className="flex items-center gap-1.5 mb-1.5">
+              <p className="text-[11px] text-gray-500">人格类型（MBTI）</p>
+              {profile?.mbti && profile.mbtiSource === 'inferred' && (
+                <span className="text-[10px] bg-amber-50 text-amber-600 px-1.5 py-0.5 rounded">
+                  推断·待确认
+                </span>
+              )}
+            </div>
+            {showMbtiPicker ? (
+              <>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {MBTI_TYPES.map(t => (
+                    <button
+                      key={t}
+                      onClick={async () => {
+                        await update({ mbti: t });
+                        setShowMbtiPicker(false);
+                      }}
+                      className={`py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                        profile?.mbti === t
+                          ? 'bg-violet-600 text-white'
+                          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2 mt-2">
+                  <button
+                    onClick={() => setShowMbtiPicker(false)}
+                    className="flex-1 py-1.5 bg-gray-100 text-gray-600 rounded-lg text-[11px]"
+                  >
+                    取消
+                  </button>
+                  {profile?.mbti && (
+                    <button
+                      onClick={async () => {
+                        await update({ mbti: '' });
+                        setShowMbtiPicker(false);
+                      }}
+                      className="flex-1 py-1.5 bg-gray-100 text-red-500 rounded-lg text-[11px]"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <button
+                onClick={() => setShowMbtiPicker(true)}
+                className={`w-full py-2 rounded-lg text-xs flex items-center justify-center gap-1.5 transition-colors ${
+                  profile?.mbti
+                    ? 'bg-violet-50 text-violet-700 font-medium'
+                    : 'border border-dashed border-gray-300 text-gray-400 hover:border-violet-300 hover:text-violet-600'
+                }`}
+              >
+                {profile?.mbti ? (
+                  <>
+                    {profile.mbti}
+                    <Pencil className="w-3 h-3 opacity-60" />
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-3.5 h-3.5" /> 填写我的 MBTI
+                  </>
+                )}
+              </button>
+            )}
+            <p className="text-[10px] text-gray-400 mt-1.5 leading-relaxed">
+              {MBTI_DIMENSIONS.map(d => d.desc).join('　')}
+            </p>
+          </div>
+
+          {/* 内核聚合：复用已有字段，不重复造数据 */}
+          <div className="space-y-2 pt-2 border-t border-gray-100">
+            <div className="flex gap-2">
+              <span className="text-[11px] text-gray-400 w-16 flex-shrink-0">自我定位</span>
+              <span className="text-[11px] text-gray-700 flex-1 leading-relaxed">
+                {profile?.positioning || <span className="text-gray-300">未填写（可在下方设置）</span>}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <span className="text-[11px] text-gray-400 w-16 flex-shrink-0">情绪基调</span>
+              <span className="text-[11px] text-gray-700 flex-1 leading-relaxed">
+                {style?.tone || <span className="text-gray-300">待采集</span>}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <span className="text-[11px] text-gray-400 w-16 flex-shrink-0">价值取向</span>
+              <span className="text-[11px] text-gray-700 flex-1 leading-relaxed">
+                {coreValues.length > 0
+                  ? coreValues.map(v => v.content).join(' · ')
+                  : <span className="text-gray-300">待采集</span>}
+              </span>
+            </div>
+            <div className="flex gap-2">
+              <span className="text-[11px] text-gray-400 w-16 flex-shrink-0">想成为</span>
+              <span className="text-[11px] text-gray-700 flex-1 leading-relaxed">
+                {idealValues.length > 0
+                  ? idealValues.map(v => v.content).join(' · ')
+                  : <span className="text-gray-300">待采集</span>}
+              </span>
+            </div>
+          </div>
+
+          <p className="text-[10px] text-violet-500 mt-3 pt-2 border-t border-gray-100 leading-relaxed flex gap-1">
+            <Info className="w-3 h-3 flex-shrink-0 mt-0.5" />
+            <span>
+              内核由上面的说话风格、价值体系与定位共同描绘。
+              语料累积足够后，我会尝试推断你的 MBTI 并请你确认。
+            </span>
+          </p>
+        </section>
+
+        {/* ==================== 三、价值体系 ==================== */}
         <section className="bg-white rounded-2xl shadow-lg p-4">
           <div className="flex items-center gap-3 mb-2">
             <div className="w-10 h-10 bg-emerald-100 rounded-xl flex items-center justify-center">

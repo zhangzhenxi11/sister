@@ -46,6 +46,35 @@ const SYSTEM_PROMPT = `你是一位语言风格分析师。你的唯一任务是
   "tone": "情绪基调（如：克制的 / 热情的 / 自嘲的）"
 }`;
 
+/**
+ * 口头禅的有效性判定。
+ *
+ * 背景（真实缺陷）：LLM 有时会把单字虚词（我/还/都/的/了）混进 catchphrases，
+ * 而早期实现只过滤空串与超长项，导致"常用口头禅"栏出现 `我 还 都` 这类噪音。
+ *
+ * 判定规则：
+ *   - 长度须在 2-12 字之间（单字不构成"口头禅"）
+ *   - 排除纯标点 / 纯空白
+ *   - 排除常见的片语虚词组合（这些是句子成分，不是个人口头禅）
+ */
+const STOPWORD_CATCHPHRASES = new Set([
+  '我', '你', '他', '她', '它', '的', '了', '吗', '呢', '吧', '啊', '呀',
+  '还', '都', '就', '也', '很', '是', '在', '有', '不', '没', '和', '与',
+  '这个', '那个', '这样', '那样', '什么', '怎么', '因为', '所以', '但是',
+]);
+
+function isMeaningfulCatchphrase(text: string): boolean {
+  const t = text.trim();
+  if (t.length < 2 || t.length > 12) return false;
+  if (STOPWORD_CATCHPHRASES.has(t)) return false;
+  // 纯标点/表情符号（无任何字母、数字或汉字）
+  if (!/[\u4e00-\u9fa5a-zA-Z0-9]/.test(t)) return false;
+  // 句式碎片：含省略号、以连接词/疑问结尾的残句（如「不怎么...了?」）
+  // 这类是"句式特征"的内容，不属于"口头禅"
+  if (/\.{2,}|。{2,}|…/.test(t)) return false;
+  return true;
+}
+
 /** 把 LLM 原始输出归一化成 SelfStyleCard */
 function normalizeCard(raw: RawStyleCard, sampleCount: number, previous: SelfStyleCard | null): SelfStyleCard {
   const toStringArray = (v: unknown): string[] =>
@@ -56,9 +85,13 @@ function normalizeCard(raw: RawStyleCard, sampleCount: number, previous: SelfSty
   const summary = pickString(raw, 'summary').trim().slice(0, 80);
   const tone = pickString(raw, 'tone').trim().slice(0, 40);
 
-  // 融合口头禅：旧卡 + 新卡，去重后截断
+  // 融合口头禅：旧卡 + 新卡，过滤噪音后去重、截断
+  // 注意：旧卡也要过滤——存量数据里可能已混入单字虚词
   const mergedCatchphrases = Array.from(
-    new Set([...(previous?.catchphrases ?? []), ...toStringArray(raw.catchphrases)]),
+    new Set([
+      ...(previous?.catchphrases ?? []).filter(isMeaningfulCatchphrase),
+      ...toStringArray(raw.catchphrases).filter(isMeaningfulCatchphrase),
+    ]),
   ).slice(0, MAX_CATCHPHRASES);
 
   return {

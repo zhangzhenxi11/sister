@@ -42,6 +42,10 @@ export interface SelfProfile {
   userId: string;
   displayName?: string;
   positioning?: string;
+  /** MBTI 人格类型（如 "INFJ"） */
+  mbti?: string;
+  /** 来源：手填（可信）/ 系统推断（需确认） */
+  mbtiSource?: 'manual' | 'inferred';
   styleCard: SelfStyleCard | null;
   values: SelfValue[];
   portrait?: {
@@ -93,6 +97,50 @@ export function categoryLabel(key: SelfValueCategory): string {
   return VALUE_CATEGORIES.find(c => c.key === key)?.label ?? key;
 }
 
+/* ---------------- MBTI ---------------- */
+
+/** 16 型人格（用于下拉选择） */
+export const MBTI_TYPES = [
+  'INTJ', 'INTP', 'ENTJ', 'ENTP',
+  'INFJ', 'INFP', 'ENFJ', 'ENFP',
+  'ISTJ', 'ISFJ', 'ESTJ', 'ESFJ',
+  'ISTP', 'ISFP', 'ESTP', 'ESFP',
+] as const;
+
+export type MbtiType = (typeof MBTI_TYPES)[number];
+
+/** MBTI 四维含义（供 UI 展示提示） */
+export const MBTI_DIMENSIONS: Array<{ key: string; label: string; desc: string }> = [
+  { key: 'E/I', label: '能量方向', desc: '外向 E / 内向 I —— 精力从哪里来' },
+  { key: 'S/N', label: '信息获取', desc: '实感 S / 直觉 N —— 更信事实还是直觉' },
+  { key: 'T/F', label: '决策方式', desc: '思考 T / 情感 F —— 讲逻辑还是讲感受' },
+  { key: 'J/P', label: '生活方式', desc: '判断 J / 感知 P —— 喜欢计划还是随性' },
+];
+
+/**
+ * 口头禅有效性（前端侧兜底过滤）。
+ *
+ * 后端同样有校验（见 api/services/self/styleExtract.ts），
+ * 这里再过滤一次是为了兼容**存量数据**——旧版本可能已把单字虚词写入卡片。
+ */
+const STOPWORD_CATCHPHRASES = new Set([
+  '我', '你', '他', '她', '它', '的', '了', '吗', '呢', '吧', '啊', '呀',
+  '还', '都', '就', '也', '很', '是', '在', '有', '不', '没', '和', '与',
+  '这个', '那个', '这样', '那样', '什么', '怎么', '因为', '所以', '但是',
+]);
+
+export function filterCatchphrases(list: string[]): string[] {
+  return list.filter(t => {
+    const s = t.trim();
+    if (s.length < 2 || s.length > 12) return false;
+    if (STOPWORD_CATCHPHRASES.has(s)) return false;
+    if (!/[\u4e00-\u9fa5a-zA-Z0-9]/.test(s)) return false;
+    // 句式碎片（含省略号）归入"句式特征"，不算口头禅
+    if (/\.{2,}|。{2,}|…/.test(s)) return false;
+    return true;
+  });
+}
+
 /* ---------------- Store ---------------- */
 
 interface SelfState {
@@ -109,7 +157,7 @@ interface SelfState {
   error: string;
 
   load: () => Promise<void>;
-  update: (patch: Partial<Pick<SelfProfile, 'displayName' | 'positioning' | 'portrait'>>) => Promise<void>;
+  update: (patch: Partial<Pick<SelfProfile, 'displayName' | 'positioning' | 'mbti' | 'portrait'>>) => Promise<void>;
   addValue: (input: { category: SelfValueCategory; content: string; weight?: number }) => Promise<boolean>;
   updateValue: (id: string, patch: { content?: string; weight?: number; status?: 'confirmed' | 'pending' }) => Promise<void>;
   removeValue: (id: string) => Promise<void>;
