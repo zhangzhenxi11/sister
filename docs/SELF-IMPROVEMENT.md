@@ -223,7 +223,7 @@
 
 ---
 
-### [ ] P1-2 话术一键复制
+### [x] P1-2 话术一键复制
 
 **改动点**：`AnalysisCard`（`src/pages/Chat.tsx:79`）每条话术加复制按钮，
 `navigator.clipboard.writeText` + 2 秒"已复制"反馈。
@@ -232,7 +232,7 @@
 
 ---
 
-### [ ] P1-3 上游大模型异常兜底
+### [x] P1-3 上游大模型异常兜底
 
 **目标**：避免把 `402 Insufficient Balance` 这类原始报错透给用户（截图产品的反面教材）。
 
@@ -246,7 +246,7 @@
 
 ---
 
-### [ ] P1-4 画像/风格可解释展示
+### [x] P1-4 画像/风格可解释展示
 
 **改动点**：
 - `ProfileCard`（`src/pages/Chat.tsx:168`）增加"为什么这样判断"入口，
@@ -257,7 +257,7 @@
 
 ---
 
-### [ ] P1-5 指标口径说明
+### [x] P1-5 指标口径说明
 
 **目标**：避免"数字崇拜"。
 
@@ -268,7 +268,7 @@
 
 ---
 
-### [ ] P1-6 建档字段扩展（对方侧）
+### [x] P1-6 建档字段扩展（对方侧）
 
 **改动点**：`personTypes.ts` 的 `Person` / `CreatePersonInput` 增可选
 `source`（怎么认识）/ `meetCount`（见过几次）/ `goal`（当前目标）；
@@ -447,7 +447,7 @@
 `chatStore.ts`（localStorage 版）与 `agentStore.ts` 并存；
 `learn/persona` 链路与 `analysis` 新链路并存。明确主链路，逐步下线旧链路。
 
-### [ ] P3-3 修复 persona 路由重复
+### [x] P3-3 修复 persona 路由重复
 `learn.ts` 与 `persona.ts` 均定义 `POST /persona` 且都挂 `/api/learn`
 （CODE_WIKI §11-2），清理其一。
 
