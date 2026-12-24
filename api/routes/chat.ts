@@ -9,7 +9,11 @@
  *
  * 旧的 POST /chat 保留以兼容现有调用方。
  */
-import express, { type Request, type Response } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
+import { v4 as uuidv4 } from 'uuid';
 import { generateResponse, generateAgentReply, type AgentHistoryMessage } from '../services/chat.js';
 import { errorMessage, friendlyUpstreamError } from '../services/errors.js';
 import { analyzeImage } from '../services/multimodal.js';
@@ -25,6 +29,7 @@ import { conversationRepo } from '../services/chatRepo.js';
 import { personRepo } from '../services/personRepo.js';
 import type { Person } from '../services/personTypes.js';
 import { getPersonaById, type StoredMessage } from '../data/store.js';
+import { generatePortrait, getPortrait, getConfirmedPortraitText, resolvePortraitItems } from '../services/portrait/index.js';
 
 const router = express.Router();
 
@@ -63,6 +68,9 @@ function buildPersonContext(person: Person): string {
     if (person.signals.assessment) parts.push(`信号总评：${person.signals.assessment}`);
   }
   if (person.stageReason) parts.push(`阶段判定依据：${person.stageReason}`);
+  // 深度画像：用户逐条确认过的推断（带证据），可信度高
+  const portraitText = getConfirmedPortraitText(person.id);
+  if (portraitText) parts.push(portraitText);
   return parts.join('\n');
 }
 
@@ -238,6 +246,107 @@ router.post('/persons/:id/profile', async (req: Request, res: Response): Promise
   } catch (error) {
     console.error('Apply profile error:', error);
     res.status(500).json({ success: false, error: errorMessage(error, '更新画像失败') });
+  }
+});
+
+/* ==================== 人物面貌刻画（TA 的画像） ==================== */
+
+const portraitUploadDir = path.join(process.cwd(), 'uploads');
+const portraitUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, portraitUploadDir),
+    filename: (_req, file, cb) => cb(null, `portrait-${uuidv4()}${path.extname(file.originalname)}`),
+  }),
+  limits: { fileSize: 50 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (['.html', '.htm', '.docx', '.xlsx', '.xls', '.txt', '.md', '.markdown'].includes(ext)) {
+      cb(null, true);
+    } else {
+      cb(new Error('不支持的格式（支持：HTML/DOCX/XLSX/TXT/MD）'));
+    }
+  },
+});
+
+/** 生成画像候选：上传聊天文件 → 提取对方发言 → 五维度采样 → LLM 推断（带证据） */
+router.post(
+  '/persons/:id/portrait/generate',
+  (req: Request, res: Response, next: NextFunction): void => {
+    portraitUpload.single('file')(req, res, (err?: unknown) => {
+      if (err) {
+        res.status(400).json({ success: false, error: errorMessage(err, '文件上传失败') });
+        return;
+      }
+      next();
+    });
+  },
+  async (req: Request, res: Response): Promise<void> => {
+    if (!req.file) {
+      res.status(400).json({ success: false, error: '缺少文件：请使用 multipart 字段名 "file" 上传聊天记录' });
+      return;
+    }
+    const filePath = req.file.path;
+    const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+    try {
+      const userId = currentUser(req);
+      const person = await personRepo.get(userId, req.params.id);
+      if (!person) {
+        res.status(404).json({ success: false, error: '人物不存在' });
+        return;
+      }
+      const result = await generatePortrait(person.id, userId, person.name, filePath, originalName);
+      res.json({
+        success: true,
+        data: {
+          items: result.doc.items,
+          rivalTurnCount: result.rivalTurnCount,
+          mock: result.mock,
+        },
+      });
+    } catch (error) {
+      console.error('Portrait generate error:', error);
+      res.status(500).json({ success: false, error: errorMessage(error, '画像生成失败') });
+    } finally {
+      try {
+        if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      } catch { /* 忽略 */ }
+    }
+  },
+);
+
+/** 获取画像（含 pending 候选与已确认条目） */
+router.get('/persons/:id/portrait', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const person = await personRepo.get(currentUser(req), req.params.id);
+    if (!person) {
+      res.status(404).json({ success: false, error: '人物不存在' });
+      return;
+    }
+    const doc = getPortrait(person.id);
+    res.json({ success: true, data: doc?.items ?? [] });
+  } catch (error) {
+    console.error('Get portrait error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '获取画像失败') });
+  }
+});
+
+/** 确认/拒绝候选（确认后进入聊天上下文） */
+router.post('/persons/:id/portrait/confirm', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { ids, action } = req.body || {};
+    if (!Array.isArray(ids) || ids.length === 0 || (action !== 'confirm' && action !== 'reject')) {
+      res.status(400).json({ success: false, error: '参数错误：ids 为数组，action 为 confirm/reject' });
+      return;
+    }
+    const doc = resolvePortraitItems(req.params.id, ids.map(String), action);
+    if (!doc) {
+      res.status(404).json({ success: false, error: '画像不存在，请先生成' });
+      return;
+    }
+    res.json({ success: true, data: doc.items });
+  } catch (error) {
+    console.error('Portrait confirm error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '操作失败') });
   }
 });
 

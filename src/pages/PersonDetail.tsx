@@ -11,6 +11,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Check, MessageCircle, UserRound } from 'lucide-react';
 import { usePersonStore, avatarClass, stageProgress, STAGE_ORDER } from '@/stores/personStore';
 import ReviewPanel from '@/components/ReviewPanel';
+import PortraitSection from '@/components/PortraitSection';
 
 export default function PersonDetail() {
   const { id } = useParams<{ id: string }>();
@@ -171,10 +172,13 @@ export default function PersonDetail() {
           )}
         </div>
 
-        {/* TA 的画像 */}
-        <div className="bg-white rounded-2xl p-5 shadow-lg mb-4">
-          <h3 className="font-semibold text-gray-800 text-sm mb-3">TA 的画像</h3>
-          {profile ? (
+        {/* TA 的画像（生成 + 逐条确认，M3） */}
+        <PortraitSection personId={person.id} personName={person.name} />
+
+        {/* 基础画像（截图速析回写） */}
+        {profile && (
+          <div className="bg-white rounded-2xl p-5 shadow-lg mb-4">
+            <h3 className="font-semibold text-gray-800 text-sm mb-3">基础画像（来自速析）</h3>
             <div className="space-y-2.5">
               {profile.traits.length > 0 && (
                 <div>
@@ -202,12 +206,8 @@ export default function PersonDetail() {
                 </p>
               )}
             </div>
-          ) : (
-            <p className="text-[11px] text-gray-400 bg-gray-50 rounded-lg px-3 py-2.5 leading-relaxed">
-              还没有画像。上传聊天记录文件做复盘后，可以从记录中刻画 TA 的思维逻辑、心理、三观、性格与处世态度（画像刻画即将上线）。
-            </p>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* 复盘（锁定归档到本人物） */}
         <ReviewPanel fixedPersonId={person.id} />
