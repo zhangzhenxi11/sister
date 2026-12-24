@@ -11,7 +11,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Send, Plus, Trash2, User, Image as ImageIcon, X,
-  Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown,
+  Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown, ClipboardList,
 } from 'lucide-react';
 import { useAgentStore, type AgentMessage, type StepProgress } from '@/stores/agentStore';
 import { usePersonStore, avatarClass, stageProgress, STAGE_ORDER, type Person } from '@/stores/personStore';
@@ -687,15 +687,25 @@ export default function Chat() {
         </Link>
         <h1 className="font-semibold text-gray-800 flex-1 truncate">情感顾问</h1>
         {activePerson && (
-          <button
-            onClick={() => setShowProfile(v => !v)}
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs flex-shrink-0 ${
-              showProfile ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600'
-            }`}
-          >
-            <User className="w-3.5 h-3.5" />
-            画像
-          </button>
+          <>
+            <Link
+              to={`/persons/${activePerson.id}`}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs bg-indigo-50 text-indigo-700 flex-shrink-0"
+              title="人物工作台：画像 / 复盘 / 档案"
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              详情
+            </Link>
+            <button
+              onClick={() => setShowProfile(v => !v)}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs flex-shrink-0 ${
+                showProfile ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600'
+              }`}
+            >
+              <User className="w-3.5 h-3.5" />
+              画像
+            </button>
+          </>
         )}
         <button
           onClick={() => setShowNewPerson(true)}
