@@ -9,6 +9,7 @@ import Profile from "@/pages/Profile";
 import RulesLab from "@/pages/RulesLab";
 import DevCrawl from "@/pages/DevCrawl";
 import Self from "@/pages/Self";
+import PersonDetail from "@/pages/PersonDetail";
 import BottomNav from "@/components/BottomNav";
 import { hydrateMe } from "@/stores/authStore";
 
@@ -29,6 +30,8 @@ export default function App() {
           {/* 对话与分析已合并到 /chat：发文字聊天、发图自动分析 */}
           <Route path="/chat" element={<Chat />} />
           <Route path="/chat/:id" element={<Chat />} />
+          {/* 人物详情页：关系工作台（画像/复盘历史/档案） */}
+          <Route path="/persons/:id" element={<PersonDetail />} />
           <Route path="/diary" element={<Diary />} />
           <Route path="/diary/new" element={<Diary />} />
           <Route path="/learn" element={<Learn />} />

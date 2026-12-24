@@ -283,6 +283,12 @@ function ProfileCard({ person, onEdit }: { person: Person; onEdit: () => void })
             <button onClick={onEdit} className="text-gray-300 hover:text-indigo-600 flex-shrink-0">
               <Pencil className="w-3 h-3" />
             </button>
+            <Link
+              to={`/persons/${person.id}`}
+              className="text-[10px] text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded flex-shrink-0"
+            >
+              详情
+            </Link>
           </div>
           <p className="text-xs text-gray-500 truncate">{person.note || '暂无备注'}</p>
         </div>

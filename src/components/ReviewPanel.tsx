@@ -157,10 +157,10 @@ function ReviewResultView({ result }: { result: ReviewResult }) {
 }
 
 /* ---------------- 主面板 ---------------- */
-export default function ReviewPanel() {
+export default function ReviewPanel({ fixedPersonId }: { fixedPersonId?: string }) {
   const { file, steps, running, result, error, setFile, clearFile, runReview, setResult } = useReviewStore();
   const { persons, activePersonId, load: loadPersons } = usePersonStore();
-  const [personId, setPersonId] = useState<string>('');
+  const [personId, setPersonId] = useState<string>(fixedPersonId ?? '');
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -169,16 +169,21 @@ export default function ReviewPanel() {
   }, [loadPersons]);
 
   useEffect(() => {
+    if (fixedPersonId) {
+      setPersonId(fixedPersonId);
+      return;
+    }
     if (activePersonId && !personId) setPersonId(activePersonId);
-  }, [activePersonId, personId]);
+  }, [activePersonId, personId, fixedPersonId]);
 
   const loadHistory = useCallback(async () => {
     try {
-      const res = await authFetch('/api/review');
+      const url = fixedPersonId ? `/api/review?personId=${fixedPersonId}` : '/api/review';
+      const res = await authFetch(url);
       const json = await res.json();
       if (json.success) setHistory(json.data.slice(0, 10));
     } catch { /* 忽略 */ }
-  }, []);
+  }, [fixedPersonId]);
 
   useEffect(() => {
     loadHistory();
@@ -240,8 +245,8 @@ export default function ReviewPanel() {
           </button>
         )}
 
-        {/* 归档到人物（可空 = 匿名复盘） */}
-        {persons.length > 0 && (
+        {/* 归档到人物（嵌入人物详情页时锁定，不显示选择器） */}
+        {!fixedPersonId && persons.length > 0 && (
           <div className="mt-3 flex items-center gap-2">
             <span className="text-[11px] text-gray-500 whitespace-nowrap">归档到</span>
             <select
@@ -292,7 +297,9 @@ export default function ReviewPanel() {
       {/* 历史 */}
       {history.length > 0 && !result && (
         <div className="bg-white rounded-2xl p-5 shadow-lg">
-          <h3 className="font-semibold text-gray-800 mb-3 text-sm">历史复盘</h3>
+          <h3 className="font-semibold text-gray-800 mb-3 text-sm">
+            {fixedPersonId ? 'TA 的复盘历史' : '历史复盘'}
+          </h3>
           <div className="space-y-2">
             {history.map(h => (
               <div
