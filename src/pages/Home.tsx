@@ -7,6 +7,17 @@ export default function Home() {
   const { token } = useAuthStore();
   /** 是否已建立自我档案（未建档时入口卡片显示引导角标） */
   const [selfEstablished, setSelfEstablished] = useState<boolean | null>(null);
+  /** 认证模式：passcode（内测发布）下隐藏开发者工具入口 */
+  const [authMode, setAuthMode] = useState<'sms' | 'passcode'>('sms');
+
+  useEffect(() => {
+    fetch('/api/auth/mode')
+      .then(r => r.json())
+      .then(j => {
+        if (j?.success) setAuthMode(j.data.mode as 'sms' | 'passcode');
+      })
+      .catch(() => { /* 默认 sms 显示全部 */ });
+  }, []);
 
   useEffect(() => {
     if (!token) {
@@ -111,6 +122,8 @@ export default function Home() {
             </div>
           </Link>
 
+          {/* 规则实验室：开发者调参工具，群友内测（passcode 模式）不展示 */}
+          {authMode === 'sms' && (
           <Link
             to="/rules"
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
@@ -125,6 +138,7 @@ export default function Home() {
               </div>
             </div>
           </Link>
+          )}
 
           <Link
             to="/settings"
