@@ -1,16 +1,33 @@
 import { useState, useEffect } from 'react';
-import { LogIn, Loader2, Wrench } from 'lucide-react';
+import { LogIn, Loader2, Wrench, KeyRound } from 'lucide-react';
 import { useAuthStore, sendSmsCode, verifySmsCode, devLogin } from '@/stores/authStore';
 
-/** 手机号 + 验证码登录卡片（Analyze / Profile 共用） */
+interface AuthMode {
+  mode: 'sms' | 'passcode';
+  devLogin: boolean;
+}
+
+/** 登录卡片（Analyze / Profile 共用）：自动适配 短信验证码 / 群口令 两种模式 */
 export default function LoginCard() {
   const setAuth = useAuthStore(s => s.setAuth);
+  const [authMode, setAuthMode] = useState<AuthMode>({ mode: 'sms', devLogin: false });
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [devCode, setDevCode] = useState('');
+  const [passcode, setPasscode] = useState('');
+  const [nickname, setNickname] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'send' | 'login' | 'dev' | null>(null);
+
+  useEffect(() => {
+    fetch('/api/auth/mode')
+      .then(r => r.json())
+      .then(j => {
+        if (j?.success) setAuthMode(j.data as AuthMode);
+      })
+      .catch(() => { /* 默认 sms 模式 */ });
+  }, []);
 
   const handleDevLogin = async () => {
     setError('');
@@ -58,6 +75,66 @@ export default function LoginCard() {
     }
   };
 
+  const handlePasscodeLogin = async () => {
+    setError('');
+    setBusy('login');
+    try {
+      const res = await fetch('/api/auth/passcode-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode, nickname }),
+      });
+      const json = await res.json();
+      if (!json?.success) {
+        throw new Error(json?.error || '登录失败');
+      }
+      setAuth(json.data.token, json.data.user);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '操作失败');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /* ---------- 群口令模式（内测发布） ---------- */
+  if (authMode.mode === 'passcode') {
+    return (
+      <div className="bg-white rounded-2xl p-6 shadow-lg space-y-4">
+        <div className="flex items-center gap-2 text-gray-800">
+          <KeyRound className="w-5 h-5 text-indigo-600" />
+          <h2 className="font-semibold">口令登录</h2>
+        </div>
+        <p className="text-xs text-gray-400">输入群口令与昵称即可使用；数据按昵称独立保存</p>
+        <input
+          type="text"
+          placeholder="昵称（你在群里的称呼）"
+          value={nickname}
+          onChange={e => setNickname(e.target.value)}
+          maxLength={20}
+          className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+        />
+        <input
+          type="password"
+          placeholder="群口令"
+          value={passcode}
+          onChange={e => setPasscode(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') void handlePasscodeLogin(); }}
+          className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+        />
+        {error && <p className="text-xs text-red-500">{error}</p>}
+        <button
+          onClick={handlePasscodeLogin}
+          disabled={busy === 'login' || !nickname.trim() || !passcode}
+          className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
+        >
+          {busy === 'login' && <Loader2 className="w-4 h-4 animate-spin" />}
+          进入
+        </button>
+      </div>
+    );
+  }
+
+  /* ---------- 短信验证码模式（默认） ---------- */
   return (
     <div className="bg-white rounded-2xl p-6 shadow-lg space-y-4">
       <div className="flex items-center gap-2 text-gray-800">
@@ -102,14 +179,16 @@ export default function LoginCard() {
         {busy === 'login' && <Loader2 className="w-4 h-4 animate-spin" />}
         登录
       </button>
-      <button
-        onClick={handleDevLogin}
-        disabled={busy === 'dev'}
-        className="w-full py-2 rounded-xl text-gray-400 text-xs flex items-center justify-center gap-1.5 hover:text-indigo-500"
-      >
-        {busy === 'dev' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wrench className="w-3.5 h-3.5" />}
-        开发者一键登录（免验证码，仅测试环境）
-      </button>
+      {authMode.devLogin && (
+        <button
+          onClick={handleDevLogin}
+          disabled={busy === 'dev'}
+          className="w-full py-2 rounded-xl text-gray-400 text-xs flex items-center justify-center gap-1.5 hover:text-indigo-500"
+        >
+          {busy === 'dev' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wrench className="w-3.5 h-3.5" />}
+          开发者一键登录（免验证码，仅测试环境）
+        </button>
+      )}
     </div>
   );
 }

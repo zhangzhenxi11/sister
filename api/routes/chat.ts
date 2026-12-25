@@ -30,6 +30,7 @@ import { personRepo } from '../services/personRepo.js';
 import type { Person } from '../services/personTypes.js';
 import { getPersonaById, type StoredMessage } from '../data/store.js';
 import { generatePortrait, getPortrait, getConfirmedPortraitText, resolvePortraitItems } from '../services/portrait/index.js';
+import { llmQuota } from '../services/usage.js';
 
 const router = express.Router();
 
@@ -271,6 +272,7 @@ const portraitUpload = multer({
 /** 生成画像候选：上传聊天文件 → 提取对方发言 → 五维度采样 → LLM 推断（带证据） */
 router.post(
   '/persons/:id/portrait/generate',
+  llmQuota(),
   (req: Request, res: Response, next: NextFunction): void => {
     portraitUpload.single('file')(req, res, (err?: unknown) => {
       if (err) {
@@ -434,7 +436,7 @@ router.patch('/agent/conversations/:id', async (req: Request, res: Response): Pr
  *
  * 无图时直接用一条 step 表示"正在思考"，随后 done。
  */
-router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<void> => {
+router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response): Promise<void> => {
   const { personId, conversationId, message = '', image, images, useRag = false, extraThought } = req.body || {};
   const text = String(message || '').trim();
 
@@ -648,7 +650,7 @@ router.post('/agent/chat/stream', async (req: Request, res: Response): Promise<v
  *
  * body: { personId?, conversationId?, message?, image?, images?: string[], useRag? }
  */
-router.post('/agent/chat', async (req: Request, res: Response): Promise<void> => {
+router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Promise<void> => {
   try {
     const { personId, conversationId, message = '', image, images, useRag = false, extraThought } = req.body || {};
     const text = String(message || '').trim();
@@ -856,7 +858,7 @@ function buildAnalysisSummary(a: AnalysisResult): string {
 
 /* ==================== 兼容：旧版单轮对话 ==================== */
 
-router.post('/chat', async (req: Request, res: Response): Promise<void> => {
+router.post('/chat', llmQuota(), async (req: Request, res: Response): Promise<void> => {
   try {
     const { message, conversationId, personaId, useRag = true, image } = req.body;
 

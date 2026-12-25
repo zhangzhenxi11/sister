@@ -18,6 +18,13 @@ const router = Router();
 
 const PHONE_RE = /^1[3-9]\d{9}$/;
 
+/** 认证模式：sms（短信验证码，默认）/ passcode（群口令，内测发布用） */
+const AUTH_MODE = process.env.AUTH_MODE || 'sms';
+/** passcode 模式的群口令（仅在 AUTH_MODE=passcode 时生效） */
+const GROUP_PASSCODE = process.env.GROUP_PASSCODE || '';
+/** 开发者一键登录总开关（生产/发布环境应显式关闭） */
+const DEV_LOGIN_ENABLED = process.env.ALLOW_DEV_LOGIN === 'true';
+
 function sanitizeUser(user: User) {
   return {
     id: user.id,
@@ -38,7 +45,68 @@ function sanitizeUser(user: User) {
   };
 }
 
+/** GET /api/auth/mode —— 前端探测当前认证模式与可用的登录方式 */
+router.get('/mode', (_req: Request, res: Response): void => {
+  res.json({
+    success: true,
+    data: {
+      mode: AUTH_MODE,
+      devLogin: DEV_LOGIN_ENABLED && (process.env.SMS_PROVIDER || 'mock') === 'mock',
+    },
+  });
+});
+
+/**
+ * POST /api/auth/passcode-login —— 群口令登录（内测发布模式）
+ * body: { passcode, nickname }
+ * 口令正确即可进入；昵称为账号唯一标识（首次自动注册），
+ * 数据（偏好/人物/语料）按昵称账号隔离持久化。
+ */
+router.post('/passcode-login', (req: Request, res: Response): void => {
+  if (AUTH_MODE !== 'passcode' || !GROUP_PASSCODE) {
+    res.status(403).json({ success: false, error: '当前未开放口令登录' });
+    return;
+  }
+  const { passcode, nickname } = req.body || {};
+  if (String(passcode || '') !== GROUP_PASSCODE) {
+    res.status(403).json({ success: false, error: '口令不正确' });
+    return;
+  }
+  const name = String(nickname || '').trim();
+  if (!name || name.length > 20) {
+    res.status(400).json({ success: false, error: '请填写昵称（1-20 个字符）' });
+    return;
+  }
+
+  // 口令用户以 pc:昵称 为账号标识（与手机号账号隔离，互不串数据）
+  const accountKey = `pc:${name}`;
+  let user = findUserByPhone(accountKey);
+  let isNewUser = false;
+  if (!user) {
+    isNewUser = true;
+    user = {
+      id: uuidv4(),
+      phone: accountKey,
+      nickname: name,
+      createdAt: new Date(),
+      lastLoginAt: new Date(),
+    };
+    addUser(user);
+  } else {
+    touchUserLogin(user.id);
+  }
+
+  const token = signToken(user.id, user.phone);
+  console.log(`[auth] 口令${isNewUser ? '注册' : '登录'}: ${name}`);
+  res.json({ success: true, data: { token, isNewUser, user: sanitizeUser(user) } });
+});
+
 router.post('/sms/send', (req: Request, res: Response): void => {
+  // passcode 模式下不开放短信通道（避免 mock 验证码在公网回显）
+  if (AUTH_MODE === 'passcode') {
+    res.status(403).json({ success: false, error: '当前请使用口令登录' });
+    return;
+  }
   const { phone } = req.body || {};
   if (!PHONE_RE.test(String(phone || ''))) {
     res.status(400).json({ success: false, error: '手机号格式不正确' });
@@ -107,11 +175,11 @@ router.post('/verify', (req: Request, res: Response): void => {
 
 /**
  * POST /api/auth/dev-login —— 开发者一键登录（免验证码）
- * 仅在 SMS_PROVIDER=mock（测试环境）下开放；生产配置真实短信服务后自动失效。
+ * 仅当显式设置 ALLOW_DEV_LOGIN=true 且短信为 mock 环境时开放；
+ * 生产/发布环境（默认 false）自动失效。
  */
 router.post('/dev-login', (req: Request, res: Response): void => {
-  // 与 sms.ts 判定一致：未配置或 mock 均为测试环境；配置真实服务商后自动失效
-  if ((process.env.SMS_PROVIDER || 'mock') !== 'mock') {
+  if (!DEV_LOGIN_ENABLED || (process.env.SMS_PROVIDER || 'mock') !== 'mock' || AUTH_MODE === 'passcode') {
     res.status(403).json({ success: false, error: '开发者登录仅在测试环境可用' });
     return;
   }

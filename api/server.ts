@@ -1,6 +1,9 @@
 /**
  * local server entry file, for local development
  */
+// dotenv 必须在所有模块之前加载：各路由/服务在模块级读取 process.env，
+// ESM 的 import 会先于 app.ts 的 dotenv.config() 执行，导致 .env 注入太晚
+import 'dotenv/config';
 import app from './app.js';
 
 /**

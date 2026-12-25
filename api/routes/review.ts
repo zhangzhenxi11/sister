@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { runReview } from '../services/review/index.js';
 import { addReview, deleteReview, getReviewById, getReviews } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
+import { llmQuota } from '../services/usage.js';
 
 const router = express.Router();
 
@@ -44,7 +45,7 @@ const upload = multer({
 /**
  * SSE 流式复盘：multer 落盘 → runReview 逐步推送 → 持久化 → done。
  */
-router.post('/stream', (req: Request, res: Response, next: NextFunction): void => {
+router.post('/stream', llmQuota(), (req: Request, res: Response, next: NextFunction): void => {
   upload.single('file')(req, res, (err?: unknown) => {
     if (err) {
       res.status(400).json({ success: false, error: errorMessage(err, '文件上传失败') });

@@ -19,6 +19,7 @@ import { analyzeCoverage, evaluateAll, listRules, type RuleFacts } from '../serv
 import { personRepo } from '../services/personRepo.js';
 import { errorMessage } from '../services/errors.js';
 import { optionalAuth } from '../middleware/auth.js';
+import { llmQuota } from '../services/usage.js';
 import {
   addAnalysis,
   addFeedback,
@@ -107,7 +108,7 @@ function extractImages(req: Request): string[] {
   return [];
 }
 
-router.post('/', (req: Request, res: Response): void => {
+router.post('/', llmQuota(), (req: Request, res: Response): void => {
   const images = extractImages(req);
   if (images.length === 0) {
     res.status(400).json({ success: false, error: '缺少截图：请提供 images 数组或 image（base64 / data URI）' });
@@ -117,7 +118,7 @@ router.post('/', (req: Request, res: Response): void => {
 });
 
 // multipart 包装：multer 错误（超限/类型不符）转为 400；支持多文件（字段名 file）
-router.post('/upload', (req: Request, res: Response, next: NextFunction): void => {
+router.post('/upload', llmQuota(), (req: Request, res: Response, next: NextFunction): void => {
   upload.array('file', MAX_UPLOAD_COUNT)(req, res, (err?: unknown) => {
     if (err) {
       res.status(400).json({ success: false, error: errorMessage(err, '文件上传失败') });
@@ -139,7 +140,7 @@ router.post('/upload', (req: Request, res: Response, next: NextFunction): void =
  * 前端压缩后 base64 走 JSON 提交（EventSource 不支持 POST，用 fetch + ReadableStream 读取）。
  * 支持多张截图：{ images: [base64, ...] } 或兼容 { image: base64 }。
  */
-router.post('/stream', (req: Request, res: Response): void => {
+router.post('/stream', llmQuota(), (req: Request, res: Response): void => {
   const images = extractImages(req);
   if (images.length === 0) {
     res.status(400).json({ success: false, error: '缺少截图：请提供 images 数组或 image（base64 / data URI）' });
