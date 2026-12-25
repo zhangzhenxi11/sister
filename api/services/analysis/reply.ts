@@ -1,12 +1,29 @@
 /**
  * 第 6-7 步：九术匹配 + 话术生成
  *
- * 6. 按决策的战术名，从九术知识库（向量检索）找出处，强制可溯源；
+ * 6. 按决策的战术名（操作词），从九术知识库找出处，强制可溯源；
  * 7. LLM 生成 2-3 条候选话术；requireCitation 时强制每条话术携带九术条目编号。
+ *
+ * 知识库体系（SQLite：api/services/knowledge/db.ts）：
+ *
+ *   rules.yaml 的战术名（冷冻/推拉/…）是**具体细节操作**，不是与"真九术"平行的体系。
+ *   因此第 6 步的检索链为：
+ *
+ *     操作词 ──(tactic_alias)──▶ 所属真术（如 推拉 → 第四术·初始驯服）
+ *                                  │
+ *                                  ├─▶ system_knowledge 取该真术完整条目（权威出处）
+ *                                  └─▶ user_knowledge 取用户补充语料（按 uid 隔离）
+ *
+ *   均未命中时才给出「知识库暂无」提示，绝不编造出处。
  */
 import { chatJSON } from './llm.js';
 import { pickArray, pickString } from '../json.js';
-import { searchSimilar } from '../vectorStore.js';
+import { getLlmOverride } from '../llmContext.js';
+import {
+  resolveAlias,
+  getSystemByKey,
+  searchUserKnowledge,
+} from '../knowledge/db.js';
 import type {
   ParsedDialog,
   RelationshipStage,
@@ -47,32 +64,70 @@ const MOCK_SUGGESTIONS = {
   ],
 };
 
-/** 第 6 步：九术知识库匹配 */
-async function matchTactics(decision: StrategyDecision): Promise<TacticMatch[]> {
+/** 第 6 步：九术知识库匹配
+ *
+ * 检索链：操作词 →(归属映射)→ 所属真术 →(系统库)→ 真术完整条目
+ *                                    ↘(用户库)→ 用户补充语料（按 uid 过滤）
+ *
+ * 返回的 source 携带真术溯源（《第N术·术名》），使话术引用成立。
+ */
+async function matchTactics(decision: StrategyDecision, userId?: string): Promise<TacticMatch[]> {
   const matches: TacticMatch[] = [];
+
   for (const name of decision.tactics) {
-    try {
-      const hits = await searchSimilar(name, 1);
-      if (hits.length > 0) {
-        matches.push({
-          id: String(hits[0].id),
-          name,
-          source: hits[0].content.slice(0, 200),
-          score: Number(hits[0].score) || 0,
-        });
-      } else {
-        matches.push({
-          id: `tactic-${name}`,
-          name,
-          source: `（知识库暂无「${name}」条目：请通过 /api/learn/upload 上传九术资料后重建人格/索引）`,
-          score: 0,
-        });
+    // ---- 1. 定位操作词所属真术 ----
+    const alias = resolveAlias(name);
+    if (!alias) {
+      matches.push({
+        id: `tactic-${name}`,
+        name,
+        source: `（「${name}」未登记归属真术：请在 scripts/seed-knowledge.mjs 的 TACTIC_ALIASES 中补登）`,
+        score: 0,
+      });
+      continue;
+    }
+
+    // ---- 2. 系统库：取该真术的完整条目（权威出处） ----
+    const sysRows = getSystemByKey(alias.parentTactic);
+    const realTactic = sysRows.find(r => r.level === 'JIUSHU');
+
+    if (realTactic) {
+      // 操作词在真术条目中的定位：优先取同名词条，否则给真术总览
+      const sysContent = realTactic.content.slice(0, 600);
+      matches.push({
+        id: realTactic.tacticKey,
+        name,
+        source: `《${realTactic.tacticName}》\n${sysContent}`,
+        score: 1,
+      });
+    } else {
+      // 系统库缺失该真术——记录但继续尝试用户库
+      matches.push({
+        id: `tactic-${name}`,
+        name,
+        source: `（系统库缺少「${alias.parentTactic}」条目：请执行 node scripts/seed-knowledge.mjs 重建）`,
+        score: 0,
+      });
+    }
+
+    // ---- 3. 用户库：该用户自己上传的补充语料（按 uid 隔离） ----
+    if (userId) {
+      try {
+        const userHits = searchUserKnowledge(userId, name, 1);
+        if (userHits.length > 0) {
+          matches.push({
+            id: userHits[0].id,
+            name,
+            source: `（我的补充语料）${userHits[0].title}：${userHits[0].content.slice(0, 200)}`,
+            score: 0.5,
+          });
+        }
+      } catch (error) {
+        console.error(`[analysis/reply] 用户库检索失败（${name}）:`, error);
       }
-    } catch (error) {
-      console.error(`[analysis/reply] 战术「${name}」检索失败:`, error);
-      matches.push({ id: `tactic-${name}`, name, source: '（知识库检索失败）', score: 0 });
     }
   }
+
   return matches;
 }
 
@@ -101,7 +156,9 @@ export async function generateReplies(input: ReplyInput): Promise<{
 }> {
   const { dialog, profile, stage, stageReason, summary, decision, extraThought } = input;
 
-  const tactics = await matchTactics(decision);
+  // 归属用户：优先取本次请求的 LLM 会话用户，用于检索"我的补充语料"
+  const userId = getLlmOverride().userId;
+  const tactics = await matchTactics(decision, userId);
   const citationIds = tactics.map(t => t.id);
   const tacticBlock = tactics
     .map((t, i) => `${i + 1}. [${t.id}] ${t.name}：${t.source}`)

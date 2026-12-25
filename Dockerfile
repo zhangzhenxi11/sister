@@ -29,6 +29,8 @@ WORKDIR /app
 COPY --from=serverdeps /app/node_modules ./node_modules
 COPY package.json ./
 COPY api ./api
+COPY scripts ./scripts
+COPY docs/L4 ./docs/L4
 COPY --from=webbuild /app/dist ./dist
 
 # OCR 语言数据（与仓库根目录保持一致布局；缺失时 tesseract 会尝试联网下载）
@@ -36,6 +38,12 @@ COPY chi_sim.traineddata eng.traineddata ./
 
 # 数据与上传目录（compose 中以 volume 挂载持久化）
 RUN mkdir -p /app/data /app/uploads
+
+# 知识库自举 + 业务数据迁移：data/ 是 volume，镜像内的库文件会被空卷覆盖，
+# 因此在启动前依次执行（均幂等）：
+#   1) seed-knowledge   从 docs/L4 导入九术/L4 知识
+#   2) migrate-business 把已有 JSON 业务数据导入 SQLite（首次为空则建库）
+CMD ["sh", "-c", "npx tsx scripts/seed-knowledge.mjs && node scripts/migrate-business.mjs && npx tsx api/server.ts"]
 
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

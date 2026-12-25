@@ -20,7 +20,7 @@ import { detectSignals } from './signals.js';
 import { decideStrategy } from './strategy.js';
 import { generateReplies } from './reply.js';
 import { getModel } from './llm.js';
-import { checkSelfStateDeterministic, applySelfGate } from './selfState.js';
+import { checkSelfState, applySelfGate } from './selfState.js';
 import { NEUTRAL_SELF_BASELINE, type SelfValue } from '../selfTypes.js';
 import type { AnalysisResult } from './types.js';
 
@@ -163,8 +163,8 @@ export async function analyzeScreenshots(
   if (options?.selfGate?.enabled !== false) {
     step(8, 'running');
 
-    // 8.1 状态觉察（确定性，无需 LLM）
-    stateCheck = checkSelfStateDeterministic(parsed.dialog, signaled.summary);
+    // 8.1 状态觉察（LLM 主判：参照全部六关 L4 内核，数 facts 仅作辅助）
+    stateCheck = await checkSelfState(parsed.dialog, signaled.summary);
 
     // 8.2 硬约束拦截：小男孩模式下改写话术
     const values = options?.selfGate?.values && options.selfGate.values.length > 0

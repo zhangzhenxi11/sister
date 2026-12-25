@@ -12,6 +12,11 @@ export interface LlmOverride {
   apiKey?: string;
   baseURL?: string;
   model?: string;
+  /**
+   * 归属用户 id（鉴权中间件写入，请求链内可直接取用）。
+   * 用途：让下游服务（如九术用户语料检索）无需再穿透 req 即可按 uid 隔离数据。
+   */
+  userId?: string;
 }
 
 const als = new AsyncLocalStorage<LlmOverride>();

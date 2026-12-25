@@ -20,6 +20,8 @@ import { personRepo } from '../services/personRepo.js';
 import { errorMessage } from '../services/errors.js';
 import { optionalAuth } from '../middleware/auth.js';
 import { llmQuota } from '../services/usage.js';
+import { selfRepo } from '../services/selfRepo.js';
+import { THEME_LABEL } from '../services/knowledge/l4.js';
 import {
   addAnalysis,
   addFeedback,
@@ -76,12 +78,45 @@ async function applyToPerson(req: Request, result: AnalysisResult): Promise<void
   }
 }
 
+/**
+ * 把本次分析的状态觉察沉淀为一条成长轨迹（SelfGrowthLog）。
+ *
+ * 内化含义（打通「L4 → 觉察 → 成长」链路）：
+ *   第 8 步已算出 stateCheck（含 L4 关卡主题 theme）；
+ *   这里仅在**登录用户**且**命中关卡**时落一条成长记录，
+ *   让用户回看时能看到"我正在跨第几关"。
+ *
+ * 只在 mode !== 'man'（即命中了症状）时记录——稳定的互动不必刷成长记录。
+ * 失败不影响分析结果返回。
+ */
+async function persistGrowthIfNeeded(req: Request, result: AnalysisResult): Promise<void> {
+  const uid = req.user?.uid;
+  if (!uid) return;
+
+  const state = result.stateCheck;
+  if (!state || !state.theme || state.symptoms.length === 0) return;
+
+  try {
+    await selfRepo.addGrowthLog(uid, {
+      personId: typeof req.body?.personId === 'string' ? req.body.personId : undefined,
+      theme: state.theme,
+      insight: state.observation,
+      adjustment: state.reminder,
+      valueConflict: undefined,
+    });
+    console.log(`[analysis] 成长沉淀：theme=${state.theme}（${THEME_LABEL[state.theme] || ''}）`);
+  } catch (error) {
+    console.error('[analysis] 成长沉淀失败:', errorMessage(error));
+  }
+}
+
 async function runAnalysis(images: string[], req: Request, res: Response): Promise<void> {
   try {
     const result = await analyzeScreenshots(images);
     result.userId = req.user?.uid ?? undefined;
     addAnalysis(result);
     await applyToPerson(req, result);
+    await persistGrowthIfNeeded(req, result);
 
     res.json({ success: true, data: result });
   } catch (error) {
@@ -166,6 +201,7 @@ router.post('/stream', llmQuota(), (req: Request, res: Response): void => {
       result.userId = req.user?.uid ?? undefined;
       addAnalysis(result);
       await applyToPerson(req, result);
+      await persistGrowthIfNeeded(req, result);
       send('done', result);
     } catch (error) {
       console.error('Analyze stream error:', error);

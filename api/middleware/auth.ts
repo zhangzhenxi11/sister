@@ -27,13 +27,14 @@ declare module 'express-serve-static-core' {
 function applyUserLlmConfig(payload: TokenPayload): void {
   const user = findUserById(payload.uid);
   const cfg = user?.llmConfig;
-  if (cfg && (cfg.apiKey || cfg.baseUrl || cfg.model)) {
-    mergeLlmOverride({
-      apiKey: cfg.apiKey,
-      baseURL: cfg.baseUrl,
-      model: cfg.model,
-    });
-  }
+  // 无论是否配置大模型 Key，都需把归属 uid 写入请求链：
+  // 下游（如九术用户语料检索）据此按用户隔离数据，无需再穿透 req。
+  mergeLlmOverride({
+    userId: payload.uid,
+    ...(cfg && (cfg.apiKey || cfg.baseUrl || cfg.model)
+      ? { apiKey: cfg.apiKey, baseURL: cfg.baseUrl, model: cfg.model }
+      : {}),
+  });
 }
 
 export function optionalAuth(req: Request, _res: Response, next: NextFunction): void {

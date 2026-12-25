@@ -15,6 +15,7 @@
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { sqliteSelfRepository } from './business/selfSqlite.js';
 import {
   CORPUS_FUSION_THRESHOLD,
   MAX_CORPUS_ITEMS,
@@ -436,5 +437,21 @@ class FileSelfRepository implements SelfRepository {
   }
 }
 
-/** 当前实现；换数据库时替换这一行 */
-export const selfRepo: SelfRepository = new FileSelfRepository();
+/**
+ * 当前实现。
+ *
+ * 存储介质切换（2026-12-25 业务数据入库）：
+ *   - 默认：SQLite（data/business.db），见 services/business/selfSqlite.ts
+ *   - 回滚：设 SELF_STORE=json 即退回文件实现（应急与对照验证）
+ *
+ * 两者行为等价（同一 SelfRepository 接口），仅存储介质不同。
+ */
+function createSelfRepo(): SelfRepository {
+  if (process.env.SELF_STORE === 'json') {
+    console.warn('[self] 使用 JSON 文件实现（SELF_STORE=json）');
+    return new FileSelfRepository();
+  }
+  return sqliteSelfRepository;
+}
+
+export const selfRepo: SelfRepository = createSelfRepo();

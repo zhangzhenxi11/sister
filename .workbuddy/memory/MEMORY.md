@@ -58,6 +58,101 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
 - 归属用户：`api/services/ownership.ts` 的 `requireOwner` / `currentOwner`
   —— **复用 req.user.uid，不自建凭据体系**
 - ❌ 禁止为某个模块单独造一套 key/token 体系
+- 请求链内取 uid：`llmContext.ts` 的 `LlmOverride.userId`（鉴权中间件写入），
+  服务层无需穿透 req 即可按 uid 隔离数据
+
+### 知识库层（九术，SQLite · 2026-12-25 建立）
+
+**体系层级（关键，勿混淆）**：
+
+```
+真九术（xmind 一级分支）           = 主体
+  第一术 女性解码 … 第九术 心性融合
+具体细节操作（rules.yaml 术名）     = 附属，挂于真术之下
+  冷冻/冷读/升级术/卸防/反筛选/推拉/故事植入/框架控制/稀缺展示
+```
+
+- 存储：`data/knowledge.db`（better-sqlite3，WAL），仅承载九术这一层；
+  其余 materials/users/self-* 仍走 `api/data/store.ts` 的 JSON 方案
+- 三表：`system_knowledge`（真术+操作细节，共享只读）/ `user_knowledge`（按 uid 隔离）/
+  `tactic_alias`（操作词 → 所属真术）
+- 第 6 步检索链：**操作词 →(tactic_alias)→ 所属真术 →(system_knowledge)→ 真术完整条目
+  →(user_knowledge)→ 用户补充语料**；均未命中才提示"暂无"，禁止编造出处
+- 种子源唯一编辑入口：`docs/L4/`（增删资料后跑 `npm run seed:knowledge`，hash 幂等）
+- 归属映射标注 basis，属人工推测，待用户复核修正
+
+### L4 内化层（2026-12-25 建立）
+
+**含义**：`docs/L4` 不是"参考资料"，而是**流水线的理论依据来源**。三种取用形态：
+
+| 用途 | 入口 | 消费方 |
+|---|---|---|
+| 关卡理论（原文关键句） | `knowledge/l4.ts` 的 `buildTheoryBlock` | 第 8 步改写 prompt |
+| 症状→关卡映射 | `SYMPTOM_THEME` | `SelfStateCheck.theme` |
+| 全部关卡 | `listAllChapters` | 展示 / 复盘 |
+
+- 数据：`l4_chapter` 表（6 关），由 seed 从 `01-泡妞的本质.md` 抽取
+- 症状→关卡：`seeking_approval→approval`、`fear_of_disconnect→disconnect`、
+  `over_explaining→self_proof`（剩余三关 rhythm/loss/definition 由复盘渐进触及）
+- 第 8 步：改写 prompt 注入「L4 内核依据」段；提醒语从 L4 库取（不再硬编码）
+- 成长链路：`routes/analyze.ts` 的 `persistGrowthIfNeeded`——
+  登录+命中关卡时落 SelfGrowthLog（打通原先无调用的 `selfRepo.addGrowthLog`）
+- 维护：改 `docs/L4` 资料 → 跑 seed → 理论/提醒/成长记录随之更新
+
+### ★数据库定位（2026-12-25 用户澄清 · 最高原则）
+
+**数据库存「数据」（名词），不存「逻辑」（动词）。** 三层意图：
+
+| 意图 | 数据库承担 |
+|---|---|
+| 文件数据化 | `docs/L4`（md/xmind）→ 结构化记录（可查询/引用/关联） |
+| 可交互化 | 数据能被程序主动读写、组合、跨表关联 |
+| 存储化 | 运行时业务数据（画像/成长轨迹/复盘/语料）持久化 |
+
+- ❌ **正则、阈值、if-then 规则 = 逻辑** → 属代码或 AI 判断，**不入库**
+- ✅ 九术条目、L4 章节、用户语料、成长记录 = 数据 → 才进库
+- **数据库是「AI 的数据供给源」，不是「规则存放处」**
+
+### 双库架构（2026-12-25 建立）
+
+| 库 | 文件 | 职责 | 表 |
+|---|---|---|---|
+| **知识库** | `data/knowledge.db` | 知识数据（文件数据化产物） | `system_knowledge`(九术) / `l4_chapter`(L4六关) / `tactic_alias` / `user_knowledge` |
+| **业务库** | `data/business.db` | 用户业务数据（存储化） | `users` / `persons` / `self_profile` / `self_value` / `self_corpus` / `self_growth` / `analyses` / `reviews` / `conversations` / `materials` / `analysis_feedback` / `personas` |
+
+**拆表 vs 存 JSON 的分界**：
+- **拆表**（有跨表关联价值、需按字段查询）：价值条目、语料、成长记录、实体主表
+- **存 JSON**（一次性分析产物、文档型）：dialog / signals / decision / tactics /
+  suggestions / messages / styleCard / portrait / preferences / llmConfig
+
+**核心价值**：跨表关联（JSON 方案做不到）
+- 成长记录 ↔ 分析 ↔ 关系对象（`self_growth` LEFT JOIN `persons`）
+- 按关卡聚合："我在哪些关卡反复出现"
+
+**切换与回滚**：
+- `selfRepo.ts` 默认走 SQLite；设 `SELF_STORE=json` 退回文件实现
+- 迁移 `npm run migrate:business`（幂等，原 JSON 保留为备份）
+- Docker 启动：`seed-knowledge` → `migrate-business` → `server`（均幂等）
+
+**迁移已知坑**：残留"已删除用户"分片（`self-{未知uid}.json` 为 `[]`）会触发外键失败；
+处理：补建占位用户（不静默丢数据）+ `[]` 视为空跳过
+
+### 第 8 步状态觉察（LLM 主判 · 2026-12-25 架构修正）
+
+**「我此刻是不是小男孩模式」是判断问题，不是匹配问题。**
+
+- **确定性层**：只产出**可计数的客观事实**（我方连发条数/长度对比/对方连续冷淡轮数）。
+  判据：「连发 4 条」是事实，「这 4 条在求批准」是判断。
+- **LLM 层**：参照 `docs/L4` **全部六关**内核，判断 mode/theme/observation/reminder。
+- **反例教训**：曾用句式正则识别症状 → 错位（正则只能匹配预想句式、读不懂语境）。
+  已**删除**全部症状正则 + `symptom_pattern` 表。
+- 边界：宁可放过不可错判；不贴负面标签；LLM 不可用时退回事实驱动的保守判断。
+- 入口：`selfState.ts` 的 `checkSelfState`（async，`index.ts` 第 8 步 await 调用）
+
+### 症状特征可配置化（已废弃 · 2026-12-25）
+
+> ⚠️ 以下方案已被推翻（见上「第 8 步状态觉察」）。保留仅作教训记录。
+> 错误在于：把"识别问题"当成"配置管理问题"，用正则模拟 LLM 的语义判断。
 
 ### 分析流水线（八步，勿擅自增删）
 

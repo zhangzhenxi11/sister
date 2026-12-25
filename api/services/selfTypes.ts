@@ -179,6 +179,14 @@ export interface SelfStateCheck {
   observation: string;
   /** 一句话提醒（可引用 L4 理论原话） */
   reminder: string;
+  /**
+   * 对应 L4 六关卡主题（由主症状映射而来）。
+   *
+   * 用途：打通「状态觉察 → 成长沉淀」链路——
+   * 复盘时据此写入 SelfGrowthLog.theme，让用户看到自己正在跨哪一关。
+   * 无症状（man 模式）时不设置。
+   */
+  theme?: SelfGrowthTheme;
 }
 
 /** 新建/更新 Self 档案的入参 */
