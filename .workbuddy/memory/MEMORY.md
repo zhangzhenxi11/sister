@@ -52,6 +52,21 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
 | `docs/L4/README.md` | L4 内核资料索引 + 六道关卡表 + 落地边界 |
 | `CODE_WIKI.md` | 代码级架构说明（**部分已过时**，见 P3-6） |
 
+### 腾讯文档：观澜·需求进度表（云端，**不进 git**）
+
+| 项 | 值 |
+|---|---|
+| 标题 | 观澜·需求进度表 |
+| URL | https://docs.qq.com/sheet/DRkh2Y2F1SkRyU2xN |
+| file_id | `FHvcauJDrSlM` |
+| sheet_id | `BB08J2`（子表「工作表1」） |
+| 性质 | 在线表格（腾讯文档个人版），**云端编辑即保存，无需 git push** |
+
+- 用途：需求总表（模块/需求项/优先级/状态/完成时间/备注），24+ 项
+- 维护：通过 `tencent-docs` skill 读写（search_file → get_cell_data / set_range_value_by_csv）
+- ⚠️ **它不在 GitHub 仓库**——"推送"对云端文档而言无意义；记忆里若写"已同步更新"
+  指的是**云端编辑**，不是 git 提交
+
 ---
 
 ## 三、核心架构约定
