@@ -11,12 +11,13 @@ import { useState, useRef, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Send, Plus, Trash2, User, Image as ImageIcon, X,
-  Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown, ClipboardList,
+  Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown, ClipboardList, Brain,
 } from 'lucide-react';
 import { useAgentStore, type AgentMessage, type StepProgress } from '@/stores/agentStore';
 import { usePersonStore, avatarClass, stageProgress, STAGE_ORDER, type Person } from '@/stores/personStore';
 import { useAuthStore } from '@/stores/authStore';
 import { useSelfStore } from '@/stores/selfStore';
+import { useLearnStore, type Persona } from '@/stores/learnStore';
 import { compressImage, blobToBase64 } from '@/lib/imageCompress';
 import type { AnalysisResult } from '../../api/services/analysis/types';
 
@@ -423,6 +424,14 @@ function Bubble({ msg, person }: { msg: AgentMessage; person: Person | null }) {
         {/* 结构化分析卡片 */}
         {msg.analysis && <AnalysisCard data={msg.analysis} />}
 
+        {/* 思路来源：用了人格 or 默认九术流水线 */}
+        {!isUser && msg.role === 'assistant' && !msg.analysis && (
+          <p className="text-[10px] text-gray-400 mt-1.5 flex items-center gap-1">
+            <Brain className="w-2.5 h-2.5" />
+            {msg.personaName ? `人格：${msg.personaName}` : '思路：默认（九术流水线）'}
+          </p>
+        )}
+
         {msg.createdAt && (
           <p className={`text-[10px] mt-1 ${isUser ? 'text-indigo-200' : 'text-gray-400'}`}>
             {new Date(msg.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
@@ -475,6 +484,10 @@ export default function Chat() {
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [tutorId, setTutorId] = useState<string>('gentle');
   const [showTutorPicker, setShowTutorPicker] = useState(false);
+  /** 学习资料创建的人格（思路/知识来源）；null = 默认九术流水线 */
+  const [personaId, setPersonaId] = useState<string | null>(null);
+  const [showPersonaPicker, setShowPersonaPicker] = useState(false);
+  const { personas, loadPersonas } = useLearnStore();
   const [showProfile, setShowProfile] = useState(false);
   const [showNewPerson, setShowNewPerson] = useState(false);
   const [showPersonPicker, setShowPersonPicker] = useState(false);
@@ -491,11 +504,17 @@ export default function Chat() {
 
   const activePerson = persons.find(p => p.id === activePersonId) ?? null;
   const activeTutor = TUTORS.find(t => t.id === tutorId) ?? TUTORS[0];
+  const activePersona = personaId ? personas.find(p => p.id === personaId) ?? null : null;
 
   // 首次加载人物
   useEffect(() => {
     void loadPersons();
   }, [loadPersons]);
+
+  // 加载人格列表（以后端为准，换设备/清缓存也能看到）
+  useEffect(() => {
+    void loadPersonas();
+  }, [loadPersonas]);
 
   // P0-6：加载自我档案，用于判断是否展示建档引导
   useEffect(() => {
@@ -635,6 +654,7 @@ export default function Chat() {
       images: imageData.length > 0 ? imageData : undefined,
       personId: activePersonId,
       tutorId,
+      personaId: personaId ?? undefined,
       // P1-1：补充思路随本次请求发出；发送后清空（避免下一轮被误带）
       extraThought: thought.trim() || undefined,
     });
@@ -851,6 +871,62 @@ export default function Chat() {
               </div>
             )}
           </div>
+
+          {/* 人格（思路/知识来源）：不选 = 默认九术流水线 */}
+          <div className="relative mt-1">
+            <button
+              onClick={() => setShowPersonaPicker(v => !v)}
+              className="flex items-center gap-1.5 text-[11px] text-gray-500 hover:text-indigo-600"
+            >
+              <Brain className="w-3.5 h-3.5" />
+              <span>
+                {activePersona ? `人格：${activePersona.name}` : '思路：默认（九术流水线）'}
+              </span>
+              {!activePersona && (
+                <>
+                  <span className="text-gray-300">·</span>
+                  <span className="text-gray-400">未使用学习资料人格</span>
+                </>
+              )}
+            </button>
+
+            {showPersonaPicker && (
+              <div className="absolute left-0 top-full mt-1.5 w-64 bg-white rounded-xl shadow-lg border z-30 overflow-hidden max-h-64 overflow-y-auto">
+                <button
+                  onClick={() => { setPersonaId(null); setShowPersonaPicker(false); }}
+                  className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-gray-50 ${
+                    personaId === null ? 'bg-indigo-50' : ''
+                  }`}
+                >
+                  <div>
+                    <p className="text-xs font-medium text-gray-800">默认（九术流水线）</p>
+                    <p className="text-[10px] text-gray-500">按规则引擎 + 九术知识库走八步流水线</p>
+                  </div>
+                  {personaId === null && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                </button>
+                {personas.map(p => (
+                  <button
+                    key={p.id}
+                    onClick={() => { setPersonaId(p.id); setShowPersonaPicker(false); }}
+                    className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-gray-50 ${
+                      personaId === p.id ? 'bg-indigo-50' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-gray-800 truncate">{p.name}</p>
+                      <p className="text-[10px] text-gray-500 truncate">{p.description || '学习资料人格'}</p>
+                    </div>
+                    {personaId === p.id && <Check className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />}
+                  </button>
+                ))}
+                {personas.length === 0 && (
+                  <p className="px-3 py-2 text-[10px] text-gray-400">
+                    还没有人格，去「学习资料」页选资料创建
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -897,7 +973,7 @@ export default function Chat() {
                           先建立「我的人设」
                         </p>
                         <p className="text-[11px] text-gray-500 leading-relaxed mt-0.5">
-                          设置之后，建议会用你自己的口吻，并遵守你设定的底线。
+                          设置之后，话术候选会用你自己的口吻（导师仍保持导师风格），并遵守你设定的底线。
                         </p>
                       </div>
                       <ChevronDown className="w-3.5 h-3.5 text-indigo-400 -rotate-90 flex-shrink-0 mt-1" />

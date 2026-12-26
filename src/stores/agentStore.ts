@@ -20,6 +20,8 @@ export interface AgentMessage {
   analysis?: AnalysisResult;
   /** 本轮分析走过的步骤（用于回看"思考过程"） */
   steps?: StepProgress[];
+  /** 本轮是否使用了人格（名称）；缺省 = 默认九术流水线 */
+  personaName?: string;
 }
 
 export interface AgentConversation {
@@ -37,6 +39,8 @@ export interface SendInput {
   /** 多张图片的 data URI */
   images?: string[];
   personId?: string;
+  /** 学习资料创建的人格（思路/知识来源；不传=默认九术流水线） */
+  personaId?: string;
   /** 情感导师（回复风格） */
   tutorId?: string;
   /**
@@ -231,7 +235,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     }
   },
 
-  send: async ({ text, images, personId, tutorId, extraThought }) => {
+  send: async ({ text, images, personId, personaId, tutorId, extraThought }) => {
     if (get().sending) return;
     const content = text.trim();
     const hasImages = Boolean(images && images.length > 0);
@@ -265,6 +269,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
           message: content,
           images,
           tutorId,
+          personaId,
           extraThought: extraThought?.trim() || undefined,
         }),
       });
@@ -298,6 +303,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
         message: { role: 'user'; content: string; createdAt?: string };
         reply: string;
         analysis?: AnalysisResult;
+        personaName?: string;
       };
 
       const prev = get().current;
@@ -316,6 +322,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
               content: data.reply,
               createdAt: new Date().toISOString(),
               analysis: data.analysis,
+              personaName: data.personaName,
               /** 把这次的分析步骤存进消息，历史里也能回看 */
               steps: get().steps.length > 0 ? [...get().steps] : undefined,
             },
