@@ -1,8 +1,9 @@
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { spawn } from 'child_process';
+import { fileURLToPath } from 'url';
 import ffmpeg from 'fluent-ffmpeg';
-import { default as Tesseract } from 'tesseract.js';
 import { default as OpenAI } from 'openai';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import { getLlmOverride } from './llmContext.js';
@@ -10,6 +11,142 @@ import { errorMessage } from './errors.js';
 import { normalizeText } from './chunking.js';
 
 ffmpeg.setFfmpegPath(ffmpegInstaller.path);
+
+interface OcrSubprocessResult {
+  text: string;
+  words: Array<{ text: string; bbox: { x0: number; y0: number; x1: number; y1: number } }>;
+}
+
+/** OCR 子进程脚本路径（同目录 ocrWorker.ts） */
+function findOcrWorkerPath(): string {
+  // 开发态（tsx 直接跑 .ts）：直接指向同目录的 .ts 文件
+  const sameDir = path.dirname(fileURLToPath(import.meta.url));
+  const tsPath = path.join(sameDir, 'ocrWorker.ts');
+  if (fs.existsSync(tsPath)) return tsPath;
+  // 打包产物 .js 同目录
+  return path.join(sameDir, 'ocrWorker.js');
+}
+
+/**
+ * 在独立子进程里跑 Tesseract OCR。
+ *
+ * 为什么要隔离子进程：超长图（约 6 万像素高）会让 tesseract 的 WASM
+ * 抛 `RuntimeError: null function or function signature mismatch`，
+ * 且该异常发生在 Worker 线程里 catch 不住，会直接打挂整个 Node 进程。
+ * 子进程崩了只会返回非零退出码，这里捕获后降级，不影响服务。
+ */
+function runOcrInSubprocess(imageInput: string): Promise<OcrSubprocessResult> {
+  return new Promise((resolve, reject) => {
+    const worker = findOcrWorkerPath();
+    // 图片输入可能很长（data URI 几十 KB），从 stdin 传；但简单起见走参数会超命令行长度，
+    // 实际图片已通过 data URI 或文件路径传进来，我们直接用文件路径写临时文件传给子进程
+    let arg = imageInput;
+    let tmpFile = '';
+    if (imageInput.startsWith('data:')) {
+      // 把 data URI 写到临时文件，避免命令行参数过长
+      try {
+        const m = /^data:([^;]+);base64,(.+)$/.exec(imageInput);
+        const ext = m?.[1]?.includes('png') ? '.png' : m?.[1]?.includes('webp') ? '.webp' : '.jpg';
+        tmpFile = path.join(os.tmpdir(), `ocr-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`);
+        fs.writeFileSync(tmpFile, Buffer.from(m ? m[2] : '', 'base64'));
+        arg = tmpFile;
+      } catch {
+        /* 写临时文件失败，仍用原输入 */
+      }
+    }
+
+    const child = spawn(process.execPath, ['--import', 'tsx', worker, arg], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    child.stdout?.on('data', d => { out += String(d); });
+    child.stderr?.on('data', d => { err += String(d); });
+    child.on('error', e => {
+      if (tmpFile) { try { fs.unlinkSync(tmpFile); } catch { /* 忽略 */ } }
+      reject(new Error(`OCR 子进程启动失败: ${e.message}`));
+    });
+    child.on('close', code => {
+      if (tmpFile) { try { fs.unlinkSync(tmpFile); } catch { /* 忽略 */ } }
+      // 崩了：非零退出码
+      if (code !== 0) {
+        reject(new Error(`OCR 子进程异常退出（code=${code}）: ${err.slice(0, 200)}`));
+        return;
+      }
+      try {
+        const parsed = JSON.parse(out) as OcrSubprocessResult & { error?: string };
+        if (parsed.error) {
+          reject(new Error(parsed.error));
+          return;
+        }
+        resolve({ text: parsed.text || '', words: parsed.words || [] });
+      } catch {
+        reject(new Error(`OCR 子进程输出解析失败: ${out.slice(0, 120)}`));
+      }
+    });
+  });
+}
+
+interface ImageDimensions { width: number; height: number }
+
+function probeImageDimensions(filePath: string): Promise<ImageDimensions | null> {
+  return new Promise(resolve => {
+    const child = spawn(ffmpegInstaller.path, ['-hide_banner', '-i', filePath, '-frames:v', '1', '-f', 'null', os.devNull], { windowsHide: true });
+    let stderr = '';
+    const timer = setTimeout(() => { child.kill(); resolve(null); }, 10_000);
+    child.stderr.on('data', chunk => { stderr += String(chunk); });
+    child.on('error', () => { clearTimeout(timer); resolve(null); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      const match = stderr.match(/[\s,](\d{2,6})x(\d{2,7})(?:\s|\[|,)/);
+      resolve(match ? { width: Number(match[1]), height: Number(match[2]) } : null);
+    });
+  });
+}
+
+/** 超长聊天截图分段 OCR；重叠 300px，降低聊天文字被切断的概率。 */
+async function ocrTallImageInSlices(filePath: string): Promise<string> {
+  const dimensions = await probeImageDimensions(filePath);
+  if (!dimensions || dimensions.height <= 8000) return '';
+  const sliceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guanlan-ocr-slices-'));
+  try {
+    const step = 3200;
+    const sliceHeight = 3500;
+    const count = Math.ceil(dimensions.height / step);
+    if (count > 30) throw new Error(`超长图片超过分段上限（${dimensions.height}px）`);
+
+    // 分段 OCR 相互独立，可以并行跑：串行 19 段约 5 分钟，并行（4 并发）约 1 分钟。
+    // 每个子进程里 tesseract 都要占内存，限制并发数别把 2G 的服务器打满。
+    const results = new Array<string>(count).fill('');
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (true) {
+        const index = cursor++;
+        if (index >= count) return;
+        const y = Math.min(index * step, Math.max(0, dimensions.height - sliceHeight));
+        const height = Math.min(sliceHeight, dimensions.height - y);
+        const slicePath = path.join(sliceDir, `slice-${String(index).padStart(3, '0')}.jpg`);
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(ffmpegInstaller.path, ['-y', '-loglevel', 'error', '-i', filePath,
+            '-vf', `crop=iw:${height}:0:${y}`, '-frames:v', '1', '-update', '1', slicePath], { windowsHide: true });
+          let stderr = '';
+          child.stderr.on('data', chunk => { stderr += String(chunk); });
+          child.on('error', reject);
+          child.on('close', code => code === 0 ? resolve() : reject(new Error(`图片分段失败: ${stderr.slice(0, 300)}`)));
+        });
+        const data = await runOcrInSubprocess(slicePath);
+        const text = reconstructOcrText(data);
+        // 按原顺序写回结果，保证拼接出来的段落顺序正确
+        if (text) results[index] = `[图片第 ${index + 1} 段]\n${text}`;
+      }
+    };
+    const concurrency = Math.min(4, count);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    return results.filter(Boolean).join('\n');
+  } finally {
+    fs.rmSync(sliceDir, { recursive: true, force: true });
+  }
+}
 
 async function parsePdf(filePath: string): Promise<{ text: string; numpages: number }> {
   const { PDFParse } = await import('pdf-parse');
@@ -190,12 +327,23 @@ export async function analyzeImage(imageData: string, prompt: string): Promise<s
   }
 
   // 2) 兜底：Tesseract OCR（Vision 失败/无 Key/403 授权不足时都能拿到文字内容）
+  //    放在独立子进程里跑：超长图会让 tesseract 的 WASM 崩掉（RuntimeError），
+  //    那个异常 catch 不住，会直接打挂整个 Node 进程。
+  let ocrText = '';
   try {
-    const result = await Tesseract.recognize(uri, 'chi_sim+eng', { logger: () => {} });
-    const ocrText = reconstructOcrText(result.data);
+    const ocrData = await runOcrInSubprocess(uri);
+    ocrText = reconstructOcrText(ocrData);
     if (ocrText) return `图片文字内容：\n${ocrText}`;
   } catch (error) {
-    console.error('OCR 兜底也失败:', errorMessage(error, String(error)));
+    console.warn('整图 OCR 失败，尝试超长图分段识别:', errorMessage(error, String(error)));
+  }
+  if (!ocrText && fs.existsSync(imageData)) {
+    try {
+      ocrText = await ocrTallImageInSlices(imageData);
+      if (ocrText) return `图片文字内容：\n${ocrText}`;
+    } catch (error) {
+      console.error('分段 OCR 也失败:', errorMessage(error, String(error)));
+    }
   }
 
   // 3) 两路都失败：抛出可读的中文原因，而不是返回「[图片分析失败]」让上游误以为成功

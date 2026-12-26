@@ -3,6 +3,7 @@ import fs from 'fs';
 import type { AnalysisFeedback, AnalysisResult } from '../services/analysis/types.js';
 import type { KnowledgeNode, PersonaRule, PersonaStats } from '../services/personaAgent.js';
 import { isRecord } from '../services/json.js';
+import { writeJsonAtomic } from './jsonFile.js';
 
 const dataDir = path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
@@ -88,7 +89,7 @@ export function saveMaterials(materials: Material[]): void {
     console.log('Data dir exists:', fs.existsSync(dataDir));
 
     // 保留 filePath：删除资料时依赖该字段清理 uploads/ 下的实体文件
-    fs.writeFileSync(materialsFile, JSON.stringify(materials, null, 2));
+    writeJsonAtomic(materialsFile, materials);
     materialsCache = materials;
     console.log('Materials saved successfully');
   } catch (error) {
@@ -140,7 +141,7 @@ export function loadPersonas(): Persona[] {
 
 export function savePersonas(personas: Persona[]): void {
   try {
-    fs.writeFileSync(personasFile, JSON.stringify(personas, null, 2));
+    writeJsonAtomic(personasFile, personas);
     personasCache = personas;
   } catch (error) {
     console.error('Failed to save personas:', error);
@@ -199,7 +200,7 @@ export function getAnalyses(): AnalysisResult[] {
 export function addAnalysis(analysis: AnalysisResult): void {
   getAnalyses().unshift(analysis);
   try {
-    fs.writeFileSync(analysesFile, JSON.stringify(analysesCache, null, 2));
+    writeJsonAtomic(analysesFile, analysesCache);
   } catch (error) {
     console.error('Failed to save analysis:', error);
   }
@@ -212,7 +213,7 @@ export function getAnalysisById(id: string): AnalysisResult | undefined {
 export function deleteAnalysis(id: string): void {
   analysesCache = getAnalyses().filter(a => a.id !== id);
   try {
-    fs.writeFileSync(analysesFile, JSON.stringify(analysesCache, null, 2));
+    writeJsonAtomic(analysesFile, analysesCache);
   } catch (error) {
     console.error('Failed to delete analysis:', error);
   }
@@ -247,7 +248,7 @@ export function getReviews(): ReviewResult[] {
 export function addReview(review: ReviewResult): void {
   getReviews().unshift(review);
   try {
-    fs.writeFileSync(reviewsFile, JSON.stringify(reviewsCache, null, 2));
+    writeJsonAtomic(reviewsFile, reviewsCache);
   } catch (error) {
     console.error('Failed to save review:', error);
   }
@@ -260,7 +261,7 @@ export function getReviewById(id: string): ReviewResult | undefined {
 export function deleteReview(id: string): void {
   reviewsCache = getReviews().filter(r => r.id !== id);
   try {
-    fs.writeFileSync(reviewsFile, JSON.stringify(reviewsCache, null, 2));
+    writeJsonAtomic(reviewsFile, reviewsCache);
   } catch (error) {
     console.error('Failed to delete review:', error);
   }
@@ -293,7 +294,7 @@ export function getFeedback(): AnalysisFeedback[] {
 export function addFeedback(feedback: AnalysisFeedback): void {
   getFeedback().unshift(feedback);
   try {
-    fs.writeFileSync(feedbackFile, JSON.stringify(feedbackCache, null, 2));
+    writeJsonAtomic(feedbackFile, feedbackCache);
   } catch (error) {
     console.error('Failed to save feedback:', error);
   }
@@ -353,7 +354,7 @@ export function getConversations(): StoredConversation[] {
 /** 将当前内存会话缓存写盘（chat 路由在变更后调用） */
 export function persistConversations(): void {
   try {
-    fs.writeFileSync(conversationsFile, JSON.stringify(conversationsCache, null, 2));
+    writeJsonAtomic(conversationsFile, conversationsCache);
   } catch (error) {
     console.error('Failed to save conversations:', error);
   }
@@ -412,7 +413,7 @@ export function getUsers(): User[] {
 
 function saveUsers(): void {
   try {
-    fs.writeFileSync(usersFile, JSON.stringify(usersCache, null, 2));
+    writeJsonAtomic(usersFile, usersCache);
   } catch (error) {
     console.error('Failed to save users:', error);
   }

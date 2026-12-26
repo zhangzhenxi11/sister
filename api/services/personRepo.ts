@@ -8,6 +8,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import type { Person, CreatePersonInput, PersonProfilePatch } from './personTypes.js';
 import type { RelationshipStage } from './analysis/types.js';
+import { writeJsonAtomic } from '../data/jsonFile.js';
 
 /** 头像配色数量（前端按 colorIndex 取色） */
 const AVATAR_COLORS = 8;
@@ -78,7 +79,7 @@ class FilePersonRepository implements PersonRepository {
   private write(userId: string, list: Person[]): void {
     const file = this.file(userId);
     if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(list, null, 2));
+    writeJsonAtomic(file, list);
   }
 
   async list(userId: string): Promise<Person[]> {

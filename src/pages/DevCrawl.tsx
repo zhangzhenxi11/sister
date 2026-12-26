@@ -10,6 +10,7 @@ import { ArrowLeft, Globe, KeyRound, Loader2, CheckCircle2, AlertCircle, Trash2 
 import { authFetch } from '@/stores/authStore';
 
 const DEV_KEY_STORAGE = 'guanlan-dev-key';
+const COOKIE_STORAGE = 'guanlan-crawl-cookie';
 
 interface CrawlResource {
   url: string;
@@ -54,7 +55,9 @@ function getDevKey(): string {
 export default function DevCrawl() {
   const [devKey, setDevKey] = useState(() => getDevKey());
   const [url, setUrl] = useState('');
-  const [cookie, setCookie] = useState('');
+  const [cookie, setCookie] = useState(() => {
+    try { return localStorage.getItem(COOKIE_STORAGE) || ''; } catch { return ''; }
+  });
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CrawlOk | null>(null);
@@ -66,9 +69,20 @@ export default function DevCrawl() {
     } catch { /* 忽略 */ }
   }, [devKey]);
 
+  useEffect(() => {
+    try { localStorage.setItem(COOKIE_STORAGE, cookie); } catch { /* 忽略 */ }
+  }, [cookie]);
+
   const handleCrawl = async () => {
     if (!url.trim()) { setError('请填写网址'); return; }
     if (!devKey.trim()) { setError('请填写开发者凭证（DEV_KEY）'); return; }
+    try {
+      const host = new URL(url.trim()).hostname;
+      if (/(^|\.)layfcdn\.com$/i.test(host) && !/(?:^|;\s*)sid=[^;]+/i.test(cookie.replace(/^Cookie\s*:\s*/i, '').trim())) {
+        setError('课程平台需要包含 sid 的完整 Cookie，请先粘贴 Cookie 再抓取。');
+        return;
+      }
+    } catch { setError('网址格式不正确'); return; }
 
     setBusy(true);
     setError('');
@@ -139,11 +153,11 @@ export default function DevCrawl() {
           </div>
 
           <div>
-            <label className="text-xs text-gray-600 mb-1 block">Cookie（可选，登录后才能抓的页面必填）</label>
+            <label className="text-xs text-gray-600 mb-1 block">Cookie（登录页面必填，会保存在本机供下次使用）</label>
             <textarea
               value={cookie}
               onChange={e => setCookie(e.target.value)}
-              placeholder="从浏览器开发者工具 → Network → 任意请求 → Cookie 复制整段"
+              placeholder="必须包含 sid=...；从已登录课程页的 Network → Request Headers → Cookie 复制"
               rows={3}
               className="w-full px-4 py-2.5 bg-gray-100 rounded-xl text-xs text-gray-800 resize-none focus:outline-none focus:ring-2 focus:ring-indigo-300 font-mono"
             />
@@ -202,7 +216,7 @@ export default function DevCrawl() {
             {result.resources && result.resources.length > 0 && (
               <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-2 space-y-1">
                 <p className="text-[11px] font-medium text-emerald-700">
-                  发现并下载了 {result.resources.length} 个资源
+                  发现 {result.resources.length} 个资源（成功下载 {result.resources.filter(r => r.file).length} 个）
                 </p>
                 {result.resources.map((r, idx) => {
                   const kind = resourceKindOf(r);
@@ -210,11 +224,11 @@ export default function DevCrawl() {
                     <div key={idx} className="flex items-center justify-between gap-2 text-[10px] text-emerald-700">
                       <span className="flex items-center gap-1 min-w-0">
                         <span className={`px-1 py-0.5 rounded text-[9px] flex-shrink-0 ${kind.cls}`}>{kind.label}</span>
-                        <span className="truncate">{r.file.split(/[\\/]/).pop()}</span>
+                        <span className="truncate" title={r.error || r.url}>{r.file ? r.file.split(/[\\/]/).pop() : r.url}</span>
                       </span>
                       <span className="flex-shrink-0 text-emerald-600">
-                        {(r.size / 1024).toFixed(0)}KB
-                        {r.error ? ' · 处理失败' : r.materialId ? ' · 已入库' : ''}
+                        {r.file ? `${(r.size / 1024).toFixed(0)}KB` : '未下载'}
+                        {r.error ? ' · 失败' : r.materialId ? ' · 已入库' : ''}
                       </span>
                     </div>
                   );
@@ -249,12 +263,12 @@ export default function DevCrawl() {
         )}
 
         <div className="text-[10px] text-gray-400 leading-relaxed px-1">
-          提示：抓取的是页面当前可见的正文（<code className="font-mono">text</code>）。
-          若目标是单页应用（JS 渲染），可能提取不到内容 —— 这种情况请直接下载源文件走上传流程。
+          支持网页正文、懒加载图片、音频、视频（含 m3u8）、PDF 和 iframe 电子书。
+          登录页不会被当成正文入库；Cookie 仅保存在当前浏览器，请勿在公用设备上使用。
         </div>
 
         {/* 清空本地保存的凭证 */}
-        {devKey && (
+        {(devKey || cookie) && (
           <button
             onClick={() => { setDevKey(''); setCookie(''); }}
             className="text-[11px] text-gray-400 flex items-center gap-1 mx-auto"

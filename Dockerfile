@@ -48,5 +48,3 @@ CMD ["sh", "-c", "npx tsx scripts/seed-knowledge.mjs && node scripts/migrate-bus
 EXPOSE 3001
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
   CMD wget -qO- http://127.0.0.1:3001/api/health || exit 1
-
-CMD ["npx", "tsx", "api/server.ts"]

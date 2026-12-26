@@ -35,10 +35,35 @@ export interface CrawlResult {
   rendered: boolean;
   /** 页面中发现的资源链接（iframe 的 src，如 PDF） */
   resources: string[];
+  /** 实际最终地址；用于识别登录跳转 */
+  finalUrl?: string;
 }
 
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 40_000;
+
+/** 兼容直接粘贴 Cookie 值或整行 "Cookie: ..."。 */
+export function normalizeCookie(cookie?: string): string {
+  if (!cookie) return '';
+  return cookie.trim().replace(/^Cookie\s*:\s*/i, '').trim();
+}
+
+/** 判断课程平台的登录 Cookie，避免未登录请求被当成正常正文。 */
+export function hasSidCookie(cookie?: string): boolean {
+  return /(?:^|;\s*)sid=[^;]+/i.test(normalizeCookie(cookie));
+}
+
+/** 登录页不是课程正文：同时结合最终 URL、密码框和平台提示判断。 */
+export function looksLikeLoginPage(finalUrl: string, html: string): boolean {
+  let loginUrl = false;
+  try {
+    loginUrl = /\/login\/?$/i.test(new URL(finalUrl).pathname);
+  } catch { /* 忽略无效地址，继续检查 DOM */ }
+  if (loginUrl) return true;
+  const title = extractTitle(html).toLowerCase();
+  const hasPassword = /<input[^>]+type=["']?password/i.test(html);
+  return hasPassword && (title === 'login' || /请登录后继续|账号\s*密码|登录后继续/.test(extractMainText(html)));
+}
 
 /** 判断是否内网地址（SSRF 防护） */
 function isPrivateHost(host: string): boolean {
@@ -196,6 +221,7 @@ export interface RenderResult {
   html: string;
   /** 页面中发现的资源（iframe 的 src / img / audio / video），已转成绝对地址 */
   resources: string[];
+  finalUrl: string;
 }
 
 async function renderWithChrome(url: string, cookie: string | undefined, timeoutMs: number): Promise<RenderResult> {
@@ -243,14 +269,28 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
 
     tabCdp = await connectCdp(tab.webSocketDebuggerUrl);
 
+    // 捕获 JS 动态创建的媒体请求，以及电子书中的真实 PDF 地址。
+    const networkResources: string[] = [];
+    await tabCdp.send('Network.enable');
+    tabCdp.on('Network.responseReceived', (params) => {
+      const response = params.response as { url?: string; mimeType?: string } | undefined;
+      const responseUrl = response?.url || '';
+      const mime = (response?.mimeType || '').toLowerCase();
+      if (!responseUrl) return;
+      if (/\/pdf|audio\//i.test(mime) || /^video\//i.test(mime) || /mpegurl|\.m3u8(?:$|\?)/i.test(`${mime} ${responseUrl}`) || /\.pdf(?:$|\?)/i.test(responseUrl)) {
+        networkResources.push(responseUrl);
+      }
+    });
+    const normalizedCookie = normalizeCookie(cookie);
+
     // 注入 Cookie（设置到目标域名）
     let host = '';
     try { host = new URL(url).hostname; } catch { /* 忽略 */ }
-    if (cookie && cookie.trim() && host) {
+    if (normalizedCookie && host) {
       // 先启用 Network 域，否则 setCookies 可能被忽略
       try { await tabCdp.send('Network.enable'); } catch { /* 忽略 */ }
 
-      const pairs = cookie
+      const pairs = normalizedCookie
         .split(';')
         .map(s => s.trim())
         .filter(s => s.includes('='))
@@ -359,33 +399,44 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
     try {
       const resExpr = `(() => {
         const out = [];
-        const push = (u) => { if (u) out.push(u); };
-
-        // iframe：可能是 PDF / 文档 / 嵌入视频页
-        document.querySelectorAll('iframe').forEach(f => push(f.getAttribute('src') || f.src || ''));
-
-        // 图片：优先取当前真实地址（懒加载后 src 可能变），排除 1x1 追踪图/明显小图标
-        document.querySelectorAll('img').forEach(im => {
-          const src = im.currentSrc || im.getAttribute('data-src') || im.src || '';
-          // naturalWidth 为 0 可能是懒加载/未加载完，不用它判断大小
-          const w = im.naturalWidth || im.width || 0;
-          if (w >= 100) push(src);
-        });
-
-        // 音频：<audio> 及其 <source>
-        document.querySelectorAll('audio').forEach(a => {
-          push(a.getAttribute('src') || a.src || '');
-          a.querySelectorAll('source').forEach(s => push(s.getAttribute('src') || s.src || ''));
-        });
-
-        // 视频：<video> 及其 <source>；海报图也收
-        document.querySelectorAll('video').forEach(v => {
-          push(v.getAttribute('src') || v.src || '');
-          v.querySelectorAll('source').forEach(s => push(s.getAttribute('src') || s.src || ''));
-          const poster = v.getAttribute('poster');
-          if (poster) push(poster);
-        });
-
+        const docs = [document];
+        // iframe 的跨域限制只影响读取内部 DOM；其 src 本身仍可直接收集。
+        for (const f of document.querySelectorAll('iframe')) {
+          try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) { /* 跨域 */ }
+        }
+        const mediaExt = /\\.(?:pdf|png|jpe?g|gif|webp|bmp|mp3|wav|m4a|aac|ogg|flac|mp4|mov|webm|mkv|avi|m3u8|flv)(?:$|[?#])/i;
+        for (const doc of docs) {
+          const push = (u) => {
+            if (!u || /^(?:data|blob|javascript):/i.test(u)) return;
+            try { out.push(new URL(u, doc.baseURI).href); } catch (e) { /* 忽略无效地址 */ }
+          };
+          doc.querySelectorAll('iframe').forEach(f => push(f.getAttribute('src') || f.src || ''));
+          doc.querySelectorAll('embed[src]').forEach(e => push(e.getAttribute('src')));
+          doc.querySelectorAll('object[data]').forEach(o => push(o.getAttribute('data')));
+          doc.querySelectorAll('img').forEach(im => {
+            const lazySrc = im.getAttribute('data-src') || im.getAttribute('data-original') || im.getAttribute('data-url') || '';
+            const src = im.currentSrc || lazySrc || im.src || '';
+            const w = im.naturalWidth || im.width || 0;
+            // 懒加载图片尚未加载时 naturalWidth 为 0，但 data-src 仍是真实内容图。
+            if (lazySrc || w >= 100) push(src);
+          });
+          doc.querySelectorAll('audio,video,source').forEach(el => {
+            push(el.getAttribute('src') || el.getAttribute('data-src') || el.getAttribute('data-url') || '');
+            push(el.getAttribute('data-file') || el.getAttribute('data-video') || el.getAttribute('data-audio') || '');
+          });
+          doc.querySelectorAll('video[poster]').forEach(v => push(v.getAttribute('poster')));
+          doc.querySelectorAll('a[href],area[href]').forEach(a => {
+            const href = a.getAttribute('href') || '';
+            if (a.hasAttribute('download') || mediaExt.test(href)) push(href);
+          });
+          // 部分课程播放器把真实媒体地址放在容器的 data-* 上。
+          doc.querySelectorAll('[data-src],[data-file],[data-video],[data-audio]').forEach(el => {
+            for (const key of ['data-src','data-file','data-video','data-audio']) {
+              const value = el.getAttribute(key) || '';
+              if (mediaExt.test(value)) push(value);
+            }
+          });
+        }
         return JSON.stringify(out);
       })()`;
       const resEval = (await tabCdp.send('Runtime.evaluate', {
@@ -393,7 +444,7 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
         returnByValue: true,
       })) as { result?: { value?: string } };
       const raw = resEval?.result?.value || '[]';
-      const list = JSON.parse(raw) as string[];
+      const list = [...JSON.parse(raw) as string[], ...networkResources];
       // 相对地址转绝对，去重
       const seen = new Set<string>();
       resources = [];
@@ -406,7 +457,10 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
       if (resources.length > 0) console.log('[crawler] 发现页面资源:', resources.length, '个');
     } catch { /* 忽略 */ }
 
-    return { html: lastHtml, resources };
+    const finalUrlResult = (await tabCdp.send('Runtime.evaluate', {
+      expression: 'location.href', returnByValue: true,
+    })) as { result?: { value?: string } };
+    return { html: lastHtml, resources, finalUrl: finalUrlResult?.result?.value || url };
   } finally {
     try { tabCdp?.close(); } catch { /* 忽略 */ }
     try { browserCdp?.close(); } catch { /* 忽略 */ }
@@ -421,7 +475,8 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
  * 先试普通 fetch（快）；正文过短（SPA 空壳）时自动改用 Chrome 渲染后再取。
  */
 export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
-  const { url, cookie, timeoutMs = DEFAULT_TIMEOUT_MS } = opts;
+  const { url, timeoutMs = DEFAULT_TIMEOUT_MS } = opts;
+  const cookie = normalizeCookie(opts.cookie);
 
   let parsed: URL;
   try {
@@ -435,9 +490,13 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
   if (isPrivateHost(parsed.hostname)) {
     throw new Error('不允许抓取内网地址');
   }
+  if (/(^|\.)layfcdn\.com$/i.test(parsed.hostname) && !hasSidCookie(cookie)) {
+    throw new Error('该课程平台需要包含 sid 的完整 Cookie。请从已登录页面的 Network → Headers → Request Headers → Cookie 复制，Cookie 会保存在本机供下次使用。');
+  }
 
   // ── 第一步：普通 fetch ──
   let html = '';
+  let finalUrl = url;
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.min(timeoutMs, 20_000));
@@ -450,6 +509,7 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
       };
       if (cookie && cookie.trim()) headers.Cookie = cookie.trim();
       const res = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
+      finalUrl = res.url || url;
       if (res.ok) {
         const ct = res.headers.get('content-type') || '';
         if (/text\/html|application\/xhtml|text\/plain/i.test(ct)) {
@@ -463,6 +523,10 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
     /* fetch 失败，继续用 Chrome 渲染 */
   }
 
+  if (html && looksLikeLoginPage(finalUrl, html)) {
+    throw new Error('目标页面跳转到了登录页。Cookie 可能已过期，请重新复制包含 sid 的完整 Cookie；本次不会把登录页入库。');
+  }
+
   let text = html ? extractMainText(html) : '';
   let rendered = false;
   let resources: string[] = [];
@@ -473,6 +537,7 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
       const renderedResult = await renderWithChrome(url, cookie, timeoutMs);
       // 资源（iframe/PDF）始终要拿，与 HTML 大小无关
       resources = renderedResult.resources;
+      finalUrl = renderedResult.finalUrl;
       if (renderedResult.html.length > 0) {
         html = renderedResult.html;
         text = extractMainText(html);
@@ -489,9 +554,14 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
     try {
       const renderedResult = await renderWithChrome(url, cookie, timeoutMs);
       resources = renderedResult.resources;
+      finalUrl = renderedResult.finalUrl;
     } catch {
       /* 资源发现失败不影响主流程 */
     }
+  }
+
+  if (html && looksLikeLoginPage(finalUrl, html)) {
+    throw new Error('目标页面跳转到了登录页。Cookie 可能已过期，请重新复制包含 sid 的完整 Cookie；本次不会把登录页入库。');
   }
 
   if (html.length > MAX_HTML_BYTES) {
@@ -505,5 +575,6 @@ export async function crawlPage(opts: CrawlOptions): Promise<CrawlResult> {
     htmlLength: html.length,
     rendered,
     resources,
+    finalUrl,
   };
 }

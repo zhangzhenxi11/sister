@@ -19,6 +19,8 @@ dist-ssr
 
 # 用户运行时数据（JSON 存储）
 data/*.json
+data/*.tmp
+data/backups/
 !data/.gitkeep
 
 # 知识库 SQLite（运行期数据，可由 docs/L4 种子重建；含 WAL/SHM 临时文件）
