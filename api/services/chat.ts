@@ -145,8 +145,20 @@ export interface AgentReplyOptions {
    * 脱离内核谈技巧 = 教会小男孩更熟练地讨好。
    */
   selfContext?: string;
-  /** 用户自己的说话风格摘要（P0-4）：让回复"像我"而非像通用顾问 */
+  /**
+   * 用户自己的说话风格摘要（P0-4）。
+   *
+   * ⚠️ 只用于「使用者本人发出去的话」（e.g. 可直接发送的话术候选），
+   * 不得用于决定导师回复的腔调——导师风格严格归导师，不与其混缠。
+   */
   styleContext?: string;
+  /**
+   * 人格（知识人格）的思想素材：名称 + 描述 + 规则 + 命中的知识节点。
+   *
+   * ⚠️ 只作为「判断思路 / 知识来源」注入，不改变导师的说话风格
+   * （导师风格严格归导师，见本节分层规则）。
+   */
+  personaContext?: string;
   /** 本轮图片对应的文本描述（P3-4 多模态检索用；不传时若有 image 会尝试自动识图提取） */
   imageQuery?: string;
 }
@@ -178,18 +190,27 @@ export async function generateAgentReply(opts: AgentReplyOptions): Promise<strin
   let system = systemPrompt || DEFAULT_SYSTEM_PROMPT;
 
   /**
-   * 注入顺序（P0-4，重要）：
-   *   1. selfContext  —— 我是谁、我的价值排序（内核优先）
-   *   2. styleContext —— 我怎么说话（让回复像我）
-   *   3. personContext—— 对方是谁
+   * 分层规则（重要）：
    *
-   * 先确立"我"，再谈"对方"：主命题要求建议不能脱离内核。
+   *   ① 导师（上层锚定）：思路、视角、语气、措辞 → 全部归导师，严格遵循，不与用户风格混缠。
+   *   ② selfContext（使用者自我档案）：只取「价值排序 / 底线」；不提供说话风格。
+   *   ③ styleContext（使用者说话风格）：只用于「使用者本人可发出去的话术候选」，
+   *      不用于决定导师的腔调。
+   *   ④ personContext：对话对象画像。
+   *
+   * 导师是完整的外部参谋：它怎么想、怎么说，都属于它自己。
    */
+  if (systemPrompt) {
+    system = systemPrompt + `\n\n# 边界声明（必须遵守）\n你的思路、视角、语气与措辞都属于导师本人，严格保持导师风格；不要模仿使用者的说话腔调。`;
+  }
+  if (opts.personaContext) {
+    system += `\n\n# 参考资料（人格：知识来源，仅作思路参考）\n${opts.personaContext}\n\n注意：以上是你的「知识来源／思路依据」。回答时以它为依据展开分析；但你的说话风格仍按你自己的导师风格（不模仿资料作者或使用者的口吻）。`;
+  }
   if (selfContext) {
     system += `\n\n# 关于「我」（使用者的自我档案）\n${selfContext}\n\n注意：以上是使用者本人的内核与价值排序。给建议时必须与之保持一致——若某条建议会违背其中「底线」项，则不要给出该建议。`;
   }
   if (styleContext) {
-    system += `\n\n# 「我」的说话风格\n${styleContext}\n\n当给出可直接发送的话术时，请使用上述风格（这是使用者本人的说话方式），而不是通用的礼貌腔调。`;
+    system += `\n\n# 「我」的说话风格（仅用于可直接发送的话术）\n${styleContext}\n\n此风格只用于生成「使用者本人要发出去的话术候选」（格式如：可以这样回）；不用于决定你（导师）回复的语气腔调。`;
   }
 
   // 人物画像作为背景，让回复贴合"跟谁聊"

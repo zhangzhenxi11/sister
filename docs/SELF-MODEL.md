@@ -18,7 +18,7 @@
 | 层        | 含义                                 | 产品能力                      | 数据载体                          |
 | -------- | ---------------------------------- | ------------------------- | ----------------------------- |
 | **了解自己** | 把"我"显性化：我怎么说话、我在意什么、我的价值排序         | 人设卡采集（贴聊天记录提取风格 + 手填价值体系） | `SelfProfile`                 |
-| **模仿自己** | AI 用**我的**口吻、**我的**价值观给出回复，而不是通用话术 | 回复生成时注入 Self 风格与价值约束      | `SelfStyleCard` + `SelfValue` |
+| **模仿自己** | AI 用**我的**价值观给出建议，并产出「我可以直接发」的话术（口吻像我） | 回复生成时注入 Self 价值约束；`SelfStyleCard` 仅用于话术候选 | `SelfStyleCard` + `SelfValue` |
 | **成长自己** | 每次互动沉淀为自我认知，价值观随反馈持续修正             | 复盘、价值冲突提示、成长轨迹            | `SelfGrowthLog`               |
 
 **核心判据**：`TA` 是变量，`我` 是常量。 一段关系会结束，但"我"会带到下一段关系里。  
@@ -65,7 +65,7 @@
 | S2 | `UserPreferences` 只有 `relationshipStatus / interests / aiStyle / theme`          | `api/data/store.ts:310`             | 是"配置"，不是"我这个人"                |
 | S3 | `Persona` 是**资料生成的知识分身**，与"用户自己"语义冲突                                             | `api/data/store.ts:100`             | 命名歧义，须明确区分                    |
 | S4 | `buildPersonContext` 只描述**对方**，从不描述**我**                                         | `api/routes/chat.ts:41`             | AI 不知道"我是谁"，只能给通用建议           |
-| S5 | 导师风格 `TUTOR_PROMPTS` 是**平台预设**（温柔/理性/幽默/直给）                                      | `api/routes/chat.ts:60`             | 我在用别人的嘴说话，不是我的嘴               |
+| S5 | ~~导师风格 `TUTOR_PROMPTS` 是平台预设~~ **已定稿口径**：导师是完整的外部参谋，思路/视角/语气/措辞**全部归导师**，不与使用者风格混缠（2026-12-26 用户确认；详见 §3.3） | `api/routes/chat.ts:124`           | 导师保持导师风格；用户风格只用于「用户本人发出去的话术候选」 |
 | S6 | 有语料提取能力的**原料**，但无**出口**：`analysis` 已识别 `dialog.turns` 并标注 `speaker='user'`，却全被丢弃 | `api/services/analysis/index.ts:22` | **用户语料天天在流进来，却没有沉淀回画像——最大浪费** |
 | S7 | 无价值体系结构（会什么/有什么/底线）                                                              | ——                                  | 无法用于约束生成                      |
 | S8 | `Person.messageCount` 统计的是"对话条数"，非"我在该关系的表现"                                     | `api/services/personTypes.ts`       | 无法回答"我在这段关系里表现如何"             |
@@ -202,23 +202,33 @@ buildPersonContext(person)          ← 只描述对方
   → generateAgentReply()
 ```
 
-目标链路：
+目标链路（**已落地**，见 `api/services/chat.ts: generateAgentReply`）：
 
 ```
-buildSelfContext(selfProfile)       ← 新增：我是谁、我怎么说话、我的价值排序
-  + buildPersonContext(person)      ← 保留：对方是谁
-  + TUTOR_PROMPTS[tutorId]          ← 降级为「策略视角」，不再是「人格」
+TUTOR_PROMPTS[tutorId]              ← ① 导师锚定：思路 / 视角 / 语气 / 措辞，全部归导师
+  + 边界声明（必须遵守）             ← ② 不得模仿使用者说话腔调
+  + selfContext（价值 / 底线）       ← ③ 使用者的内核与价值排序（硬约束）
+  + styleContext（说话风格）         ← ④ 仅用于「使用者本人要发出去的话术候选」
+  + personContext（对方画像）        ← ⑤ 对话对象是谁
   → generateAgentReply()
 ```
 
 关键规则：
 
-1. **风格优先级**：`SelfStyleCard` > `TUTOR_PROMPTS`。  
-   导师从"我扮演谁"变为"我用什么视角分析"，说话的口吻始终是**我自己的**。
-2. **价值约束**：`SelfValue` 中 `category='boundary'`（底线）的条目，  
+1. **导师是完整的外部参谋（2026-12-26 用户定稿）**：
+   - **思想 / 视角 / 策略** → 导师的
+   - **说话风格 / 腔调** → **也严格是导师的**，不与使用者风格混缠
+   - 使用者风格（`SelfStyleCard`）**只用于「使用者本人发出去的话术候选」**
+     （如「可以这样回」），不得用于决定导师回复的腔调
+   - ⚠️ 旧口径「风格优先级 `SelfStyleCard` > `TUTOR_PROMPTS`、口吻始终是我自己的」**已废弃**
+2. **价值约束**：`SelfValue` 中 `category='boundary'`（底线）的条目，
    在生成话术时必须作为**硬约束**——不得生成违背底线的建议。
-3. **冷启动**：`SelfProfile` 为空时，产品必须**主动引导采集**（见 §4），  
+3. **冷启动**：`SelfProfile` 为空时，产品必须**主动引导采集**（见 §4），
    而不是默默退化成通用建议。这是当前最大的体验断层。
+
+> **导师与 Self 不矛盾**：Self 中心化说的是"数据重心在「我」"（成长、语料、价值体系跨关系累积），
+> 不等于"导师要变成我"。导师是外来的参谋——它的思路和口吻归它自己，用户借它的思路成长，
+> 最终沉淀到 `Self` 里。
 
 ### 3.4 道-术投射：L4/L3 是 L1/L2 的根据
 
@@ -282,7 +292,7 @@ L1 技巧（术）  ── 我这句话具体怎么说
 4 IOI/IOD 识别
 5 策略决策   ← 【注入 L4 校验】先问：这个策略是我选的，还是我的焦虑选的？
 6 九术匹配   ← 【注入 L3 视角】每个匹配附"为什么"的认知解释
-7 话术生成   ← 【注入 L4 + SelfStyleCard】必须符合内核，且像我说的话
+7 话术生成   ← 【注入 L4 + SelfStyleCard】必须符合内核；话术候选的口吻用 SelfStyleCard（导师旁白仍是导师风格）
 8 内核校验   ← 新增（SelfStateCheck）
                校验：这句回复若发出，是在维护我的定义权，还是在乞求确认？
 ```
@@ -324,7 +334,7 @@ const NEUTRAL_SELF_BASELINE: Partial<SelfProfile> = {
     { category: 'boundary', content: '不违背自己的意愿去讨好', weight: 1.0 },
     { category: 'ideal',    content: '想成为一个稳定、有分寸的人', weight: 1.0 },
   ],
-  styleCard: null,   // 无风格卡 → 用中性口吻
+  styleCard: null,   // 无风格卡 → 话术候选不套用户口吻（导师风格不受影响）
 };
 ```
 

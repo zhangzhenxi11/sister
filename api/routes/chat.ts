@@ -121,7 +121,13 @@ function buildSelfContext(profile: SelfProfile): string {
   return parts.join('\n');
 }
 
-/** 情感导师（回复风格）预设 */
+/**
+ * 情感导师预设。
+ *
+ * 导师是一个完整的外部参谋：思路、视角、语气、措辞都归导师本人。
+ * 说话风格严格遵循导师设定，**不掺入使用者的个人风格**（styleContext 只用于
+ * 「使用者本人要发出去的话术候选」，见 services/chat.ts 的注入分层）。
+ */
 const TUTOR_PROMPTS: Record<string, { name: string; prompt: string }> = {
   gentle: {
     name: '温柔倾听',
@@ -141,10 +147,33 @@ const TUTOR_PROMPTS: Record<string, { name: string; prompt: string }> = {
   },
 };
 
-/** 按导师 ID 取系统提示词；未指定或无效时返回 undefined（走默认） */
+/** 按导师 ID 取系统提示词；未指定或无效时返回 undefined（走默认系统提示） */
 function resolveTutorPrompt(tutorId: unknown): string | undefined {
   if (typeof tutorId !== 'string') return undefined;
   return TUTOR_PROMPTS[tutorId]?.prompt;
+}
+
+/**
+ * 把人格转成「思路素材」文本（供 generateAgentReply 的 personaContext）。
+ *
+ * 只提供：名称 / 描述 / 规则 / 知识节点（前几条）。
+ * 不提供 systemPrompt（那是旧式"角色扮演"用的，会把导师风格冲掉——与
+ *   「导师风格严格归导师」的边界冲突）。
+ */
+function buildPersonaContext(persona: { name?: string; description?: string; rules?: Array<{ name?: string; action?: string }>; knowledgeGraph?: Array<{ content?: string }> }): string {
+  const parts: string[] = [];
+  if (persona.name) parts.push(`人格名称：${persona.name}`);
+  if (persona.description) parts.push(`人格描述：${persona.description}`);
+  const rules = (persona.rules || [])
+    .map(r => [r.name, r.action].filter(Boolean).join('：'))
+    .filter(Boolean);
+  if (rules.length > 0) parts.push(`人格规则：${rules.join('；')}`);
+  const nodes = (persona.knowledgeGraph || [])
+    .map(k => (k.content || '').trim())
+    .filter(Boolean)
+    .slice(0, 6);
+  if (nodes.length > 0) parts.push(`知识节点：\n${nodes.map(n => `- ${n.slice(0, 300)}`).join('\n')}`);
+  return parts.join('\n');
 }
 
 /** 导师列表（前端渲染选择器用） */
@@ -437,7 +466,7 @@ router.patch('/agent/conversations/:id', async (req: Request, res: Response): Pr
  * 无图时直接用一条 step 表示"正在思考"，随后 done。
  */
 router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response): Promise<void> => {
-  const { personId, conversationId, message = '', image, images, useRag = false, extraThought } = req.body || {};
+  const { personId, conversationId, message = '', image, images, useRag = false, extraThought, personaId } = req.body || {};
   const text = String(message || '').trim();
 
   const imageList: string[] = [];
@@ -595,12 +624,17 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     const selfContext = buildSelfContext(self);
     const styleContext = buildStyleContext(self.styleCard);
 
+    // 人格：作为「思路/知识来源」注入（不改变导师的说话风格）
+    const persona = typeof personaId === 'string' && personaId ? getPersonaById(personaId) : undefined;
+    const personaContext = persona ? buildPersonaContext(persona) : undefined;
+
     const reply = await generateAgentReply({
       history,
       userMessage: text,
       personContext: person ? buildPersonContext(person) : undefined,
       selfContext: selfContext || undefined,
       styleContext: styleContext || undefined,
+      personaContext,
       systemPrompt: resolveTutorPrompt(req.body?.tutorId),
       useRag: Boolean(useRag),
     });
@@ -629,6 +663,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     send('done', {
       conversationId: convId,
       personId: person?.id,
+      personaName: persona?.name,
       title: updated?.title ?? conv.title,
       message: userMsg,
       reply,

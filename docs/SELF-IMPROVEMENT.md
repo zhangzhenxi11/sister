@@ -119,11 +119,13 @@
   `values`（重点 `category='boundary'`）拼成背景描述
 - `/agent/chat` 与 `/agent/chat/stream` 两处，在 `buildPersonContext` **之前**注入 self context
 - 同步改 `api/services/chat.ts` 的 `generateAgentReply` 签名，接收 `selfContext?: string`
-- **风格优先级规则**：`SelfStyleCard` 存在时，`TUTOR_PROMPTS` 降级为"分析视角"，
-  在 prompt 中明确"口吻用我自己的，导师只决定分析角度"
+- **风格归属规则（2026-12-26 定稿，替代旧口径）**：导师是完整的外部参谋——
+  **思路/视角/语气/措辞全部归导师**，严格保持导师风格，不与使用者风格混缠；
+  `SelfStyleCard` 只用于「使用者本人要发出去的话术候选」（如「可以这样回」），
+  不用于决定导师回复的腔调。旧口径"口吻用我自己的、导师只决定分析角度"已废弃。
 - **硬约束**：`boundary` 类价值写入 prompt 的禁止项
 
-**验收**：同一条输入，设置 Self 前后回复口吻明显不同，且不违反底线条目。
+**验收**：同一条输入，设置 Self 前后**话术候选**的口吻明显不同（更像我本人），且不违反底线条目；**导师的回复腔调保持不变**（导师风格归导师）。
 
 ---
 
