@@ -36,6 +36,7 @@ uploads/*
 
 # 备份与临时产物
 *.bak
+*.bak-*
 
 # 工作区内部数据
 # 注意写法：必须用 `.workbuddy/*` 而非 `.workbuddy/`。
