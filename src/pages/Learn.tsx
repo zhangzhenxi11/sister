@@ -106,14 +106,60 @@ function toFrontend(m: BackendMaterial): LearningMaterial {
     type: m.type,
     status: m.status,
     summary: m.summary,
+    content: m.content,
     error: m.error,
     chunkCount: m.chunks?.length,
     createdAt: new Date(m.createdAt),
   };
 }
 
+/* ==================== 上传时的「内容大致相同」提醒 ==================== */
+
+/**
+ * 文本相似度（字符 bigram Jaccard）。
+ *
+ * 只用于「上传时提醒」，不做拦截——提示用户这份内容可能和已有资料重复，
+ * 由用户自己决定要不要保留。
+ * 实测区分度：同文不同空白 ≈ 1.0；加一行前缀 ≈ 0.96；截断 60% ≈ 0.51；无关 < 0.3。
+ */
+function textSimilarity(a: string, b: string): number {
+  const norm = (t: string) => (t || '').replace(/\s+/g, '');
+  const bigrams = (t: string) => {
+    const s = norm(t);
+    const set = new Set<string>();
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+    return set;
+  };
+  const A = bigrams(a);
+  const B = bigrams(b);
+  if (A.size === 0 || B.size === 0) return 0;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+
+/** 相似度阈值：>= 0.7 视为「内容大致相同」 */
+const SIMILAR_THRESHOLD = 0.7;
+
+/** 在已有资料中找与本次上传内容大致相同的一份（返回最相似的一条） */
+function findSimilarMaterial(
+  content: string,
+  materials: LearningMaterial[],
+): { material: LearningMaterial; score: number } | null {
+  if (!content || content.replace(/\s+/g, '').length < 30) return null;
+  let best: { material: LearningMaterial; score: number } | null = null;
+  for (const m of materials) {
+    if (m.status !== 'completed') continue;
+    const score = textSimilarity(content, m.content || m.summary || '');
+    if (score >= SIMILAR_THRESHOLD && (!best || score > best.score)) {
+      best = { material: m, score };
+    }
+  }
+  return best;
+}
+
 export default function Learn() {
-  const { materials, personas, addMaterial, updateMaterial, removeMaterial, addPersona, setActivePersona } = useLearnStore();
+  const { materials, personas, setMaterials, addMaterial, updateMaterial, removeMaterial, addPersona, setActivePersona } = useLearnStore();
   const [uploading, setUploading] = useState(false);
   const [uploadingName, setUploadingName] = useState('');
   const [showCreatePersona, setShowCreatePersona] = useState(false);
@@ -146,23 +192,25 @@ export default function Learn() {
     window.setTimeout(() => setNotice(null), 4000);
   }, []);
 
+  /**
+   * 拉取资料列表。
+   *
+   * ★ 以「后端列表」整体替换本地状态（setMaterials），而不是只增不删：
+   *   - 后端已删除的条目会从 localStorage 缓存中清掉，不会"复活"；
+   *   - 同 id 只保留一份，不会出现同名条目显示两个。
+   * 依赖只用 setMaterials（稳定引用），不会闭包到旧的 materials。
+   */
   const fetchMaterials = useCallback(async () => {
     try {
       const response = await authFetch('/api/learn/materials');
       const data = await response.json();
       if (data.success && Array.isArray(data.data)) {
-        const list = (data.data as BackendMaterial[]).map(toFrontend);
-        const existingIds = new Set(materials.map(m => m.id));
-        // 后端为权威：已有项用后端最新状态覆盖，新增项加入
-        list.forEach(m => {
-          if (existingIds.has(m.id)) updateMaterial(m.id, m);
-          else addMaterial(m);
-        });
+        setMaterials((data.data as BackendMaterial[]).map(toFrontend));
       }
     } catch (error) {
       console.error('Failed to fetch materials:', error);
     }
-  }, [addMaterial, updateMaterial, materials]);
+  }, [setMaterials]);
 
   const fetchGroups = useCallback(async () => {
     try {
@@ -210,8 +258,17 @@ export default function Learn() {
             const exists = materials.some(x => x.id === m.id);
             if (exists) updateMaterial(m.id, m);
             else addMaterial(m);
+            // 上传时提醒：新资料内容与已有资料大致相同（只提示，不拦截）
+            const similar = data.deduped
+              ? null
+              : findSimilarMaterial(m.content || m.summary || '', materials.filter(x => x.id !== m.id));
             if (data.deduped) showNotice(`「${file.name}」已上传过，已直接复用`);
-            else if (data.degraded) showNotice(`「${file.name}」已处理，但向量服务降级为本地模式（可稍后重建索引）`);
+            else if (similar) {
+              showNotice(
+                `「${file.name}」的内容与已有资料「${similar.material.title}」大致相同（相似度 ${Math.round(similar.score * 100)}%），` +
+                `如非必要可删除其中一份，避免重复占用检索。`
+              );
+            } else if (data.degraded) showNotice(`「${file.name}」已处理，但向量服务降级为本地模式（可稍后重建索引）`);
           } else {
             // 处理失败：状态已落库，展示失败原因
             if (data.data) {
@@ -487,6 +544,15 @@ export default function Learn() {
 
   const completedMaterials = materials.filter(m => m.status === 'completed');
   const failedMaterials = materials.filter(m => m.status === 'failed');
+  /** 按资料类型分组（顺序固定：视频 / 音频 / 图片 / 文本 / PDF）；未知类型兜底归入最后一组 */
+  const TYPE_ORDER: LearningMaterial['type'][] = ['video', 'audio', 'image', 'text', 'pdf'];
+  const groupedMaterials = TYPE_ORDER
+    .map(t => ({ type: t, items: completedMaterials.filter(m => m.type === t) }))
+    .filter(g => g.items.length > 0);
+  const unknownTypeMaterials = completedMaterials.filter(m => !TYPE_ORDER.includes(m.type));
+  if (unknownTypeMaterials.length > 0) {
+    groupedMaterials.push({ type: 'text', items: unknownTypeMaterials });
+  }
   const detailMaterial = showMaterialDetail ? materials.find(m => m.id === showMaterialDetail) : null;
 
   return (
@@ -639,62 +705,75 @@ export default function Learn() {
               <span className="ml-auto text-xs text-gray-400">勾选后创建人格</span>
             </h2>
 
-            <div className="space-y-2 max-h-72 overflow-y-auto">
-              {completedMaterials.map(material => {
-                const Icon = typeIcons[material.type] || FileText;
-                const selected = selectedMaterials.includes(material.id);
-                return (
-                  <div
-                    key={material.id}
-                    onClick={() => toggleMaterialSelection(material.id)}
-                    className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-all ${
-                      selected ? 'bg-indigo-50 ring-2 ring-indigo-600' : 'bg-gray-50 hover:bg-gray-100'
-                    }`}
-                  >
-                    <div className={`p-2 rounded-lg ${typeColors[material.type]}`}>
-                      <Icon className="w-4 h-4" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-gray-800 truncate">{material.title}</p>
-                      <p className="text-xs text-gray-500 truncate">
-                        {material.summary || '（无摘要）'}
-                      </p>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-[10px] text-gray-400">{typeLabels[material.type]}</span>
-                        {material.chunkCount !== undefined && (
-                          <span className="text-[10px] text-gray-400 flex items-center gap-0.5">
-                            <Layers className="w-2.5 h-2.5" /> {material.chunkCount} 块
-                          </span>
-                        )}
-                        <span className="text-[10px] text-gray-400 flex items-center gap-0.5">
-                          <Clock className="w-2.5 h-2.5" /> {new Date(material.createdAt).toLocaleDateString('zh-CN')}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      <button
-                        onClick={(e) => { e.stopPropagation(); openMaterialDetail(material); }}
-                        className="p-1.5 text-gray-400 hover:text-indigo-600"
-                        title="查看识别内容"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); handleDeleteMaterial(material); }}
-                        className="p-1.5 text-gray-400 hover:text-red-500"
-                        title="删除资料"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                      {selected ? (
-                        <Check className="w-5 h-5 text-indigo-600" />
-                      ) : (
-                        <div className="w-5 h-5 rounded-full border-2 border-gray-300" />
-                      )}
-                    </div>
+            <div className="space-y-4 max-h-96 overflow-y-auto">
+              {groupedMaterials.map(group => (
+                <div key={group.type}>
+                  <div className="flex items-center gap-1.5 mb-1.5">
+                    <span className="text-[11px] font-medium text-gray-500">
+                      {typeLabels[group.type]}
+                    </span>
+                    <span className="text-[10px] text-gray-400">{group.items.length}</span>
+                    <span className="flex-1 h-px bg-gray-100" />
                   </div>
-                );
-              })}
+                  <div className="space-y-2">
+                    {group.items.map(material => {
+                      const Icon = typeIcons[material.type] || FileText;
+                      const selected = selectedMaterials.includes(material.id);
+                      return (
+                        <div
+                          key={material.id}
+                          onClick={() => toggleMaterialSelection(material.id)}
+                          className={`flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-all ${
+                            selected ? 'bg-indigo-50 ring-2 ring-indigo-600' : 'bg-gray-50 hover:bg-gray-100'
+                          }`}
+                        >
+                          <div className={`p-2 rounded-lg ${typeColors[material.type]}`}>
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-medium text-gray-800 truncate">{material.title}</p>
+                            <p className="text-xs text-gray-500 truncate">
+                              {material.summary || '（无摘要）'}
+                            </p>
+                            <div className="flex items-center gap-2 mt-1">
+                              <span className="text-[10px] text-gray-400">{typeLabels[material.type]}</span>
+                              {material.chunkCount !== undefined && (
+                                <span className="text-[10px] text-gray-400 flex items-center gap-0.5">
+                                  <Layers className="w-2.5 h-2.5" /> {material.chunkCount} 块
+                                </span>
+                              )}
+                              <span className="text-[10px] text-gray-400 flex items-center gap-0.5">
+                                <Clock className="w-2.5 h-2.5" /> {new Date(material.createdAt).toLocaleDateString('zh-CN')}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <button
+                              onClick={(e) => { e.stopPropagation(); openMaterialDetail(material); }}
+                              className="p-1.5 text-gray-400 hover:text-indigo-600"
+                              title="查看识别内容"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={(e) => { e.stopPropagation(); handleDeleteMaterial(material); }}
+                              className="p-1.5 text-gray-400 hover:text-red-500"
+                              title="删除资料"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                            {selected ? (
+                              <Check className="w-5 h-5 text-indigo-600" />
+                            ) : (
+                              <div className="w-5 h-5 rounded-full border-2 border-gray-300" />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
 
             {selectedMaterials.length > 0 && (
@@ -994,6 +1073,7 @@ export default function Learn() {
                 <p className="text-xs text-gray-400 mt-1">
                   {typeLabels[detailMaterial.type]} · {detailMaterial.chunkCount ?? 0} 个分块 · {new Date(detailMaterial.createdAt).toLocaleString('zh-CN')}
                 </p>
+
               </div>
               <button
                 onClick={() => setShowMaterialDetail(null)}

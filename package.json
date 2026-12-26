@@ -11,6 +11,7 @@
     "check": "tsc --noEmit",
     "test": "tsx --test api/tests/*.test.ts",
     "data:backup": "node scripts/backup-data.mjs",
+    "data:restore": "node scripts/restore-material.mjs",
     "data:claim": "node scripts/claim-legacy-data.mjs",
     "server:dev": "nodemon",
     "dev": "concurrently \"npm run client:dev\" \"npm run server:dev\"",

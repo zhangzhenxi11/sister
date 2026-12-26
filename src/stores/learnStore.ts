@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { authFetch } from '@/stores/authStore';
 
 export interface LearningMaterial {
   id: string;
@@ -8,6 +9,8 @@ export interface LearningMaterial {
   type: 'video' | 'audio' | 'image' | 'text' | 'pdf';
   status: 'pending' | 'processing' | 'completed' | 'failed';
   summary?: string;
+  /** 识别/提取出的正文（诊断「无用内容」用；不一定持久化到本地存储） */
+  content?: string;
   /** 失败原因（status === 'failed' 时有值） */
   error?: string;
   /** 语义分块数（已建立向量/chunk 索引） */
@@ -29,10 +32,14 @@ interface LearnState {
   personas: Persona[];
   activePersonaId: string | null;
   
+  /** 用后端列表整体替换本地（清理已被删除/已失效的本地缓存条目） */
+  setMaterials: (materials: LearningMaterial[]) => void;
   addMaterial: (material: LearningMaterial) => void;
   updateMaterial: (id: string, updates: Partial<LearningMaterial>) => void;
   removeMaterial: (id: string) => void;
   
+  /** 从后端拉取人格列表（以后端为准） */
+  loadPersonas: () => Promise<void>;
   addPersona: (persona: Persona) => void;
   updatePersona: (id: string, updates: Partial<Persona>) => void;
   removePersona: (id: string) => void;
@@ -46,9 +53,14 @@ export const useLearnStore = create<LearnState>()(
       personas: [],
       activePersonaId: null,
 
+      setMaterials: (materials) => set({ materials }),
+
       addMaterial: (material) =>
         set((state) => ({
-          materials: [...state.materials, material],
+          // 按 id 去重：同一条目重复加入时只保留一份（避免界面出现两个同名资料）
+          ...(state.materials.some((m) => m.id === material.id)
+            ? { materials: state.materials.map((m) => (m.id === material.id ? material : m)) }
+            : { materials: [...state.materials, material] }),
         })),
 
       updateMaterial: (id, updates) =>
@@ -62,6 +74,27 @@ export const useLearnStore = create<LearnState>()(
         set((state) => ({
           materials: state.materials.filter((m) => m.id !== id),
         })),
+
+      loadPersonas: async () => {
+        try {
+          const res = await authFetch('/api/learn/personas');
+          const data = await res.json();
+          if (data?.success && Array.isArray(data.data)) {
+            set({
+              personas: (data.data as Array<Record<string, unknown>>).map(p => ({
+                id: String(p.id ?? ''),
+                name: String(p.name ?? 'AI人格'),
+                description: String(p.description ?? ''),
+                style: String(p.style ?? 'custom'),
+                isActive: Boolean(p.isActive),
+                materialIds: Array.isArray(p.materialIds) ? (p.materialIds as string[]) : [],
+              })),
+            });
+          }
+        } catch (e) {
+          console.error('loadPersonas failed', e);
+        }
+      },
 
       addPersona: (persona) =>
         set((state) => ({
