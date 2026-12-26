@@ -50,13 +50,28 @@ export const useAuthStore = create<AuthState>()(
   )
 );
 
-/** 带 Bearer 头 + LLM 覆盖头的 fetch：登录态与自定义大模型凭据自动携带 */
+const ANONYMOUS_ID_KEY = 'guanlan-anonymous-id';
+
+/** 每个浏览器独立的匿名身份；登录后优先使用账号 token。 */
+function getAnonymousId(): string {
+  const existing = localStorage.getItem(ANONYMOUS_ID_KEY);
+  if (existing && /^[a-zA-Z0-9_-]{16,80}$/.test(existing)) return existing;
+  // randomUUID 在非 HTTPS 局域网调试时可能不可用，退回 getRandomValues。
+  const id = typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  localStorage.setItem(ANONYMOUS_ID_KEY, id);
+  return id;
+}
+/** 带访问身份 + LLM 覆盖头的 fetch：登录态与自定义大模型凭据自动携带 */
 export async function authFetch(url: string, options: RequestInit = {}): Promise<Response> {
   const token = useAuthStore.getState().token;
   const { apiKey, llmBaseUrl, llmModel } = useSettingsStore.getState();
   const headers = new Headers(options.headers);
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  } else {
+    headers.set('x-anonymous-id', getAnonymousId());
   }
   // 设置页配置的大模型凭据：仅当填写 Key 时启用覆盖（BaseURL/模型可选，缺省用服务端默认）
   if (apiKey) {

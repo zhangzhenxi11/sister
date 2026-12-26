@@ -404,7 +404,7 @@ async function renderWithChrome(url: string, cookie: string | undefined, timeout
         for (const f of document.querySelectorAll('iframe')) {
           try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) { /* 跨域 */ }
         }
-        const mediaExt = /\.(?:pdf|png|jpe?g|gif|webp|bmp|mp3|wav|m4a|aac|ogg|flac|mp4|mov|webm|mkv|avi|m3u8|flv)(?:$|[?#])/i;
+        const mediaExt = /\\.(?:pdf|png|jpe?g|gif|webp|bmp|mp3|wav|m4a|aac|ogg|flac|mp4|mov|webm|mkv|avi|m3u8|flv)(?:$|[?#])/i;
         for (const doc of docs) {
           const push = (u) => {
             if (!u || /^(?:data|blob|javascript):/i.test(u)) return;

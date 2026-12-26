@@ -38,7 +38,7 @@ export function sendCode(phone: string): SendCodeResult {
 
   const provider = process.env.SMS_PROVIDER || 'mock';
   if (provider === 'mock') {
-    console.log(`[sms-mock] 验证码 ${phone} -> ${code}（5 分钟内有效）`);
+    console.log(`[sms-mock] 验证码 ${phone.length >= 7 ? `${phone.slice(0, 3)}****${phone.slice(-4)}` : '***'} -> ${code}（5 分钟内有效）`);
     return { ttlSec: CODE_TTL_MS / 1000, resent: Boolean(existing), devCode: code };
   }
 

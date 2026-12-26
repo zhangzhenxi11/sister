@@ -90,7 +90,7 @@ app.get('/api/usage', optionalAuth, (req: Request, res: Response): void => {
 // 自我档案（Self）：以"我"为中心，全部需要登录
 app.use('/api/self', selfRoutes)
 // 开发者专用（需 x-dev-key 请求头；DEV_KEY 未配置时整组禁用）
-app.use('/api/dev', devRoutes)
+app.use('/api/dev', optionalAuth, devRoutes)
 
 /**
  * 生产模式：Express 直接托管前端构建产物（单容器部署形态）。

@@ -78,3 +78,24 @@ harmonyos-shell/      鸿蒙 ArkTS WebView 壳 starter（备用路线）
 
 - 原生壳路线（Capacitor）工程仍在 `android/`、`ios/`，需要时可用 `npm run cap:sync` 恢复维护；
 - 多用户生产化待办：PostgreSQL 替换 JSON 文件、对象存储替换本地 uploads、真实短信服务商。
+
+## 数据安全与回归测试（第一期）
+
+```bash
+npm test                    # 规则、JSON 存储与跨用户/匿名访问隔离测试
+npm run data:backup         # 发布前手动备份 data/*.json
+```
+
+- 登录数据按用户 ID 隔离；免登录数据按浏览器持久化的随机匿名 ID 隔离。
+- 旧版缺少 `userId` 或归属公共 `anonymous` 的记录默认不再公开，避免历史数据被其他匿名浏览器读取。
+- 如需保留旧数据，先 dry-run 查看待迁移数量，再明确认领给一个账号：
+
+```bash
+npm run data:claim -- --owner "<用户UUID>"
+npm run data:claim -- --owner "<用户UUID>" --apply
+```
+
+认领脚本会自动备份原文件。资料认领后需在「多模态学习」页执行一次重建索引，使向量记录也带有归属信息。
+
+- JSON 保存采用临时文件原子替换；每次写入保留上一版 `.bak`，并在 `data/backups/` 保留每日快照。
+- 每日快照默认保留 7 天，可通过 `DATA_BACKUP_RETENTION_DAYS` 调整。

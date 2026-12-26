@@ -19,6 +19,8 @@ dist-ssr
 
 # 用户运行时数据（JSON 存储）
 data/*.json
+data/*.tmp
+data/backups/
 !data/.gitkeep
 
 # 用户上传文件

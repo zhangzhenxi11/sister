@@ -24,6 +24,9 @@ const AUTH_MODE = process.env.AUTH_MODE || 'sms';
 const GROUP_PASSCODE = process.env.GROUP_PASSCODE || '';
 /** 开发者一键登录总开关（生产/发布环境应显式关闭） */
 const DEV_LOGIN_ENABLED = process.env.ALLOW_DEV_LOGIN === 'true';
+function maskPhone(phone: string): string {
+  return phone.length >= 7 ? `****${phone.slice(-4)}` : '***';
+}
 
 function sanitizeUser(user: User) {
   return {
@@ -161,7 +164,7 @@ router.post('/verify', (req: Request, res: Response): void => {
   }
 
   const token = signToken(user.id, user.phone);
-  console.log(`[auth] ${isNewUser ? '注册' : '登录'}: ${user.phone}`);
+  console.log(`[auth] ${isNewUser ? '注册' : '登录'}: ${maskPhone(user.phone)}`);
 
   res.json({
     success: true,
@@ -200,7 +203,7 @@ router.post('/dev-login', (req: Request, res: Response): void => {
     touchUserLogin(user.id);
   }
   const token = signToken(user.id, user.phone);
-  console.log(`[auth] 开发者一键登录: ${user.phone}`);
+  console.log(`[auth] 开发者一键登录: ${maskPhone(user.phone)}`);
   res.json({ success: true, data: { token, isNewUser, user: sanitizeUser(user) } });
 });
 
@@ -255,3 +258,4 @@ router.post('/logout', (req: Request, res: Response): void => {
 });
 
 export default router;
+
