@@ -11,6 +11,7 @@ import { addVectors, deleteVectorsByMaterial, isEmbeddingDegraded } from '../ser
 import { chunkText } from '../services/chunking.js';
 import { getMaterials, addMaterial, saveMaterials, loadMaterials, type Material } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
+import { trialGuard } from '../services/usage.js';
 import { generateQuiz, gradeQuiz, applyQuizWeights, sanitizeAnswers, type QuizQuestion } from '../services/quiz.js';
 import { detectConflicts } from '../services/conflicts.js';
 
@@ -163,6 +164,7 @@ async function indexMaterial(material: Material): Promise<void> {
 router.post(
   '/upload',
   upload.single('file'),
+  trialGuard(),
   async (req: Request, res: Response): Promise<void> => {
     try {
       if (!req.file) {
@@ -243,7 +245,7 @@ router.post(
 );
 
 /** 对失败或已完成的资料重新处理（重试 / 重建分块索引） */
-router.post('/materials/:id/reprocess', async (req: Request, res: Response): Promise<void> => {
+router.post('/materials/:id/reprocess', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   const material = getMaterials().find(m => m.id === req.params.id);
   if (!material) {
     res.status(404).json({ success: false, error: 'Material not found' });
@@ -285,7 +287,7 @@ router.post('/materials/:id/reprocess', async (req: Request, res: Response): Pro
  * 答案不直接信任前端：这里把「题目 + 正确选项下标」一起返回，
  * 批改走 POST /quiz/grade 由服务端做（前端无法伪造分数去改权重）。
  */
-router.post('/materials/:id/quiz', async (req: Request, res: Response): Promise<void> => {
+router.post('/materials/:id/quiz', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   const material = getMaterials().find(m => m.id === req.params.id);
   if (!material) {
     res.status(404).json({ success: false, error: 'Material not found' });
@@ -463,7 +465,7 @@ router.get('/materials/:id', (req: Request, res: Response): void => {
  * body: { materialIds: string[] }
  * 返回 { conflicts: Conflict[] }；无冲突/无法判断时返回空数组。
  */
-router.post('/conflicts', async (req: Request, res: Response): Promise<void> => {
+router.post('/conflicts', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   const ids: unknown = req.body?.materialIds;
   if (!Array.isArray(ids) || ids.length < 2) {
     res.json({ success: true, data: { conflicts: [] } });

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Heart, MessageCircle, Sparkles, Moon, Sun, KeyRound, Eye, EyeOff, Check, RotateCcw, CloudUpload } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { useAuthStore, updateMe } from '@/stores/authStore';
+import { useAuthStore, updateMe, authFetch } from '@/stores/authStore';
+import { useEffect } from 'react';
 
 export default function Settings() {
   const { preferences, setPreferences, theme, setTheme, apiKey, llmBaseUrl, llmModel, setLlmConfig } = useSettingsStore();
@@ -13,6 +14,21 @@ export default function Settings() {
   const [modelInput, setModelInput] = useState(llmModel);
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
+  /** 试用期状态（第一天起 N 天内可用服务端默认 Key） */
+  const [trial, setTrial] = useState<{ enabled: boolean; expired: boolean; endsAt: string | null; days: number } | null>(null);
+
+  useEffect(() => {
+    if (!token) { setTrial(null); return; }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await authFetch('/api/usage');
+        const j = await res.json();
+        if (!cancelled && j?.success && j.data?.trial) setTrial(j.data.trial);
+      } catch { /* 忽略 */ }
+    })();
+    return () => { cancelled = true; };
+  }, [token]);
 
   /** 偏好变更：本地 + 登录时同步到账号（换设备免配置） */
   const syncPrefs = (patch: Record<string, unknown>) => {
@@ -100,6 +116,20 @@ export default function Settings() {
           <p className="text-[11px] text-gray-400 mb-3">
             填写后所有 AI 功能使用你的 Key；登录后会同步到账号，换设备免配置。留空则使用服务器默认配置。
           </p>
+
+          {trial?.enabled && !apiKey && (
+            trial.expired ? (
+              <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+                试用期已结束 —— 请在下方填写你自己的大模型 Key 后继续使用。
+              </p>
+            ) : (
+              <p className="text-[11px] text-indigo-600 bg-indigo-50 rounded-lg px-3 py-2 mb-3">
+                试用中：默认 Key 免费体验 {trial.days} 天（自首次登录起），
+                {trial.endsAt ? `还剩约 ${Math.max(0, Math.ceil((new Date(trial.endsAt).getTime() - Date.now()) / 3600000))} 小时` : ''}。
+                也可随时填写自己的 Key 不受限。
+              </p>
+            )
+          )}
           {token && user?.llmConfig?.hasKey && !apiKey && (
             <p className="flex items-center gap-1 text-[11px] text-emerald-600 bg-emerald-50 rounded-lg px-3 py-2 mb-3">
               <CloudUpload className="w-3.5 h-3.5" />

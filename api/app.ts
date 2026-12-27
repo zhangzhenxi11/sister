@@ -20,7 +20,7 @@ import reviewRoutes from './routes/review.js'
 import devRoutes from './routes/dev.js'
 import selfRoutes from './routes/self.js'
 import { optionalAuth } from './middleware/auth.js'
-import { usageOf } from './services/usage.js'
+import { usageOf, trialOf, trialDays } from './services/usage.js'
 import { withLlmOverride } from './services/llmContext.js'
 
 dotenv.config()
@@ -83,9 +83,16 @@ app.use('/api/chat', optionalAuth, chatRoutes)
 app.use('/api/analyze', optionalAuth, analyzeRoutes)
 app.use('/api/review', optionalAuth, reviewRoutes)
 
-/** 当前身份的 LLM 用量与配额（前端展示剩余次数） */
+/** 当前身份的 LLM 用量与配额（前端展示剩余次数）+ 试用期状态 */
 app.get('/api/usage', optionalAuth, (req: Request, res: Response): void => {
-  res.json({ success: true, data: usageOf(req) })
+  const t = trialOf(req);
+  res.json({
+    success: true,
+    data: {
+      ...usageOf(req),
+      trial: { enabled: t.enabled, expired: t.expired, endsAt: t.endsAt, days: trialDays() },
+    },
+  })
 })
 // 自我档案（Self）：以"我"为中心，全部需要登录
 app.use('/api/self', selfRoutes)

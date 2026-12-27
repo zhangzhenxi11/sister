@@ -8,6 +8,7 @@ import {
 import type { Persona } from '../data/store.js';
 import { getMaterials, getPersonas, addPersona, deletePersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
+import { trialGuard } from '../services/usage.js';
 import { distillPersonaMaterials } from '../services/personaDistill.js';
 
 const router = express.Router();
@@ -15,7 +16,7 @@ const router = express.Router();
 loadMaterials();
 loadPersonas();
 
-router.post('/persona', async (req: Request, res: Response): Promise<void> => {
+router.post('/persona', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   try {
     const { name, description, style, materialIds = [] } = req.body;
 
@@ -144,7 +145,7 @@ router.post('/persona', async (req: Request, res: Response): Promise<void> => {
  * 为什么单独开一条：分块全文抽取要逐块调 LLM（一本 10 万字书 ≈ 60 块 ≈ 1-3 分钟），
  * 同步请求看不到进度、不知道卡在哪；SSE 能实时看到「第几块/共几块」和最终耗时。
  */
-router.post('/persona/stream', async (req: Request, res: Response): Promise<void> => {
+router.post('/persona/stream', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   const { name, materialIds = [] } = req.body || {};
   const ids: string[] = Array.isArray(materialIds) ? materialIds.filter((x: unknown): x is string => typeof x === 'string') : [];
 
@@ -324,7 +325,7 @@ router.delete('/persona/:id', (req: Request, res: Response): void => {
  * - 用新资料摘要合并进 knowledgeGraph（同 sourceMaterialId 更新而非重复）
  * - 更新 updatedAt
  */
-router.post('/persona/:id/learn', (req: Request, res: Response): void => {
+router.post('/persona/:id/learn', trialGuard(), (req: Request, res: Response): void => {
   const persona = getPersonas().find(p => p.id === req.params.id);
   if (!persona) {
     res.status(404).json({ success: false, error: 'Persona not found' });
@@ -440,7 +441,7 @@ router.post('/persona/:id/feedback', (req: Request, res: Response): void => {
   res.json({ success: true });
 });
 
-router.post('/persona/:id/reflect', async (req: Request, res: Response): Promise<void> => {
+router.post('/persona/:id/reflect', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   const { id } = req.params;
 
   const personas = getPersonas();
@@ -461,7 +462,7 @@ router.post('/persona/:id/reflect', async (req: Request, res: Response): Promise
   }
 });
 
-router.post('/persona/:id/chat', async (req: Request, res: Response): Promise<void> => {
+router.post('/persona/:id/chat', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   try {
     const { id } = req.params;
     const { message, conversationHistory = [], useRag = true } = req.body;
