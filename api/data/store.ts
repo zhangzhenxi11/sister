@@ -325,6 +325,8 @@ export interface StoredMessage {
   content: string;
   /** 消息时间（ISO 字符串，便于 JSON 往返） */
   createdAt?: string;
+  /** 本轮回复所用的人格名（assistant 消息才有；用于历史回看时标注思路来源） */
+  personaName?: string;
 }
 
 export interface StoredConversation {

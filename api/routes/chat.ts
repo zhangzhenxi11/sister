@@ -670,6 +670,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
       role: 'assistant',
       content: reply,
       createdAt: new Date().toISOString(),
+      personaName: persona?.name,
     });
     if (person) await personRepo.touch(userId, person.id, 2);
 
