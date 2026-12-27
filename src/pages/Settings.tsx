@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Heart, MessageCircle, Sparkles, Moon, Sun, KeyRound, Eye, EyeOff, Check, RotateCcw, CloudUpload } from 'lucide-react';
+import { ArrowLeft, Heart, MessageCircle, Sparkles, Moon, Sun, KeyRound, Eye, EyeOff, Check, RotateCcw, CloudUpload, ShieldCheck } from 'lucide-react';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useAuthStore, updateMe, authFetch } from '@/stores/authStore';
 import { useEffect } from 'react';
@@ -15,16 +15,18 @@ export default function Settings() {
   const [showKey, setShowKey] = useState(false);
   const [saved, setSaved] = useState(false);
   /** 试用期状态（第一天起 N 天内可用服务端默认 Key） */
-  const [trial, setTrial] = useState<{ enabled: boolean; expired: boolean; endsAt: string | null; days: number } | null>(null);
+  const [trial, setTrial] = useState<{ enabled: boolean; expired: boolean; endsAt: string | null; days: number; defaultKeyReady?: boolean } | null>(null);
 
   useEffect(() => {
-    if (!token) { setTrial(null); return; }
+    // 试用期状态所有用户都要看（匿名也有 2 天体验），所以不依赖 token
     let cancelled = false;
     void (async () => {
       try {
         const res = await authFetch('/api/usage');
         const j = await res.json();
-        if (!cancelled && j?.success && j.data?.trial) setTrial(j.data.trial);
+        if (!cancelled && j?.success && j.data?.trial) {
+          setTrial({ ...j.data.trial, defaultKeyReady: j.data.defaultKeyReady });
+        }
       } catch { /* 忽略 */ }
     })();
     return () => { cancelled = true; };
@@ -114,10 +116,19 @@ export default function Settings() {
             <h2 className="font-semibold text-gray-800">大模型配置</h2>
           </div>
           <p className="text-[11px] text-gray-400 mb-3">
-            填写后所有 AI 功能使用你的 Key；登录后会同步到账号，换设备免配置。留空则使用服务器默认配置。
+            填写后所有 AI 功能使用你的 Key；登录后加密保存到账号（服务端只存密文、不回传原文），换设备免配置。留空则使用服务器默认配置。
+          </p>
+          <p className="flex items-center gap-1 text-[11px] text-gray-400 mb-3">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+            Key 仅用于调用模型，不会在页面、日志或接口中回显
           </p>
 
-          {trial?.enabled && !apiKey && (
+          {trial?.defaultKeyReady === false && (
+            <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
+              服务器默认 Key 未配置，请填写你自己的大模型 Key 后使用。
+            </p>
+          )}
+          {trial?.enabled && trial.defaultKeyReady !== false && !apiKey && (
             trial.expired ? (
               <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-3">
                 试用期已结束 —— 请在下方填写你自己的大模型 Key 后继续使用。
@@ -192,7 +203,7 @@ export default function Settings() {
           </div>
           {apiKey && (
             <p className="flex items-center gap-1 text-[11px] text-emerald-600 mt-2">
-              <Check className="w-3 h-3" /> 自定义 Key 生效中
+              <Check className="w-3 h-3" /> 自定义 Key 生效中（仅本次页面会话持有，刷新后需重新输入；登录后由服务端加密保存）
             </p>
           )}
         </div>

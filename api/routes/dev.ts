@@ -21,14 +21,43 @@ import { chunkText } from '../services/chunking.js';
 import { getMaterials, addMaterial, saveMaterials, type Material } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
 import { currentOwner, requireOwner } from '../services/ownership.js';
+import { saveLlmSecrets, describeSecrets, getLlmSecrets } from '../services/secretStore.js';
 
 const router = express.Router();
 
-/** 开发者鉴权：DEV_KEY 未配置则拒绝一切请求 */
+/**
+ * 开发者鉴权：DEV_KEY 未配置则拒绝一切请求。
+ * 另加一层限制：请求必须来自本机 / 内网（127.0.0.1、::1、局域网段），
+ * 即使 DEV_KEY 意外泄漏到公网，外网也拿不到开发者接口。
+ */
+function isPrivateAddress(ip: string): boolean {
+  if (!ip) return false;
+  const clean = ip.replace(/^::ffff:/, '');
+  return (
+    clean === '127.0.0.1' || clean === '::1' || clean === 'localhost' ||
+    /^10\./.test(clean) || /^192\.168\./.test(clean) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(clean)
+  );
+}
+
 function requireDevKey(req: Request, res: Response, next: NextFunction): void {
   const expected = process.env.DEV_KEY;
   if (!expected) {
     res.status(403).json({ success: false, error: '开发者接口未开启（未配置 DEV_KEY）' });
+    return;
+  }
+  // 本机/内网限制：公网请求一律拒绝（开发者接口只在本机或内网调试用）
+  // 优先用 socket 直连地址（最可信）；只有当直连方本身就是内网反代时，
+  // 才看 X-Forwarded-For，且取最右侧（由最近一跳反代写入的）那个地址。
+  const remote = (req.socket.remoteAddress || req.ip || '').replace(/^::ffff:/, '');
+  let client = remote;
+  if (isPrivateAddress(remote)) {
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (xff.length > 0) client = xff[xff.length - 1].replace(/^::ffff:/, '');
+  }
+  const fromPrivate = isPrivateAddress(client);
+  if (!fromPrivate) {
+    res.status(403).json({ success: false, error: '开发者接口仅限本机/内网访问' });
     return;
   }
   const given = req.headers['x-dev-key'];
@@ -51,8 +80,10 @@ function contentHash(text: string): string {
   return crypto.createHash('sha1').update(text).digest('hex');
 }
 
+// 鉴权分两段：全局只校验开发者凭证；
+// 归属用户（requireOwner）只挂在「必须落数据到某个用户名下」的业务接口上。
+// 配置类接口（/llm-config）只需要开发者凭证即可，方便本机/脚本调用。
 router.use(requireDevKey);
-router.use(requireOwner);
 
 /**
  * 抓取网页并入库。
@@ -261,7 +292,7 @@ async function downloadResources(
   return downloaded;
 }
 
-router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
+router.post('/crawl', requireOwner, async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = currentOwner(req);
     const { url, cookie, title } = req.body || {};
@@ -376,6 +407,90 @@ router.post('/crawl', async (req: Request, res: Response): Promise<void> => {
   } catch (error) {
     console.error('[dev/crawl] 失败:', errorMessage(error, String(error)));
     res.status(500).json({ success: false, error: errorMessage(error, '抓取失败') });
+  }
+});
+
+
+/* ------------------------------------------------------------------ */
+/* 默认大模型配置（加密存储）—— 仅开发者可写入，读取时永不返回 Key 原文               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * GET /api/dev/llm-config —— 查看默认大模型配置（脱敏）
+ * 返回：hasKey / keyMask（如 sk-…Ab12）/ baseUrl / model / keySource / keyEncrypted
+ * ⚠️ 永不返回完整 Key：即使调用者持有 DEV_KEY，也只看得到掩码。
+ */
+router.get('/llm-config', (_req: Request, res: Response): void => {
+  res.json({ success: true, data: describeSecrets() });
+});
+
+/**
+ * PUT /api/dev/llm-config —— 写入默认大模型配置（加密落盘到 data/secrets.json）
+ * body: { apiKey?, baseUrl?, model? }
+ *   - apiKey 传空串 = 清除存储的 Key；不传 = 保持不变
+ *   - baseUrl / model 传空串 = 清除；不传 = 保持不变
+ * 写入后当前进程立即生效（无需重启），后续请求默认使用新配置。
+ */
+router.put('/llm-config', (req: Request, res: Response): void => {
+  const body = (req.body || {}) as { apiKey?: unknown; baseUrl?: unknown; model?: unknown };
+  const asStr = (v: unknown) => (typeof v === 'string' ? v.trim() : undefined);
+  const patch: { apiKey?: string; baseUrl?: string; model?: string } = {};
+  if (body.apiKey !== undefined) patch.apiKey = asStr(body.apiKey) ?? '';
+  if (body.baseUrl !== undefined) patch.baseUrl = asStr(body.baseUrl) ?? '';
+  if (body.model !== undefined) patch.model = asStr(body.model) ?? '';
+
+  if (patch.apiKey !== undefined && patch.apiKey && !patch.apiKey.startsWith('sk-')) {
+    res.status(400).json({ success: false, error: 'API Key 格式不正确（应以 sk- 开头）' });
+    return;
+  }
+  if (patch.baseUrl !== undefined && patch.baseUrl && !/^https?:\/\//i.test(patch.baseUrl)) {
+    res.status(400).json({ success: false, error: 'Base URL 需以 http:// 或 https:// 开头' });
+    return;
+  }
+
+  const result = saveLlmSecrets(patch);
+  if (!result.ok) {
+    res.status(500).json({ success: false, error: result.error || '保存失败' });
+    return;
+  }
+  console.log(
+    `[dev/llm-config] 默认大模型配置已更新（${describeSecrets().model || '模型未设置'} / Key ${describeSecrets().keyMask || '无'}）`
+  );
+  res.json({ success: true, data: describeSecrets() });
+});
+
+/**
+ * POST /api/dev/llm-config/test —— 用当前默认配置向模型发一条最小请求验证连通性
+ * 只返回成功/失败原因，不回显 Key。
+ */
+router.post('/llm-config/test', async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const sec = getLlmSecrets();
+    const apiKey = sec.apiKey || process.env.OPENAI_API_KEY || '';
+    const baseURL = sec.baseUrl || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
+    const model = sec.model || process.env.OPENAI_MODEL || '';
+    if (!apiKey) { res.status(400).json({ success: false, error: '未配置默认大模型 Key' }); return; }
+    if (!model) { res.status(400).json({ success: false, error: '未配置默认模型名' }); return; }
+    const r = await fetch(`${baseURL.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        model,
+        max_tokens: 16,
+        messages: [{ role: 'user', content: 'ping' }],
+      }),
+    });
+    if (!r.ok) {
+      const text = await r.text().catch(() => '');
+      // 上游原报错可能回显 Key，统一脱敏后再返回
+      const safe = text.replace(/sk-[A-Za-z0-9_-]{6,}/g, 'sk-***').slice(0, 300);
+      res.status(502).json({ success: false, error: `模型服务返回 ${r.status}：${safe}` });
+      return;
+    }
+    const j = (await r.json().catch(() => ({}))) as { model?: string };
+    res.json({ success: true, data: { ok: true, model: j.model || model, baseUrl: baseURL } });
+  } catch (e) {
+    res.status(502).json({ success: false, error: errorMessage(e, '连通性测试失败') });
   }
 });
 

@@ -38,6 +38,9 @@ COPY chi_sim.traineddata eng.traineddata ./
 
 # 数据与上传目录（compose 中以 volume 挂载持久化）
 RUN mkdir -p /app/data /app/uploads
+# 敏感数据加密：密钥只从运行时 env 注入，不写进镜像；
+# data/secrets.json 中的默认 Key 以 AES-256-GCM 密文落盘。
+# 请在 compose 的 env_file（.env）里配置 DATA_ENCRYPTION_KEY。
 
 # 知识库自举 + 业务数据迁移：data/ 是 volume，镜像内的库文件会被空卷覆盖，
 # 因此在启动前依次执行（均幂等）：

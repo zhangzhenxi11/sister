@@ -23,7 +23,8 @@
     "dev:lan": "concurrently \"npm run client:dev:lan\" \"npm run server:dev\"",
     "cap:sync": "npm run build && npx cap sync",
     "cap:android": "npx cap open android",
-    "cap:ios": "npx cap open ios"
+    "cap:ios": "npx cap open ios",
+    "set:llm": "node scripts/set-llm-config.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",

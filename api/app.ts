@@ -22,10 +22,17 @@ import selfRoutes from './routes/self.js'
 import { optionalAuth } from './middleware/auth.js'
 import { usageOf, trialOf, trialDays } from './services/usage.js'
 import { withLlmOverride } from './services/llmContext.js'
+import { initSecrets } from './services/secretStore.js'
 
 dotenv.config()
 
+// 加载加密存储的默认大模型配置并回填环境变量（测试/脚本直接 import app 时也生效）
+initSecrets()
+
 const app: express.Application = express()
+
+// 反代（Caddy/Nginx）后需信任代理，req.ip 才能取到真实客户端地址（试用期按 IP 计、开发者接口限内网都依赖它）
+app.set('trust proxy', 1)
 
 app.use(cors())
 app.use(express.json({
@@ -91,6 +98,8 @@ app.get('/api/usage', optionalAuth, (req: Request, res: Response): void => {
     data: {
       ...usageOf(req),
       trial: { enabled: t.enabled, expired: t.expired, endsAt: t.endsAt, days: trialDays() },
+      // 是否配置了服务端默认 Key（只回布尔，绝不回 Key 原文）
+      defaultKeyReady: Boolean(process.env.OPENAI_API_KEY),
     },
   })
 })

@@ -74,6 +74,7 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
     headers.set('x-anonymous-id', getAnonymousId());
   }
   // 设置页配置的大模型凭据：仅当填写 Key 时启用覆盖（BaseURL/模型可选，缺省用服务端默认）
+  // 登录后 Key 走服务端账号级存储（加密），请求头只带本机临时输入的 Key
   if (apiKey) {
     headers.set('x-llm-key', apiKey);
     if (llmBaseUrl) headers.set('x-llm-base-url', llmBaseUrl);
@@ -116,7 +117,12 @@ export async function verifySmsCode(phone: string, code: string): Promise<{ toke
 
 /** 开发者一键登录（仅测试环境，生产返回 403） */
 export async function devLogin(): Promise<{ token: string; user: AuthUser; isNewUser: boolean }> {
-  const res = await fetch('/api/auth/dev-login', { method: 'POST' });
+  // 开发者登录需要开发者凭证（DEV_KEY）；放在请求头里，不落 localStorage 之外的任何地方
+  const devKey = localStorage.getItem('guanlan-dev-key') || '';
+  const res = await fetch('/api/auth/dev-login', {
+    method: 'POST',
+    headers: { 'x-dev-key': devKey },
+  });
   const json = await res.json();
   if (!json.success) {
     throw new Error(json.error || '开发者登录不可用');

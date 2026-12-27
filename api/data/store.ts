@@ -4,6 +4,7 @@ import type { AnalysisFeedback, AnalysisResult } from '../services/analysis/type
 import type { KnowledgeNode, PersonaRule, PersonaStats } from '../services/personaAgent.js';
 import { isRecord } from '../services/json.js';
 import { writeJsonAtomic } from './jsonFile.js';
+import { encryptSecret, decryptSecret } from '../services/crypto.js';
 
 const dataDir = path.join(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
@@ -384,7 +385,11 @@ export interface UserPreferences {
 }
 
 export interface UserLlmConfig {
-  /** 服务端存储的自定义大模型 Key（敏感：GET /me 只回掩码，不回原文） */
+  /**
+   * 服务端存储的自定义大模型 Key。
+   * 落盘形态是 AES-256-GCM 密文（`enc:v1:...`）；内存/读取时解密为明文使用。
+   * GET /me 只回掩码（hasKey/keyTail），**绝不回传原文**。
+   */
   apiKey?: string;
   baseUrl?: string;
   model?: string;
@@ -413,6 +418,12 @@ export function getUsers(): User[] {
             ...(u as unknown as User),
             createdAt: toDate(u.createdAt),
             lastLoginAt: toDate(u.lastLoginAt),
+            // 落盘的 apiKey 是密文，读进内存即解密（历史明文数据原样透传）
+            ...(() => {
+              const cfg = u.llmConfig as UserLlmConfig | undefined;
+              if (!cfg || typeof cfg.apiKey !== 'string' || !cfg.apiKey) return {};
+              return { llmConfig: { ...cfg, apiKey: decryptSecret(cfg.apiKey) } };
+            })(),
           }))
         : [];
     } catch (error) {
@@ -423,9 +434,17 @@ export function getUsers(): User[] {
   return usersCache;
 }
 
+/** 序列化时把内存中的明文 Key 加密；其余字段原样 */
+function serializeUsers(users: User[] | null): unknown[] {
+  return (users || []).map((u) => {
+    if (!u.llmConfig?.apiKey) return u;
+    return { ...u, llmConfig: { ...u.llmConfig, apiKey: encryptSecret(u.llmConfig.apiKey) } };
+  });
+}
+
 function saveUsers(): void {
   try {
-    writeJsonAtomic(usersFile, usersCache);
+    writeJsonAtomic(usersFile, serializeUsers(usersCache));
   } catch (error) {
     console.error('Failed to save users:', error);
   }

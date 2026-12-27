@@ -7,6 +7,7 @@
  * POST /api/auth/logout    前端弃用本地 token 即可（骨架无服务端会话）
  */
 import { Router, type Request, type Response } from 'express';
+import crypto from 'crypto';
 import { v4 as uuidv4 } from 'uuid';
 import { sendCode, verifyCode } from '../services/auth/sms.js';
 import { signToken } from '../services/auth/token.js';
@@ -184,6 +185,22 @@ router.post('/verify', (req: Request, res: Response): void => {
 router.post('/dev-login', (req: Request, res: Response): void => {
   if (!DEV_LOGIN_ENABLED || (process.env.SMS_PROVIDER || 'mock') !== 'mock' || AUTH_MODE === 'passcode') {
     res.status(403).json({ success: false, error: '开发者登录仅在测试环境可用' });
+    return;
+  }
+  // 即使测试环境开启，也必须持开发者凭证（DEV_KEY）——否则任何人可一键登录
+  const expected = process.env.DEV_KEY || '';
+  const given = req.headers['x-dev-key'];
+  if (!expected || typeof given !== 'string' || given.length !== expected.length) {
+    res.status(403).json({ success: false, error: '开发者登录需要开发者凭证' });
+    return;
+  }
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) {
+      res.status(403).json({ success: false, error: '开发者凭证不正确' });
+      return;
+    }
+  } catch {
+    res.status(403).json({ success: false, error: '开发者凭证不正确' });
     return;
   }
   const DEV_PHONE = '10000000000';

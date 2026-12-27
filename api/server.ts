@@ -5,6 +5,11 @@
 // ESM 的 import 会先于 app.ts 的 dotenv.config() 执行，导致 .env 注入太晚
 import 'dotenv/config';
 import app from './app.js';
+import { initSecrets, describeSecrets } from './services/secretStore.js';
+
+// 启动即加载「加密存储的默认大模型配置」（data/secrets.json）并回填环境变量：
+// 必须在 app 处理第一个请求之前完成，保证各调用点读取 process.env.OPENAI_* 时已是有效值。
+initSecrets();
 
 /**
  * start server with port
@@ -33,6 +38,16 @@ const HOST = process.env.HOST || '0.0.0.0';
   }
   if (process.env.ALLOW_DEV_LOGIN === 'true' && mode !== 'passcode') {
     console.warn('[release-check] ALLOW_DEV_LOGIN=true：公网发布请关闭（仅 mock 短信环境有效）');
+  }
+  // 默认大模型 Key：只报告「有没有 / 是否已加密」，绝不输出 Key 原文
+  const sec = describeSecrets();
+  if (sec.hasKey) {
+    console.log(`[release-check] 默认大模型：模型=${sec.model || '(未设置)'} Key=${sec.keyMask} 来源=${sec.keySource} 加密存储=${sec.keyEncrypted ? '是' : '否（.env 明文）'}`);
+    if (!process.env.DATA_ENCRYPTION_KEY) {
+      console.warn('[release-check] 未设置 DATA_ENCRYPTION_KEY：默认 Key 无法加密存储；请配置后通过 /api/dev/llm-config 写入');
+    }
+  } else {
+    console.warn('[release-check] 未配置默认大模型 Key：群友将无法使用 AI 功能（请通过 /api/dev/llm-config 写入）');
   }
 })();
 

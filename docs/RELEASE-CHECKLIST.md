@@ -11,12 +11,13 @@
 | 2 | `GROUP_PASSCODE` 已设置 | ✅ `guanlan2026` | 群友凭「口令 + 昵称」登录；可改 |
 | 3 | `AUTH_SECRET` 随机长串 | ✅ 已生成 | 登录态签名密钥（默认值会被启动自检告警） |
 | 4 | `ALLOW_DEV_LOGIN` 未开 | ✅ 未设置 | 公网不得开放一键登录 |
-| 5 | `DEV_KEY` 留空 | ✅ 已留空 | 留空 = `/api/dev/*`（爬虫）整组禁用 |
+| 5 | `DEV_KEY` 随机并保密 | ✅ 已生成 | 开发者接口 + 开发者登录需 `x-dev-key`，且只允许本机/内网访问；**不得写进前端或群公告** |
 | 6 | `SMS_PROVIDER` 非 mock | ✅ 不需设置 | passcode 模式已封掉 `/api/auth/sms/send` |
 | 7 | `DAILY_LLM_LIMIT` 已设 | ✅ 50 | 每账号每天用量上限，防刷 |
 | 8 | 服务绑定 `0.0.0.0` | ✅ 已改 | 沙箱要求：`app.listen(PORT, '0.0.0.0')` |
 | 9 | `data/` 干净实例 | ⚠️ 待确认 | 发布前把本地测试数据清掉（或用脚本） |
-| 10 | 默认大模型 Key | ⚠️ 待填 | 不填：群友需在「设置」里配自己的 Key；填：由你承担费用（配合 11 试用期） |
+| 10 | 默认大模型 Key | ✅ 已加密写入 | `data/secrets.json` 存 **AES-256-GCM 密文**；密钥 `DATA_ENCRYPTION_KEY` 只在 .env（不进 git）。写入方式：`npm run set:llm -- --key sk-... --base-url ... --model ...` |
+| 10b | `DATA_ENCRYPTION_KEY` | ✅ 已生成 | 必须与 `AUTH_SECRET` 不同；更换后已加密的 Key 无法解密，需重新写入并让用户重填 |
 | 11 | `TRIAL_DAYS=2` 试用期 | ✅ 已设 | 新用户自首次登录起 2 天内可用默认 Key；过期后要求自配 Key（403 提示） |
 
 ## 二、发布操作（WorkBuddy 沙箱）
@@ -28,6 +29,20 @@
 5. 首页应只有：我的人设 / 情感顾问 / 多模态学习 / 心情日记 / 偏好设置 / 个人中心
    （「规则实验室」在 passcode 模式下已隐藏）
 6. 首页底部应显示「内测说明」提示块
+
+## 二·五、Key 安全设计（2026-12-27）
+
+| 层 | 做法 |
+|---|---|
+| 落盘 | 默认 Key 写 `data/secrets.json`；用户自配 Key 写 `data/users.json`，**apiKey 字段都是 `enc:v1:...` 密文**（AES-256-GCM，随机 IV） |
+| 密钥 | `DATA_ENCRYPTION_KEY`（推荐）或 `AUTH_SECRET` 派生；只在运行时 env，不写进镜像/前端/仓库 |
+| 接口 | `GET/PUT /api/dev/llm-config` 仅开发者可用（`x-dev-key` + 本机/内网）；返回只有掩码 `sk-…H1vu`，**永不回完整 Key**；`/api/usage` 只回 `defaultKeyReady: true/false` |
+| 前端 | 用户输入的 Key 不进 localStorage（`apiKey` 从 persist 中剔除，旧版本残留启动时清掉）；页面只显示「Key 尾号 xxxx」 |
+| 日志/报错 | `redactSecrets()` 把错误消息里的 `sk-...`、`Bearer ...` 一律抹成 `sk-***`；启动自检只打印模型名 + 掩码 |
+| 开发者登录 | `/api/auth/dev-login` 需 `x-dev-key`（此前只靠开关）；开发者接口强制本机/内网 |
+
+> 说明：这是「静态加密 + 最小暴露」，能防 data 文件外泄/备份泄露/接口回显。
+> 服务器 root 与进程内存仍能读到解密后的 Key（进程必须用它调模型），这是所有服务端代理型产品的边界。
 
 ## 三、已修/本次完善
 

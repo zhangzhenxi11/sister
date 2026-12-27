@@ -5,15 +5,31 @@
  * 不用 any 也能安全读取错误信息，避免 any 掩盖真实错误类型。
  */
 
-/** 从未知错误中安全提取可展示的错误消息 */
+/**
+ * 敏感词脱敏：把错误信息里可能出现的 API Key / 令牌抹掉。
+ * 上游 SDK 或中转站偶尔会在报错里回显 Authorization 头，绝不能透传给前端/落日志。
+ */
+export function redactSecrets(input: string): string {
+  if (!input) return input;
+  return input
+    // OpenAI 风格 sk-... / sk-proj-...
+    .replace(/\bsk-[A-Za-z0-9_-]{10,}/g, 'sk-***')
+    // Bearer <token>
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{10,}/gi, 'Bearer ***')
+    // 常见 x-api-key / api_key 赋值
+    .replace(/(api[_-]?key\s*[=:]\s*)[^\s"',;]+/gi, '$1***')
+    .replace(/("?(?:apiKey|api_key|authorization|x-llm-key)"?\s*:\s*")[^"]+(")/gi, '$1***$2');
+}
+
+/** 从未知错误中安全提取可展示的错误消息（已脱敏敏感 Key） */
 export function errorMessage(error: unknown, fallback = '未知错误'): string {
+  let raw = '';
   if (error instanceof Error && error.message) {
-    return error.message;
+    raw = error.message;
+  } else if (typeof error === 'string' && error) {
+    raw = error;
   }
-  if (typeof error === 'string' && error) {
-    return error;
-  }
-  return fallback;
+  return raw ? redactSecrets(raw) : fallback;
 }
 
 /** 读取错误对象上的额外字段（如 code / status），避免使用 any */
