@@ -71,6 +71,8 @@ export interface PersonaStats {
     branches: number;
     leaves: number;
     durationMs: number;
+    /** 诊断：模型原始返回样本（空抽取时留存，最多 5 条） */
+    rawSamples?: string[];
   };
 }
 

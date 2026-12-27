@@ -68,6 +68,8 @@ export interface DistillResult {
     branches: number;
     leaves: number;
     durationMs: number;
+    /** 诊断：模型返回的原始样本（抽取为空时便于排查，最多 3 条） */
+    rawSamples?: string[];
   };
 }
 
@@ -83,7 +85,20 @@ function normalizePoints(raw: unknown): ExtractedPoint[] {
     if (found === undefined) break;
     value = found;
   }
-  const arr = Array.isArray(value) ? value : [];
+  // ★ 单个「点对象」的情况（如 {"point":"...","theme":"..."}）也要能识别
+  let arr: unknown[];
+  if (Array.isArray(value)) {
+    arr = value;
+  } else if (value && typeof value === 'object') {
+    const o = value as Record<string, unknown>;
+    const hasPointField = [o.point, o.text, o.content, o.idea, o.title, o['观点'], o['内容'], o['要点'], o['核心观点'], o['一句话']]
+      .some(v => typeof v === 'string' && v.trim());
+    arr = hasPointField ? [value] : [];
+  } else if (typeof value === 'string' && value.trim()) {
+    arr = [value];
+  } else {
+    arr = [];
+  }
   const out: ExtractedPoint[] = [];
   for (const item of arr) {
     if (typeof item === 'string') {
@@ -93,14 +108,16 @@ function normalizePoints(raw: unknown): ExtractedPoint[] {
     }
     if (item && typeof item === 'object') {
       const o = item as Record<string, unknown>;
-      // 字段名变体：point / text / content / idea / title
-      const cand = [o.point, o.text, o.content, o.idea, o.title];
+      // 字段名变体：英文（point/text/content/idea/title）+ 中文（观点/内容/要点/要点摘要/主题）
+      const cand = [o.point, o.text, o.content, o.idea, o.title, o['观点'], o['内容'], o['要点'], o['核心观点'], o['一句话']];
       const p = (cand.find(v => typeof v === 'string' && v.trim()) as string | undefined)?.trim() || '';
       if (!p) continue;
+      const pick = (v: unknown): string | undefined =>
+        typeof v === 'string' && v.trim() ? v.trim() : undefined;
       out.push({
         point: p,
-        theme: typeof o.theme === 'string' ? o.theme.trim() : (typeof o.category === 'string' ? o.category.trim() : undefined),
-        evidence: typeof o.evidence === 'string' ? o.evidence.trim() : undefined,
+        theme: pick(o.theme) ?? pick(o['主题']) ?? pick(o.category) ?? pick(o['类别']),
+        evidence: pick(o.evidence) ?? pick(o['原文']) ?? pick(o['原文佐证']) ?? pick(o['依据']),
       });
     }
   }
@@ -252,6 +269,15 @@ export async function distillPersonaMaterial(input: {
   /** 连续失败计数：LLM 不可用（无 key/断网）时早停，避免白跑 60 次 */
   let consecutiveFailures = 0;
   const MAX_CONSECUTIVE_FAILURES = 3;
+  /** 诊断：保存模型原始返回样本（最多 3 条），用于排查「0 观点」 */
+  const rawSamples: string[] = [];
+  const pushRawSample = (v: unknown) => {
+    if (rawSamples.length >= 3) return;
+    try {
+      const str = typeof v === 'string' ? v : JSON.stringify(v);
+      rawSamples.push((str || '').slice(0, 400));
+    } catch { /* ignore */ }
+  };
 
   // 小并发批量抽取
   for (let i = 0; i < target.length; i += concurrency) {
@@ -278,7 +304,10 @@ export async function distillPersonaMaterial(input: {
           // data 可能是 { points: [...] }，也可能直接是数组/外层包装 —— normalizePoints 都兼容
           const pts = normalizePoints(data?.points ?? data);
           if (pts.length === 0) {
-            console.warn(`[personaDistill] 块 #${chunk.index} 返回 JSON 但抽不到观点（keys: ${Object.keys(data || {}).join(',')}）`);
+            let rawDump = '';
+            try { rawDump = JSON.stringify(data).slice(0, 500); } catch { rawDump = String(data).slice(0, 500); }
+            console.warn(`[personaDistill] 块 #${chunk.index} 返回 JSON 但抽不到观点（keys: ${Object.keys(data || {}).join(',')}）raw: ${rawDump}`);
+            pushRawSample(data);
           }
           return { index: chunk.index, points: pts, failed: false };
         } catch (e) {
@@ -310,6 +339,7 @@ export async function distillPersonaMaterial(input: {
       branches: tree.branches,
       leaves: tree.leaves,
       durationMs: Date.now() - start,
+      ...(rawSamples.length > 0 ? { rawSamples } : {}),
     },
   };
 }
@@ -325,6 +355,7 @@ export async function distillPersonaMaterials(
   const nodes: KnowledgeNode[] = [];
   const roots: KnowledgeNode[] = [];
   const totals = { totalChunks: 0, processedChunks: 0, failedChunks: 0, points: 0, branches: 0, leaves: 0 };
+  const allRawSamples: string[] = [];
 
   for (let mi = 0; mi < materials.length; mi++) {
     const m = materials[mi];
@@ -341,12 +372,17 @@ export async function distillPersonaMaterials(
     totals.points += stats.points;
     totals.branches += stats.branches;
     totals.leaves += stats.leaves;
+    if (stats.rawSamples) allRawSamples.push(...stats.rawSamples);
   }
 
   return {
     nodes,
     roots,
-    stats: { ...totals, durationMs: Date.now() - start },
+    stats: {
+      ...totals,
+      durationMs: Date.now() - start,
+      ...(allRawSamples.length > 0 ? { rawSamples: allRawSamples.slice(0, 5) } : {}),
+    },
   };
 }
 
