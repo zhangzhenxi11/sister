@@ -24,7 +24,8 @@
     "cap:sync": "npm run build && npx cap sync",
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios",
-    "set:llm": "node scripts/set-llm-config.mjs"
+    "set:llm": "node scripts/set-llm-config.mjs",
+    "start": "tsx api/server.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",

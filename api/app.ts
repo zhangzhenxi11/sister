@@ -118,6 +118,11 @@ if (fs.existsSync(distDir)) {
   app.get(/^(?!\/(api|uploads)\/).*/, (_req: Request, res: Response) => {
     res.sendFile(path.join(distDir, 'index.html'));
   });
+} else {
+  // 没有构建产物时（例如只跑后端 / 沙箱首次启动）给出可读提示，而不是只回 API not found
+  app.get('/', (_req: Request, res: Response) => {
+    res.status(503).send('前端构建产物 dist/ 不存在：请先执行 npm run build，或用 npm run dev 启动前端开发服务。');
+  });
 }
 
 /**
