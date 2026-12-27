@@ -9,10 +9,26 @@ import { verifyToken, type TokenPayload } from '../services/auth/token.js';
 import { findUserById } from '../data/store.js';
 import { mergeLlmOverride } from '../services/llmContext.js';
 
-function extractToken(req: Request): string | null {
+/**
+ * 从请求里取用户 token。
+ *
+ * ⚠️ 沙箱/网关（WorkBuddy 发布）会给每个请求注入它自己的
+ *   `Authorization: Bearer sit_L...`
+ * 并覆盖掉客户端真实发的 Authorization —— 线上用 Authorization 传我们的 token 永远 401。
+ * 所以约定：**用户 token 统一走自定义头 `x-auth-token`**（网关原样透传）。
+ * 为兼容本地 curl / 其它部署，仍接受 Authorization（但过滤掉平台注入的 sit_ 开头 token）。
+ */
+export function extractToken(req: Request): string | null {
+  const custom = req.headers['x-auth-token'];
+  if (typeof custom === 'string' && custom.trim()) {
+    const v = custom.trim();
+    return v.startsWith('Bearer ') ? v.slice(7).trim() : v;
+  }
   const header = req.headers.authorization;
   if (header && header.startsWith('Bearer ')) {
-    return header.slice(7).trim();
+    const t = header.slice(7).trim();
+    // 平台网关注入的 token（sit_ 开头，形如 sit_L...）不是我们的，忽略
+    if (!t.startsWith('sit_')) return t;
   }
   return null;
 }

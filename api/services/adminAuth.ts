@@ -81,8 +81,17 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
     res.status(403).json({ success: false, error: '管理后台未开启（未配置 ADMIN_PASSCODE）' });
     return;
   }
-  const header = req.headers.authorization || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  // 与用户端一致：token 走自定义头 x-auth-token（网关注入的 Authorization 会覆盖掉它）
+  const custom = req.headers['x-auth-token'];
+  let token = '';
+  if (typeof custom === 'string' && custom.trim()) {
+    const v = custom.trim();
+    token = v.startsWith('Bearer ') ? v.slice(7).trim() : v;
+  } else {
+    const header = req.headers.authorization || '';
+    const t = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (t && !t.startsWith('sit_')) token = t;
+  }
   const payload = verifyAdminToken(token);
   if (!payload) {
     res.status(403).json({ success: false, error: '需要管理员登录' });

@@ -60,7 +60,8 @@ function clearToken(): void {
 async function adminFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const token = getToken();
   const headers = new Headers(init.headers);
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  // 与用户端一致：走 x-auth-token（沙箱网关会覆盖 Authorization）
+  if (token) headers.set('x-auth-token', `Bearer ${token}`);
   if (init.body) headers.set('Content-Type', 'application/json');
   return fetch(`/api/admin${path}`, { ...init, headers });
 }

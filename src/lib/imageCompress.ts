@@ -87,7 +87,8 @@ export async function uploadScreenshot(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/analyze/upload');
     if (token) {
-      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      // 走 x-auth-token（沙箱网关会覆盖 Authorization，见 authStore.authFetch 注释）
+      xhr.setRequestHeader('x-auth-token', `Bearer ${token}`);
     }
     if (onProgress) {
       xhr.upload.onprogress = e => {

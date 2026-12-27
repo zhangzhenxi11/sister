@@ -20,7 +20,7 @@ import reviewRoutes from './routes/review.js'
 import devRoutes from './routes/dev.js'
 import selfRoutes from './routes/self.js'
 import adminRoutes from './routes/admin.js'
-import { optionalAuth } from './middleware/auth.js'
+import { optionalAuth, extractToken } from './middleware/auth.js'
 import { verifyToken } from './services/auth/token.js'
 import { findUserById } from './data/store.js'
 import { usageOf, trialOf, trialDays } from './services/usage.js'
@@ -53,8 +53,7 @@ app.use('/api', (req: Request, res: Response, next: NextFunction): void => {
     next();
     return;
   }
-  const header = req.headers.authorization;
-  const token = header && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const token = extractToken(req);
   if (!token) {
     next();
     return;

@@ -69,7 +69,10 @@ export async function authFetch(url: string, options: RequestInit = {}): Promise
   const { apiKey, llmBaseUrl, llmModel } = useSettingsStore.getState();
   const headers = new Headers(options.headers);
   if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
+    // ⚠️ 不用 Authorization：发布沙箱的网关会给每个请求注入它自己的
+    //   Authorization（Bearer sit_...）并覆盖客户端值，导致线上鉴权永远 401。
+    // 改用自定义头 x-auth-token，网关原样透传。
+    headers.set('x-auth-token', `Bearer ${token}`);
   } else {
     headers.set('x-anonymous-id', getAnonymousId());
   }
