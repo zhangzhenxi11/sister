@@ -1,5 +1,6 @@
 import { default as OpenAI } from 'openai';
 import { getLlmOverride } from './llmContext.js';
+import { getModel } from './analysis/llm.js';
 import { errorMessage } from './errors.js';
 import { isRecord, pickArray, pickNumber, pickString } from './json.js';
 import { searchSimilar } from './vectorStore.js';
@@ -254,7 +255,7 @@ class PersonaAgent {
 
   private async think(context: ProcessingContext, contextInfo: string): Promise<ThoughtProcess> {
     const openai = getOpenAI();
-    const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const model = getModel();
 
     const thinkingPrompt = `
 你正在以"${this.persona.name}"的身份思考如何回复用户。
@@ -300,7 +301,7 @@ ${context.userMessage}
 
   private async execute(userMessage: string, thoughtProcess: ThoughtProcess, contextInfo: string): Promise<ExecutionResult> {
     const openai = getOpenAI();
-    const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const model = getModel();
 
     console.log('=== Execute Phase ===');
     console.log('contextInfo:', contextInfo ? contextInfo.slice(0, 200) : 'EMPTY');
@@ -409,7 +410,7 @@ ${rulesContent ? `\n# 人格规则（按优先级从高到低）\n${rulesContent
     }
 
     const openai = getOpenAI();
-    const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const model = getModel();
 
     const recentFeedback = this.feedbackHistory.slice(-10);
     
@@ -607,7 +608,7 @@ export async function generatePersonaFromMaterials(
   /** 可选：已蒸馏出的观点（来自 personaDistill）。有则用它生成画像（而不是只看 summary） */
   distilledPoints?: string[],
 ): Promise<Omit<Persona, 'id' | 'createdAt' | 'updatedAt'>> {
-  const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const model = getModel();
 
   // 画像来源：优先用蒸馏出的观点（覆盖全文）；没有才退回 summary（<=1000字）
   const contentSummary = distilledPoints && distilledPoints.length > 0

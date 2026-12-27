@@ -7,6 +7,7 @@ import ffmpeg from 'fluent-ffmpeg';
 import { default as OpenAI } from 'openai';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
 import { getLlmOverride } from './llmContext.js';
+import { getModel } from './analysis/llm.js';
 import { errorMessage } from './errors.js';
 import { normalizeText } from './chunking.js';
 
@@ -308,7 +309,7 @@ export async function analyzeImage(imageData: string, prompt: string): Promise<s
   try {
     const openai = getOpenAI();
     const response = await openai.chat.completions.create({
-      model: getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini',
+      model: getModel(),
       messages: [
         {
           role: 'user',
@@ -575,7 +576,7 @@ async function summarizeOnce(content: string, prompt: string): Promise<string> {
   const openai = getOpenAI();
 
   const response = await openai.chat.completions.create({
-    model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+    model: getModel(),
     messages: [
       {
         role: 'system',

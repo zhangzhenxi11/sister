@@ -3,6 +3,7 @@ import { searchSimilar, type SearchHit } from './vectorStore.js';
 import { getMaterials } from '../data/store.js';
 import { getLlmOverride } from './llmContext.js';
 import { analyzeImage } from './multimodal.js';
+import { getModel } from './analysis/llm.js';
 
 /**
  * 把检索命中格式化为带溯源的上下文片段。
@@ -269,10 +270,9 @@ export async function generateAgentReply(opts: AgentReplyOptions): Promise<strin
   return filterMoralContent(raw);
 }
 
-/** 当前模型名（与各服务保持一致） */
+/** 当前模型名（与各服务保持一致）——来源：设置页配置 → 环境变量；都缺则抛配置错误 */
 function getModelName(): string {
-  const override = getLlmOverride();
-  return override.model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  return getModel();
 }
 
 export async function generateResponse(
@@ -316,7 +316,7 @@ export async function generateResponse(
   ];
 
   const openai = getOpenAI();
-  const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const model = getModel();
 
   const response = await openai.chat.completions.create({
     model: model,
@@ -333,7 +333,7 @@ export async function generatePersonaDescription(
   materialContents: string[]
 ): Promise<string> {
   const openai = getOpenAI();
-  const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const model = getModel();
 
   const response = await openai.chat.completions.create({
     model: model,

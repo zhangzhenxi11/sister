@@ -29,8 +29,21 @@ function getOpenAI(): OpenAI {
   });
 }
 
+/**
+ * 当前生效的模型名。
+ *
+ * 来源顺序：设置页配置（请求头 x-llm-model → getLlmOverride().model）
+ *        → 服务端环境变量 OPENAI_MODEL。
+ * 两者都没配时**不再写死兜底模型**（硬编码 'gpt-4o-mini' 会掩盖「配置缺失」，
+ * 让请求打到用户服务里不存在的模型、只报一个看不懂的 404）——
+ * 直接抛出可读的配置错误，让上层把「去设置页配模型」这句话带给用户。
+ */
 export function getModel(): string {
-  return getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const model = getLlmOverride().model || process.env.OPENAI_MODEL;
+  if (!model) {
+    throw new Error('未配置 LLM 模型：请在「设置」页填写模型名，或设置环境变量 OPENAI_MODEL');
+  }
+  return model;
 }
 
 /**
