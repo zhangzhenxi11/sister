@@ -638,7 +638,9 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     const styleContext = buildStyleContext(self.styleCard);
 
     // 人格：作为「思路/知识来源」注入（不改变导师的说话风格）
-    const persona = typeof personaId === 'string' && personaId ? getPersonaById(personaId) : undefined;
+    // 人格按用户隔离：只能用「自己的」或历史共享人格（没有 userId）；别人的 personaId 查不到
+    const cand = typeof personaId === 'string' && personaId ? getPersonaById(personaId) : undefined;
+    const persona = cand && (cand.userId === userId || !cand.userId) ? cand : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     const reply = await generateAgentReply({
@@ -948,7 +950,8 @@ router.post('/chat', llmQuota(), async (req: Request, res: Response): Promise<vo
     let response: string;
 
     if (personaId) {
-      const persona = getPersonaById(personaId);
+      const cand = getPersonaById(personaId);
+      const persona = cand && (cand.userId === userId || !cand.userId) ? cand : undefined;
       if (persona) {
         try {
           const agent = createPersonaAgent(persona);

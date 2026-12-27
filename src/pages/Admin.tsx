@@ -33,7 +33,8 @@ interface AdminUser {
     conversations: number;
     analyses: number;
     reviews: number;
-    personasGlobal: number;
+    personas: number;
+    personasShared: number;
   };
   usage: { today: number; limit: number; total: number };
 }
@@ -293,6 +294,7 @@ export default function Admin() {
                   <Chip>累计 {u.usage.total}</Chip>
                   <Chip>资料 {u.counts.materials}</Chip>
                   <Chip>会话 {u.counts.conversations}</Chip>
+                  <Chip>人格 {u.counts.personas}</Chip>
                   <Chip>分析 {u.counts.analyses}</Chip>
                   <Chip>复盘 {u.counts.reviews}</Chip>
                 </div>

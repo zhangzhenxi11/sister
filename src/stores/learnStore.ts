@@ -125,6 +125,26 @@ export const useLearnStore = create<LearnState>()(
     }),
     {
       name: 'emotion-ai-learn',
+      // 人格与资料按用户隔离（服务端按 uid 过滤），不带 userId 的本地缓存会串账号：
+      // 只持久化「非用户隔离」的偏好类字段，personas/materials 每次进页从服务端拉。
+      partialize: (state) => ({
+        activePersonaId: state.activePersonaId,
+      }),
+      // 旧版本缓存里可能残留别人账号的 personas/materials：启动时清掉这两个字段
+      onRehydrateStorage: () => (state) => {
+        try {
+          const raw = localStorage.getItem('emotion-ai-learn');
+          if (raw) {
+            const obj = JSON.parse(raw) as { state?: Record<string, unknown> };
+            if (obj?.state) {
+              delete obj.state.personas;
+              delete obj.state.materials;
+              localStorage.setItem('emotion-ai-learn', JSON.stringify(obj));
+            }
+          }
+        } catch { /* 忽略 */ }
+        void state;
+      },
     }
   )
 );

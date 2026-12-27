@@ -41,9 +41,9 @@ function maskAccount(phone: string): string {
 function countsOf(uid: string) {
   return {
     materials: getMaterials().filter(m => m.userId === uid).length,
-    // ⚠️ 人格（personas.json）当前是全局共享库，没有 userId 字段：
-    //    不能按用户过滤，这里只给全站总数，不谎报成某个人的
-    personasGlobal: getPersonas().length,
+    personas: getPersonas().filter(p => p.userId === uid).length,
+    // 历史共享人格（没有 userId，所有人可见）单独统计，不计入个人名下
+    personasShared: getPersonas().filter(p => !p.userId).length,
     conversations: getConversations().filter(c => c.userId === uid).length,
     analyses: getAnalyses().filter(a => a.userId === uid).length,
     reviews: getReviews().filter(r => r.userId === uid).length,

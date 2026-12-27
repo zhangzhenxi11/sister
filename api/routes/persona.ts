@@ -6,7 +6,7 @@ import {
   adjustKnowledgeWeights,
 } from '../services/personaAgent.js';
 import type { Persona } from '../data/store.js';
-import { getMaterials, getPersonas, addPersona, deletePersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
+import { getMaterials, getPersonas, addPersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
 import { trialGuard } from '../services/usage.js';
 import { distillPersonaMaterials } from '../services/personaDistill.js';
@@ -15,6 +15,24 @@ const router = express.Router();
 
 loadMaterials();
 loadPersonas();
+
+/**
+ * 当前请求归属的用户（匿名用 anonymous）。
+ * 人格按 userId 隔离：只能看到/操作「自己的」+「没有 userId 的历史共享人格」。
+ */
+function currentUid(req: Request): string {
+  return req.user?.uid ?? 'anonymous';
+}
+
+/** 归属判断：自己的，或历史遗留的全局共享（无 userId） */
+function isOwnorShared(persona: Persona, uid: string): boolean {
+  return persona.userId === uid || !persona.userId;
+}
+
+/** 按用户过滤后的人格列表 */
+function personasFor(uid: string): Persona[] {
+  return getPersonas().filter(p => isOwnorShared(p, uid));
+}
 
 router.post('/persona', trialGuard(), async (req: Request, res: Response): Promise<void> => {
   try {
@@ -114,6 +132,7 @@ router.post('/persona', trialGuard(), async (req: Request, res: Response): Promi
     const persona: Persona = {
       ...personaData,
       id: uuidv4(),
+      userId: currentUid(req),
       isActive: false,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -212,6 +231,7 @@ router.post('/persona/stream', trialGuard(), async (req: Request, res: Response)
     const persona: Persona = {
       ...personaData,
       id: uuidv4(),
+      userId: currentUid(req),
       isActive: false,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -240,14 +260,13 @@ router.post('/persona/stream', trialGuard(), async (req: Request, res: Response)
 });
 
 router.get('/personas', (req: Request, res: Response): void => {
-  const personas = getPersonas();
+  const personas = personasFor(currentUid(req));
   res.json({ success: true, data: personas });
 });
 
 router.get('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const personas = getPersonas();
-  const persona = personas.find(p => p.id === id);
+  const persona = getPersonas().find(p => p.id === id && isOwnorShared(p, currentUid(req)));
 
   if (!persona) {
     res.status(404).json({ success: false, error: 'Persona not found' });
@@ -269,14 +288,21 @@ router.get('/persona/:id', (req: Request, res: Response): void => {
 
 router.put('/persona/:id/activate', (req: Request, res: Response): void => {
   const { id } = req.params;
+  const uid = currentUid(req);
   const personas = getPersonas();
-  
-  personas.forEach((p, i) => {
-    personas[i].isActive = p.id === id;
+  const target = personas.find(p => p.id === id && isOwnorShared(p, uid));
+  if (!target) {
+    res.status(404).json({ success: false, error: 'Persona not found' });
+    return;
+  }
+  // 只改「自己的」人格的激活态，不碰别人的；历史共享人格（无 userId）不改其状态
+  personas.forEach((p) => {
+    if (p.userId === uid) {
+      p.isActive = p.id === id;
+    }
   });
-  
   savePersonas(personas);
-  const activated = personas.find(p => p.id === id);
+  const activated = personas.find(p => p.id === id) || target;
   res.json({ success: true, data: activated });
 });
 
@@ -284,8 +310,9 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
   const { name, description, style, systemPrompt, rules } = req.body;
   
+  const uid = currentUid(req);
   const personas = getPersonas();
-  const index = personas.findIndex(p => p.id === id);
+  const index = personas.findIndex(p => p.id === id && isOwnorShared(p, uid));
 
   if (index === -1) {
     res.status(404).json({ success: false, error: 'Persona not found' });
@@ -308,12 +335,20 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
 
 router.delete('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const existed = deletePersona(id);
-  // 防御：不存在时也返回 success 不好排查；改为明确 404（且已确保不写盘）
-  if (!existed) {
+  const uid = currentUid(req);
+  const personas = getPersonas();
+  const target = personas.find(p => p.id === id);
+  if (!target) {
     res.status(404).json({ success: false, error: '人格不存在' });
     return;
   }
+  // 只能删自己的；别人的人格 / 历史共享人格（无 userId）不可删
+  if (target.userId !== uid) {
+    res.status(404).json({ success: false, error: '人格不存在' });
+    return;
+  }
+  const next = personas.filter(p => p.id !== id);
+  savePersonas(next);
   res.json({ success: true });
 });
 
@@ -326,7 +361,7 @@ router.delete('/persona/:id', (req: Request, res: Response): void => {
  * - 更新 updatedAt
  */
 router.post('/persona/:id/learn', trialGuard(), (req: Request, res: Response): void => {
-  const persona = getPersonas().find(p => p.id === req.params.id);
+  const persona = getPersonas().find(p => p.id === req.params.id && isOwnorShared(p, currentUid(req)));
   if (!persona) {
     res.status(404).json({ success: false, error: 'Persona not found' });
     return;
@@ -394,7 +429,7 @@ router.post('/persona/:id/feedback', (req: Request, res: Response): void => {
   const { feedback, usedNodeIds } = req.body;
 
   const personas = getPersonas();
-  const persona = personas.find(p => p.id === id);
+  const persona = personas.find(p => p.id === id && isOwnorShared(p, currentUid(req)));
 
   if (!persona) {
     res.status(404).json({ success: false, error: 'Persona not found' });
@@ -445,7 +480,7 @@ router.post('/persona/:id/reflect', trialGuard(), async (req: Request, res: Resp
   const { id } = req.params;
 
   const personas = getPersonas();
-  const persona = personas.find(p => p.id === id);
+  const persona = personas.find(p => p.id === id && isOwnorShared(p, currentUid(req)));
 
   if (!persona) {
     res.status(404).json({ success: false, error: 'Persona not found' });
@@ -479,7 +514,7 @@ router.post('/persona/:id/chat', trialGuard(), async (req: Request, res: Respons
     }
 
     const personas = getPersonas();
-    const persona = personas.find(p => p.id === id);
+    const persona = personas.find(p => p.id === id && isOwnorShared(p, currentUid(req)));
 
     if (!persona) {
       res.status(404).json({ success: false, error: 'Persona not found' });

@@ -109,6 +109,11 @@ export function addMaterial(material: Material): void {
 
 export interface Persona {
   id: string;
+  /**
+   * 归属用户（按用户隔离人格库）。
+   * 旧数据/全局共享人格没有此字段，读取时视为共享（所有人可见）。
+   */
+  userId?: string;
   name: string;
   description: string;
   style: string;
