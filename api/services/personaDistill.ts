@@ -146,6 +146,24 @@ function similarity(a: string, b: string): number {
   return inter / (A.size + B.size - inter);
 }
 
+/**
+ * 目录/标题类块的判定（启发式，仅用于「跳过不值得抽的块」）。
+ *
+ * 实测：一本扫描版书的 279 块里，前 60 块有 39 块是目录（「1.1 得到女人的步骤 …… 4」
+ * 这种带引导点和页码的行）——模型看到目录只会返回 {"points":[]}，白花一次 LLM 调用。
+ * 判据：过半数是「引导点 + 页码」或大段省略号的行。
+ */
+function isTocLikeChunk(text: string): boolean {
+  const lines = text.split(/\n+/).map(s => s.trim()).filter(Boolean);
+  if (lines.length === 0) return false;
+  // 目录行：带引导点（···/……）的行（有页码更好，没页码也算）
+  const dotted = lines.filter(l => /[.·…]{3,}/.test(l) || /[…]{2,}/.test(l)).length;
+  const totalLen = text.replace(/\s+/g, '').length || 1;
+  const dotLen = (text.match(/[.·…]/g) || []).length;
+  // 两种情况算目录：①行数过半是目录行 ②整块 30% 以上是引导点（纯目录行）
+  return dotted / lines.length > 0.5 || dotLen / totalLen > 0.3;
+}
+
 /** 抽取单块的提示词 */
 function buildExtractPrompt(chunk: TextChunk, materialTitle: string, totalChunks: number): string {
   return `下面是一份学习资料《${materialTitle}》的第 ${chunk.index + 1}/${totalChunks} 块。
@@ -257,9 +275,15 @@ export async function distillPersonaMaterial(input: {
 
   const chunks = chunkText(input.content, { maxLength: options?.chunkSize ?? 600, overlap: 80 });
   const totalChunks = chunks.length;
-  const target = chunks.slice(0, maxChunks);
+  // 过滤目录/标题类块：这类块模型只会返回空（实测前 60 块有 39 块是目录，拖累了产出）
+  const contentChunks = chunks.filter(c => !isTocLikeChunk(c.text));
+  const skippedToc = totalChunks - contentChunks.length;
+  const target = contentChunks.slice(0, maxChunks);
   /** 本次实际计划处理的块数（受 maxChunks 限制）——进度用这个，避免变成 1/279 */
   const plannedChunks = target.length;
+  if (skippedToc > 0) {
+    console.log(`[personaDistill] 跳过 ${skippedToc} 个目录/标题块（共 ${totalChunks} 块，剩 ${contentChunks.length} 块可抽）`);
+  }
 
   onProgress?.({ phase: 'chunking', done: 0, total: plannedChunks });
 
