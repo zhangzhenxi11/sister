@@ -169,9 +169,19 @@ export function updatePersona(id: string, updates: Partial<Persona>): void {
   }
 }
 
-export function deletePersona(id: string): void {
-  personasCache = personasCache.filter(p => p.id !== id);
+export function deletePersona(id: string): boolean {
+  // 防御：缓存若为空（进程刚启动/从未 loadPersonas），先尝试从磁盘加载 ——
+  // 否则 filter 后 savePersonas([]) 会把磁盘上的人格全部清空（曾真实发生）。
+  if (!Array.isArray(personasCache) || personasCache.length === 0) loadPersonas();
+  const before = personasCache.length;
+  const next = personasCache.filter(p => p.id !== id);
+  if (next.length === before) {
+    // 该 id 不存在：不要写盘（避免任何写空风险），直接返回 false
+    return false;
+  }
+  personasCache = next;
   savePersonas(personasCache);
+  return true;
 }
 
 /* ------------------------------------------------------------------ */

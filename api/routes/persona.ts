@@ -297,7 +297,12 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
 
 router.delete('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
-  deletePersona(id);
+  const existed = deletePersona(id);
+  // 防御：不存在时也返回 success 不好排查；改为明确 404（且已确保不写盘）
+  if (!existed) {
+    res.status(404).json({ success: false, error: '人格不存在' });
+    return;
+  }
   res.json({ success: true });
 });
 

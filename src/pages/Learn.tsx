@@ -160,7 +160,7 @@ function findSimilarMaterial(
 }
 
 export default function Learn() {
-  const { materials, personas, setMaterials, addMaterial, updateMaterial, removeMaterial, addPersona, setActivePersona } = useLearnStore();
+  const { materials, personas, setMaterials, addMaterial, updateMaterial, removeMaterial, addPersona, removePersona, setActivePersona } = useLearnStore();
   const [uploading, setUploading] = useState(false);
   const [uploadingName, setUploadingName] = useState('');
   const [showCreatePersona, setShowCreatePersona] = useState(false);
@@ -523,6 +523,22 @@ export default function Learn() {
       window.clearInterval(timer);
       setSelectedMaterials([]);
       setIsCreating(false);
+    }
+  };
+
+  const handleDeletePersona = async (persona: { id: string; name: string }) => {
+    if (!window.confirm(`确定删除人格「${persona.name}」吗？删除后不可恢复。`)) return;
+    try {
+      const res = await authFetch(`/api/learn/persona/${persona.id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (data.success) {
+        removePersona(persona.id);
+        showNotice(`已删除人格「${persona.name}」`);
+      } else {
+        showNotice('删除失败: ' + (data.error || '未知错误'));
+      }
+    } catch {
+      showNotice('删除失败，请检查网络连接');
     }
   };
 
@@ -945,6 +961,18 @@ export default function Learn() {
                     >
                       查看详情
                     </button>
+                    <button
+                      onClick={() => handleDeletePersona(persona)}
+                      className={`px-3 py-2 rounded-lg text-xs flex items-center justify-center gap-1 ${
+                        persona.isActive
+                          ? 'bg-white/20 hover:bg-red-500/40 text-white'
+                          : 'bg-red-50 text-red-600 hover:bg-red-100'
+                      }`}
+                      title="删除人格"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      删除
+                    </button>
                   </div>
                 </div>
               ))}
@@ -1311,6 +1339,14 @@ export default function Learn() {
                   <p className="text-xs text-gray-400">（未关联资料或资料已删除）</p>
                 )}
               </div>
+
+              <button
+                onClick={() => handleDeletePersona(p)}
+                className="w-full py-2.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-sm font-medium flex items-center justify-center gap-1"
+              >
+                <Trash2 className="w-4 h-4" />
+                删除人格
+              </button>
             </div>
           </div>
         );
