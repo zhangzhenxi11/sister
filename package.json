@@ -25,7 +25,7 @@
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios",
     "set:llm": "node scripts/set-llm-config.mjs",
-    "start": "tsx api/server.ts"
+    "start": "node scripts/start.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",

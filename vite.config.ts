@@ -27,6 +27,8 @@ export default defineConfig(({ mode }) => ({
   ],
   server: {
     port: 5174,
+    // 发布沙箱等反代域名访问开发服务时需要放行（否则 host 检查会返回 Blocked request）
+    allowedHosts: true,
     proxy: {
       '/api': {
         target: 'http://localhost:3001',
