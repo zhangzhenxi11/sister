@@ -26,7 +26,18 @@ router.post('/persona', async (req: Request, res: Response): Promise<void> => {
 
     let personaData: Omit<Persona, 'id' | 'createdAt' | 'updatedAt'>;
     /** 蒸馏统计（分块数/节点数/耗时）：创建人格接口一并返回，便于验证内化是否成功 */
-    let distillStats: Record<string, number> | undefined;
+    let distillStats:
+      | {
+          totalChunks: number;
+          processedChunks: number;
+          failedChunks: number;
+          points: number;
+          branches: number;
+          leaves: number;
+          durationMs: number;
+          rawSamples?: string[];
+        }
+      | undefined;
 
     if (materialIds.length > 0) {
       const allMaterials = getMaterials();
@@ -176,7 +187,7 @@ router.post('/persona/stream', async (req: Request, res: Response): Promise<void
               step: info.done,
               name: `抽取观点 ${info.done}/${info.total} 块`,
               status: info.done >= info.total ? 'done' : 'running',
-              detail: `本块 ${info.points ?? 0} 条观点`,
+              detail: `本块 +${info.points ?? 0} 条 · 累计 ${info.totalPoints ?? 0} 条`,
             });
           } else if (info.phase === 'merging') {
             send('step', { step: info.total, name: '合并主题与观点树', status: 'done' });

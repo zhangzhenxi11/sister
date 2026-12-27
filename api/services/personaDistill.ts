@@ -41,6 +41,8 @@ export type OnDistillProgress = (info: {
   total: number;
   /** 本块抽到的观点数（extracting 阶段） */
   points?: number;
+  /** 已累计抽到的观点数（extracting 阶段）——进度里展示"累计"比"本块"更有意义 */
+  totalPoints?: number;
   /** 失败时的原因（不中断整体流程，跳过该块） */
   error?: string;
 }) => void;
@@ -167,8 +169,10 @@ function isTocLikeChunk(text: string): boolean {
 /** 抽取单块的提示词 */
 function buildExtractPrompt(chunk: TextChunk, materialTitle: string, totalChunks: number): string {
   return `下面是一份学习资料《${materialTitle}》的第 ${chunk.index + 1}/${totalChunks} 块。
-请从这块内容里抽出「可复述的独立观点」——即这条资料想教人的判断/原则/方法/案例启示，
-用一句话说清（每条 <= 60 字）。**这块内容是正文，请务必抽取：能抽出几条就抽几条，最少 1 条**（除非整块完全是目录/版权/页码这类无信息内容，才返回空数组）。
+请从这块内容里抽出「可复述的独立观点」——即这条资料想教人的判断/原则/方法/常见误区/案例启示。
+**这块是正文，务必抽取：能抽几条就抽几条，最少 1 条**（只有整块完全是目录/版权/页码这类无信息内容，才返回空数组）。
+内容哪怕是**故事/案例/对话**，也要从中提炼出它想说明的道理或方法（例：一段搭讪故事 → 「先观察目标状态再接近」）。
+每条用一句话说清（<= 60 字）。
 
 只输出 JSON：
 { "points": [ { "point": "一句可复述的观点", "theme": "所属主题（2-8字）", "evidence": "原文佐证片段（<=120字，可空）" } ] }
@@ -279,7 +283,12 @@ export async function distillPersonaMaterial(input: {
   // 过滤目录/标题类块：这类块模型只会返回空（实测前 60 块有 39 块是目录，拖累了产出）
   const contentChunks = chunks.filter(c => !isTocLikeChunk(c.text));
   const skippedToc = totalChunks - contentChunks.length;
-  const target = contentChunks.slice(0, maxChunks);
+  // 均匀采样：当正文块数 > maxChunks 时，等间隔取（覆盖全书各章节）
+  // —— 实测只取前 60 块时，前部多为故事叙述（引号对话占 39/60），模型抽不到「观点」；
+  //    均匀采样能把方法论/原则类章节也覆盖进来。
+  const target = contentChunks.length > maxChunks
+    ? Array.from({ length: maxChunks }, (_, i) => contentChunks[Math.floor(i * contentChunks.length / maxChunks)])
+    : contentChunks;
   /** 本次实际计划处理的块数（受 maxChunks 限制）——进度用这个，避免变成 1/279 */
   const plannedChunks = target.length;
   if (skippedToc > 0) {
@@ -346,7 +355,7 @@ export async function distillPersonaMaterial(input: {
       processed += 1;
       if (r.failed) { failedChunks += 1; consecutiveFailures += 1; } else { consecutiveFailures = 0; }
       allPoints.push(...r.points);
-      onProgress?.({ phase: 'extracting', done: processed, total: plannedChunks, points: r.points.length });
+      onProgress?.({ phase: 'extracting', done: processed, total: plannedChunks, points: r.points.length, totalPoints: allPoints.length });
     }
   }
 
