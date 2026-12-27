@@ -39,6 +39,11 @@ const HOST = process.env.HOST || '0.0.0.0';
   if (process.env.ALLOW_DEV_LOGIN === 'true' && mode !== 'passcode') {
     console.warn('[release-check] ALLOW_DEV_LOGIN=true：公网发布请关闭（仅 mock 短信环境有效）');
   }
+  if (!process.env.ADMIN_PASSCODE) {
+    console.warn('[release-check] 未设置 ADMIN_PASSCODE：运营后台 /admin 与 /api/admin 处于关闭状态');
+  } else {
+    console.log('[release-check] 运营后台已开启：/admin（管理员口令已配置，不打印）');
+  }
   // 默认大模型 Key：只报告「有没有 / 是否已加密」，绝不输出 Key 原文
   const sec = describeSecrets();
   if (sec.hasKey) {

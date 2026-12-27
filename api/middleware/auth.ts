@@ -37,11 +37,27 @@ function applyUserLlmConfig(payload: TokenPayload): void {
   });
 }
 
+/**
+ * 账号是否被管理员禁用。
+ * 每次请求都查 users（内存缓存）——禁用后已签发 token 立即失效，无需等过期。
+ */
+function isDisabled(uid: string): boolean {
+  return findUserById(uid)?.status === 'disabled';
+}
+
+/**
+ * 管理员 token（role=admin）不能当用户 token 用：
+ * 它签发给的是"后台"，不是某个使用者账号；若放行，后台会被当成一个不存在的用户 uid 走匿名逻辑。
+ */
+function isAdminToken(payload: TokenPayload): boolean {
+  return (payload as { role?: string }).role === 'admin';
+}
+
 export function optionalAuth(req: Request, _res: Response, next: NextFunction): void {
   const token = extractToken(req);
   if (token) {
     const payload = verifyToken(token);
-    if (payload) {
+    if (payload && !isAdminToken(payload) && !isDisabled(payload.uid)) {
       req.user = payload;
       applyUserLlmConfig(payload);
     }
@@ -52,8 +68,12 @@ export function optionalAuth(req: Request, _res: Response, next: NextFunction): 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
   const token = extractToken(req);
   const payload = token ? verifyToken(token) : null;
-  if (!payload) {
+  if (!payload || isAdminToken(payload)) {
     res.status(401).json({ success: false, error: '未登录或登录已过期' });
+    return;
+  }
+  if (isDisabled(payload.uid)) {
+    res.status(403).json({ success: false, error: '账号已被禁用，请联系管理员' });
     return;
   }
   req.user = payload;

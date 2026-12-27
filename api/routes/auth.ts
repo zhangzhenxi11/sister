@@ -37,6 +37,7 @@ function sanitizeUser(user: User) {
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt,
     preferences: user.preferences || null,
+    status: user.status || 'active',
     // llmConfig 只回掩码：Key 永不回传客户端（服务端直接使用）
     llmConfig: user.llmConfig
       ? {
@@ -86,6 +87,11 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
   const accountKey = `pc:${name}`;
   let user = findUserByPhone(accountKey);
   let isNewUser = false;
+  // 已被管理员禁用的账号：直接拒绝登录
+  if (user && user.status === 'disabled') {
+    res.status(403).json({ success: false, error: '账号已被禁用，请联系管理员' });
+    return;
+  }
   if (!user) {
     isNewUser = true;
     user = {
@@ -150,6 +156,11 @@ router.post('/verify', (req: Request, res: Response): void => {
 
   let user = findUserByPhone(String(phone));
   let isNewUser = false;
+  // 已被管理员禁用的账号：直接拒绝登录
+  if (user && user.status === 'disabled') {
+    res.status(403).json({ success: false, error: '账号已被禁用，请联系管理员' });
+    return;
+  }
   if (!user) {
     isNewUser = true;
     user = {

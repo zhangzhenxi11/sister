@@ -19,7 +19,10 @@ import analyzeRoutes from './routes/analyze.js'
 import reviewRoutes from './routes/review.js'
 import devRoutes from './routes/dev.js'
 import selfRoutes from './routes/self.js'
+import adminRoutes from './routes/admin.js'
 import { optionalAuth } from './middleware/auth.js'
+import { verifyToken } from './services/auth/token.js'
+import { findUserById } from './data/store.js'
 import { usageOf, trialOf, trialDays } from './services/usage.js'
 import { withLlmOverride } from './services/llmContext.js'
 import { initSecrets } from './services/secretStore.js'
@@ -35,6 +38,34 @@ const app: express.Application = express()
 app.set('trust proxy', 1)
 
 app.use(cors())
+
+// 账号禁用总闸：所有 /api 请求在路由之前先查一次「token 是否属于被禁用账号」。
+// 为什么放在这里而不是只靠 optionalAuth：
+//   optionalAuth 遇到禁用账号只是「不挂 req.user」继续放行（匿名身份），
+//   于是持有旧 token 的被禁用者仍能调用接口——必须在入口直接拦掉。
+app.use('/api', (req: Request, res: Response, next: NextFunction): void => {
+  // 放行：管理后台（走自己的 admin token）、登录相关、健康检查、公开的 mode
+  if (
+    req.path.startsWith('/admin') ||
+    req.path.startsWith('/auth') ||
+    req.path === '/health'
+  ) {
+    next();
+    return;
+  }
+  const header = req.headers.authorization;
+  const token = header && header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token) {
+    next();
+    return;
+  }
+  const payload = verifyToken(token);
+  if (payload && (payload as { role?: string }).role !== 'admin' && findUserById(payload.uid)?.status === 'disabled') {
+    res.status(403).json({ success: false, error: '账号已被禁用，请联系管理员' });
+    return;
+  }
+  next();
+})
 app.use(express.json({
   limit: '25mb',
   verify: (req: Request, _res, buf) => {
@@ -107,6 +138,8 @@ app.get('/api/usage', optionalAuth, (req: Request, res: Response): void => {
 app.use('/api/self', selfRoutes)
 // 开发者专用（需 x-dev-key 请求头；DEV_KEY 未配置时整组禁用）
 app.use('/api/dev', optionalAuth, devRoutes)
+// 运营后台（管理员专用；鉴权与用户端完全分离：admin token，不是用户 token）
+app.use('/api/admin', adminRoutes)
 
 /**
  * 生产模式：Express 直接托管前端构建产物（单容器部署形态）。

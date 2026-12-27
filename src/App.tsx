@@ -8,6 +8,7 @@ import Settings from "@/pages/Settings";
 import Profile from "@/pages/Profile";
 import RulesLab from "@/pages/RulesLab";
 import DevCrawl from "@/pages/DevCrawl";
+import Admin from "@/pages/Admin";
 import Self from "@/pages/Self";
 import PersonDetail from "@/pages/PersonDetail";
 import BottomNav from "@/components/BottomNav";
@@ -41,6 +42,8 @@ export default function App() {
           <Route path="/rules" element={<RulesLab />} />
           {/* 开发者专用：带 Cookie 抓网页入库（需 DEV_KEY） */}
           <Route path="/dev/crawl" element={<DevCrawl />} />
+          {/* 运营后台：管理员专用（口令入口，与用户端登录态完全分离） */}
+          <Route path="/admin" element={<Admin />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/profile" element={<Profile />} />
         </Routes>

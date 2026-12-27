@@ -405,6 +405,15 @@ export interface User {
   preferences?: UserPreferences;
   /** 账号级大模型配置（服务端生效，请求链自动应用） */
   llmConfig?: UserLlmConfig;
+  /**
+   * 账号状态：active（正常）| disabled（已被管理员禁用）
+   * 禁用后：登录返回 403；已签发的 token 也在鉴权中间件被拒（每次请求查 users）。
+   */
+  status?: 'active' | 'disabled';
+  /** 禁用说明（管理员填写，只给后台看，不回给用户） */
+  disabledReason?: string;
+  /** 禁用时间 */
+  disabledAt?: Date;
 }
 
 const usersFile = path.join(dataDir, 'users.json');
@@ -461,6 +470,23 @@ export function findUserById(id: string): User | undefined {
 export function addUser(user: User): void {
   getUsers().push(user);
   saveUsers();
+}
+
+/** 设置账号禁用/启用；返回更新后的用户（不存在返回 undefined） */
+export function setUserDisabled(id: string, disabled: boolean, reason?: string): User | undefined {
+  const user = findUserById(id);
+  if (!user) return undefined;
+  if (disabled) {
+    user.status = 'disabled';
+    user.disabledAt = new Date();
+    user.disabledReason = reason || '';
+  } else {
+    user.status = 'active';
+    delete user.disabledAt;
+    delete user.disabledReason;
+  }
+  saveUsers();
+  return user;
 }
 
 export function touchUserLogin(id: string): void {

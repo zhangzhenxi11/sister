@@ -226,6 +226,13 @@ export function llmQuota(cost = 1) {
   };
 }
 
+/** 导出当日用量快照（供管理后台查看；仅包含今天的数据） */
+export function usageSnapshot(): UsageDoc {
+  const doc = load();
+  // 返回浅拷贝，避免后台读取时被别人改写
+  return JSON.parse(JSON.stringify(doc)) as UsageDoc;
+}
+
 /** 查询当前身份用量（供前端展示剩余次数） */
 export function usageOf(req: Request): QuotaResult {
   const id = identityOf(req);
