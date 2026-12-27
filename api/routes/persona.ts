@@ -58,7 +58,7 @@ router.post('/persona', async (req: Request, res: Response): Promise<void> => {
           title: m.title,
           content: m.content || m.summary || '',
         })),
-        { maxChunks: 60, concurrency: 2 },
+        { concurrency: 4 },
       );
 
       // ---- ② 用人格画像（名称/描述/规则）——用蒸馏出的观点，而不是 summary ----
@@ -179,8 +179,7 @@ router.post('/persona/stream', async (req: Request, res: Response): Promise<void
     const distill = await distillPersonaMaterials(
       selectedMaterials.map(m => ({ id: m.id, title: m.title, content: m.content || m.summary || '' })),
       {
-        maxChunks: 60,
-        concurrency: 2,
+        concurrency: 4,
         onProgress: (info) => {
           if (info.phase === 'extracting') {
             send('step', {
@@ -351,7 +350,7 @@ router.post('/persona/:id/learn', (req: Request, res: Response): void => {
     try {
       const distill = await distillPersonaMaterials(
         newMaterials.map(m => ({ id: m.id, title: m.title, content: m.content || m.summary || '' })),
-        { maxChunks: 60, concurrency: 2 },
+        { concurrency: 4 },
       );
 
       // 新资料的旧节点（若有）先移除：同 sourceMaterialId 的节点由新蒸馏结果替换

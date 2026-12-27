@@ -176,7 +176,7 @@ export default function Learn() {
   /** 已耗时（秒）—— 让用户知道在跑多久 */
   const [createElapsed, setCreateElapsed] = useState(0);
   /** 本次创建的蒸馏统计（节点数/覆盖块数/耗时） */
-  const [createDistill, setCreateDistill] = useState<{ totalChunks: number; processedChunks: number; failedChunks: number; points: number; branches: number; leaves: number; durationMs: number } | null>(null);
+  const [createDistill, setCreateDistill] = useState<{ totalChunks: number; processedChunks: number; failedChunks: number; points: number; branches: number; leaves: number; durationMs: number; rawSamples?: string[] } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reprocessingId, setReprocessingId] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
@@ -1063,7 +1063,7 @@ export default function Learn() {
                   )}
                 </div>
                 <p className="text-[10px] text-indigo-500/70">
-                  一本 10 万字的书约 60 块 ≈ 1~3 分钟（每块一个 LLM 调用）
+                  全量蒸馏：约 200+ 块，全书正文一次跑完 ≈ 1~3 分钟（每块一个 LLM 调用，并发 4）
                 </p>
               </div>
             )}
@@ -1120,6 +1120,12 @@ export default function Learn() {
                   <div className="mb-3 rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-left text-[11px] text-amber-700">
                     ⚠️ 这次没有抽到任何观点（知识树是空的）——人格只有壳、没有内学到资料内容。
                     可能是模型返回的格式不符合要求或中途异常，建议删掉重试（或换一个模型）。
+                    {createDistill.rawSamples && createDistill.rawSamples.length > 0 && (
+                      <div className="mt-1.5 rounded bg-white/70 p-1.5 text-[10px] text-gray-500 break-all">
+                        <p className="font-medium mb-0.5">模型原始返回样本：</p>
+                        {createDistill.rawSamples.map((r, i) => <p key={i} className="mb-0.5">· {r}</p>)}
+                      </div>
+                    )}
                   </div>
                 )}
               </>

@@ -50,7 +50,11 @@ export type OnDistillProgress = (info: {
 export interface DistillOptions {
   /** 每块最大字数（默认 600，与检索分块一致） */
   chunkSize?: number;
-  /** 最多处理多少块（防止超大资料刷爆 LLM；默认 60 块 ≈ 3.6 万字） */
+  /**
+   * 最多处理多少块。
+   * - 不传 / 0 → **全量**（所有正文块，一次跑完）
+   * - 传 N → 均匀采样 N 块（覆盖全书）
+   */
   maxChunks?: number;
   /** 进度回调 */
   onProgress?: OnDistillProgress;
@@ -274,7 +278,9 @@ export async function distillPersonaMaterial(input: {
   content: string;
 }, options?: DistillOptions): Promise<{ tree: { nodes: KnowledgeNode[]; branches: number; leaves: number }; stats: DistillResult['stats'] }> {
   const start = Date.now();
-  const maxChunks = options?.maxChunks ?? 60;
+  // maxChunks 不传或 <=0 → 全量（不采样，跑完所有正文块）
+  const maxChunksRaw = options?.maxChunks ?? 0;
+  const maxChunks = maxChunksRaw > 0 ? maxChunksRaw : Number.POSITIVE_INFINITY;
   const concurrency = Math.max(1, Math.min(4, options?.concurrency ?? 2));
   const onProgress = options?.onProgress;
 
@@ -286,7 +292,7 @@ export async function distillPersonaMaterial(input: {
   // 均匀采样：当正文块数 > maxChunks 时，等间隔取（覆盖全书各章节）
   // —— 实测只取前 60 块时，前部多为故事叙述（引号对话占 39/60），模型抽不到「观点」；
   //    均匀采样能把方法论/原则类章节也覆盖进来。
-  const target = contentChunks.length > maxChunks
+  const target = Number.isFinite(maxChunks) && contentChunks.length > maxChunks
     ? Array.from({ length: maxChunks }, (_, i) => contentChunks[Math.floor(i * contentChunks.length / maxChunks)])
     : contentChunks;
   /** 本次实际计划处理的块数（受 maxChunks 限制）——进度用这个，避免变成 1/279 */
