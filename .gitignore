@@ -34,6 +34,9 @@ uploads/*
 !uploads/.gitkeep
 !uploads/frames/.gitkeep
 
+# 管理员手册含管理员口令，不进公开仓库
+docs/ADMIN-GUIDE.md
+
 # 备份与临时产物
 *.bak
 *.bak-*
