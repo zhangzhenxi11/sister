@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, ShieldCheck, ShieldAlert, Users, Activity, Search,
-  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2,
+  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2,
 } from 'lucide-react';
 
 const ADMIN_TOKEN_KEY = 'guanlan-admin-token';
@@ -80,6 +80,8 @@ export default function Admin() {
   const [actionMsg, setActionMsg] = useState('');
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  /** 删除确认（二次确认：填删/点确认后才真删） */
+  const [deleteId, setDeleteId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!getToken()) return;
@@ -155,6 +157,26 @@ export default function Admin() {
       }
     } catch {
       setError('操作失败，请检查网络');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async (u: AdminUser) => {
+    setBusy(true);
+    setActionMsg('');
+    try {
+      const res = await adminFetch(`/users/${u.id}`, { method: 'DELETE' });
+      const j = await res.json();
+      if (j.success) {
+        setActionMsg(`已删除「${u.nickname}」及其名下数据`);
+        setDeleteId(null);
+        void load();
+      } else {
+        setError(j.error || '删除失败');
+      }
+    } catch {
+      setError('删除失败，请检查网络');
     } finally {
       setBusy(false);
     }
@@ -321,8 +343,39 @@ export default function Admin() {
                     <Ban className="w-3.5 h-3.5" /> 禁用
                   </button>
                 )}
+                <button
+                  onClick={() => setDeleteId(u.id)}
+                  disabled={busy}
+                  title="彻底删除该使用者及其数据"
+                  className="px-3 py-1.5 rounded-lg bg-gray-50 text-gray-500 text-xs font-medium flex items-center gap-1 disabled:opacity-40"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> 删除
+                </button>
               </div>
             </div>
+
+            {deleteId === u.id && (
+              <div className="mt-3 pt-3 border-t border-gray-100 space-y-2">
+                <p className="text-xs text-red-600">
+                  确定彻底删除「{u.nickname}」？其名下资料、人格、会话、分析、复盘会一并删除，不可恢复。
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => void handleDelete(u)}
+                    disabled={busy}
+                    className="px-3 py-2 rounded-lg bg-red-600 text-white text-xs font-medium disabled:opacity-50"
+                  >
+                    {busy ? '删除中…' : '确认删除'}
+                  </button>
+                  <button
+                    onClick={() => setDeleteId(null)}
+                    className="px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
 
             {confirmId === u.id && (
               <div className="mt-3 pt-3 border-t border-gray-100 space-y-2">

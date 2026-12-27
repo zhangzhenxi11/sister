@@ -477,6 +477,48 @@ export function addUser(user: User): void {
   saveUsers();
 }
 
+/**
+ * 彻底删除一个账号（用户记录 + 其名下数据）。
+ * 用于后台清理测试账号/注销用户；不可恢复。
+ * 返回被删除的数据计数；用户不存在返回 null。
+ */
+export function deleteUserCascade(id: string): {
+  materials: number; personas: number; conversations: number; analyses: number; reviews: number;
+} | null {
+  const users = getUsers();
+  const idx = users.findIndex(u => u.id === id);
+  if (idx === -1) return null;
+  users.splice(idx, 1);
+  saveUsers();
+
+  const m = getMaterials().filter(x => x.userId === id);
+  if (m.length) {
+    materialsCache = getMaterials().filter(x => x.userId !== id);
+    saveMaterials(materialsCache);
+  }
+  const p = getPersonas().filter(x => x.userId === id);
+  if (p.length) {
+    personasCache = getPersonas().filter(x => x.userId !== id);
+    savePersonas(personasCache);
+  }
+  const c = getConversations().filter(x => x.userId === id);
+  if (c.length) {
+    conversationsCache = getConversations().filter(x => x.userId !== id);
+    persistConversations();
+  }
+  const a = getAnalyses().filter(x => x.userId === id);
+  if (a.length) {
+    analysesCache = getAnalyses().filter(x => x.userId !== id);
+    try { writeJsonAtomic(analysesFile, analysesCache); } catch (e) { console.error(e); }
+  }
+  const r = getReviews().filter(x => x.userId === id);
+  if (r.length) {
+    reviewsCache = getReviews().filter(x => x.userId !== id);
+    try { writeJsonAtomic(reviewsFile, reviewsCache); } catch (e) { console.error(e); }
+  }
+  return { materials: m.length, personas: p.length, conversations: c.length, analyses: a.length, reviews: r.length };
+}
+
 /** 设置账号禁用/启用；返回更新后的用户（不存在返回 undefined） */
 export function setUserDisabled(id: string, disabled: boolean, reason?: string): User | undefined {
   const user = findUserById(id);

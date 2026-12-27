@@ -20,6 +20,7 @@ import { requireAdmin, adminLogin, adminEnabled, adminTokenTtlSec } from '../ser
 import {
   getUsers,
   setUserDisabled,
+  deleteUserCascade,
   findUserById,
   getMaterials,
   getPersonas,
@@ -164,6 +165,25 @@ router.post('/users/:id/disable', (req: Request, res: Response): void => {
   }
   console.log(`[admin] 禁用用户 ${user.nickname}（${maskAccount(user.phone)}）`);
   res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/**
+ * DELETE /api/admin/users/:id —— 彻底删除一个使用者（含其名下数据）。
+ * 用于清理测试账号；删除后不可恢复，前端需二次确认。
+ * 禁止删除不存在的 id（404）；不允许删除管理员自己（admin 不在 users 里，天然不会中）。
+ */
+router.delete('/users/:id', (req: Request, res: Response): void => {
+  const target = findUserById(req.params.id);
+  if (!target) {
+    res.status(404).json({ success: false, error: '用户不存在' });
+    return;
+  }
+  const removed = deleteUserCascade(req.params.id);
+  console.log(
+    `[admin] 删除用户 ${target.nickname}（${maskAccount(target.phone)}）` +
+    (removed ? `：资料${removed.materials} 人格${removed.personas} 会话${removed.conversations}` : '')
+  );
+  res.json({ success: true, data: { removed: removed || undefined } });
 });
 
 router.post('/users/:id/enable', (req: Request, res: Response): void => {
