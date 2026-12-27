@@ -212,6 +212,12 @@ router.post('/persona/stream', async (req: Request, res: Response): Promise<void
     };
     addPersona(persona);
 
+    if (distill.stats.leaves === 0) {
+      console.warn(
+        `[persona/stream] 蒸馏完成但抽到 0 条观点（blocks已处理 ${distill.stats.processedChunks}）——` +
+        `知识树只有 root，人格未内化资料。请检查模型返回格式。`
+      );
+    }
     send('done', { persona, distill: distill.stats });
   } catch (error) {
     console.error('Persona stream error:', error);

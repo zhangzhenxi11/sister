@@ -94,13 +94,23 @@ function maxTokenCeiling(model: string): number {
 }
 
 function extractJson(text: string): unknown | null {
-  const match = text.match(/\{[\s\S]*\}/);
-  if (!match) return null;
+  // 优先把「整段」当 JSON 解析（顶层数组 [ {...} ] 也能过）
+  const trimmed = text.trim();
   try {
-    return JSON.parse(match[0]);
-  } catch {
-    return null;
+    const whole = JSON.parse(trimmed);
+    if (whole && typeof whole === 'object') return whole;
+  } catch { /* 不是整段 JSON，退回到片段提取 */ }
+
+  // 片段提取：先试「顶层数组」（[{...}]），再试花括号对象
+  const arrMatch = trimmed.match(/\[[\s\S]*\]/);
+  if (arrMatch) {
+    try { return JSON.parse(arrMatch[0]); } catch { /* ignore */ }
   }
+  const match = trimmed.match(/\{[\s\S]*\}/);
+  if (match) {
+    try { return JSON.parse(match[0]); } catch { /* ignore */ }
+  }
+  return null;
 }
 
 export interface JSONCallOptions<T> {

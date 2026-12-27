@@ -1082,11 +1082,19 @@ export default function Learn() {
             <h3 className="text-xl font-semibold text-gray-800 mb-2">创建成功！</h3>
             <p className="text-gray-600 mb-2">人格 <span className="font-semibold text-indigo-600">{createdPersonaName}</span> 已创建</p>
             {createDistill && (
-              <div className="mb-3 rounded-xl bg-slate-50 p-2.5 text-left text-[11px] text-gray-600 space-y-0.5">
-                <p>📚 已蒸馏 {createDistill.processedChunks}/{createDistill.totalChunks} 块（失败 {createDistill.failedChunks}）</p>
-                <p>🌿 知识树：{createDistill.branches} 个主题 · {createDistill.leaves} 条观点</p>
-                <p>⏱ 耗时 {(createDistill.durationMs / 1000).toFixed(1)}s</p>
-              </div>
+              <>
+                <div className="mb-3 rounded-xl bg-slate-50 p-2.5 text-left text-[11px] text-gray-600 space-y-0.5">
+                  <p>📚 已蒸馏 {createDistill.processedChunks}/{createDistill.totalChunks} 块（失败 {createDistill.failedChunks}）</p>
+                  <p>🌿 知识树：{createDistill.branches} 个主题 · {createDistill.leaves} 条观点</p>
+                  <p>⏱ 耗时 {(createDistill.durationMs / 1000).toFixed(1)}s</p>
+                </div>
+                {createDistill.leaves === 0 && (
+                  <div className="mb-3 rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-left text-[11px] text-amber-700">
+                    ⚠️ 这次没有抽到任何观点（知识树是空的）——人格只有壳、没有内学到资料内容。
+                    可能是模型返回的格式不符合要求或中途异常，建议删掉重试（或换一个模型）。
+                  </div>
+                )}
+              </>
             )}
             <p className="text-sm text-gray-500 mb-4">已自动应用该人格</p>
             <div className="flex gap-3">

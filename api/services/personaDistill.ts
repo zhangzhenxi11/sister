@@ -71,9 +71,19 @@ export interface DistillResult {
   };
 }
 
-/** 从 LLM 返回里取点（容错：字符串/对象都接受） */
+/** 从 LLM 返回里取点（容错：字符串/对象、外层包装、字段名变体都接受） */
 function normalizePoints(raw: unknown): ExtractedPoint[] {
-  const arr = Array.isArray(raw) ? raw : [];
+  // 支持 "{ data: { points: [...] } }" / "{ items: [...] }" 这类外层包装（最多剥 3 层）
+  let value: unknown = raw;
+  for (let depth = 0; depth < 3 && value && typeof value === 'object' && !Array.isArray(value); depth++) {
+    const o = value as Record<string, unknown>;
+    const found = ['points', 'items', 'data', 'results', 'list']
+      .map(k => o[k])
+      .find(v => Array.isArray(v) || (v && typeof v === 'object'));
+    if (found === undefined) break;
+    value = found;
+  }
+  const arr = Array.isArray(value) ? value : [];
   const out: ExtractedPoint[] = [];
   for (const item of arr) {
     if (typeof item === 'string') {
@@ -83,11 +93,13 @@ function normalizePoints(raw: unknown): ExtractedPoint[] {
     }
     if (item && typeof item === 'object') {
       const o = item as Record<string, unknown>;
-      const p = typeof o.point === 'string' ? o.point.trim() : '';
+      // 字段名变体：point / text / content / idea / title
+      const cand = [o.point, o.text, o.content, o.idea, o.title];
+      const p = (cand.find(v => typeof v === 'string' && v.trim()) as string | undefined)?.trim() || '';
       if (!p) continue;
       out.push({
         point: p,
-        theme: typeof o.theme === 'string' ? o.theme.trim() : undefined,
+        theme: typeof o.theme === 'string' ? o.theme.trim() : (typeof o.category === 'string' ? o.category.trim() : undefined),
         evidence: typeof o.evidence === 'string' ? o.evidence.trim() : undefined,
       });
     }
@@ -263,7 +275,12 @@ export async function distillPersonaMaterial(input: {
             // LLM 不可用（无 key/超时）：该块无产出
             return { index: chunk.index, points: [] as ExtractedPoint[], failed: true };
           }
-          return { index: chunk.index, points: normalizePoints(data.points), failed: false };
+          // data 可能是 { points: [...] }，也可能直接是数组/外层包装 —— normalizePoints 都兼容
+          const pts = normalizePoints(data?.points ?? data);
+          if (pts.length === 0) {
+            console.warn(`[personaDistill] 块 #${chunk.index} 返回 JSON 但抽不到观点（keys: ${Object.keys(data || {}).join(',')}）`);
+          }
+          return { index: chunk.index, points: pts, failed: false };
         } catch (e) {
           console.warn(`[personaDistill] 块 #${chunk.index} 抽取失败:`, errorMessage(e, String(e)));
           return { index: chunk.index, points: [] as ExtractedPoint[], failed: true };
