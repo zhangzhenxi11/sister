@@ -6,6 +6,7 @@ import {
   AlertTriangle, Plus, FolderPlus,
 } from 'lucide-react';
 import { authFetch } from '@/stores/authStore';
+import { createPersonaWithStream } from '@/lib/personaStream';
 import { useLearnStore, type LearningMaterial, type Persona } from '@/stores/learnStore';
 
 /* ==================== P3 类型 ==================== */
@@ -170,6 +171,12 @@ export default function Learn() {
   const [createdPersonaName, setCreatedPersonaName] = useState('');
   const [selectedMaterials, setSelectedMaterials] = useState<string[]>([]);
   const [isCreating, setIsCreating] = useState(false);
+  /** 流式创建人格的进度步骤（分块抽取「第几块/共几块」） */
+  const [createSteps, setCreateSteps] = useState<Array<{ step: number; name: string; status: 'running' | 'done'; detail?: string }>>([]);
+  /** 已耗时（秒）—— 让用户知道在跑多久 */
+  const [createElapsed, setCreateElapsed] = useState(0);
+  /** 本次创建的蒸馏统计（节点数/覆盖块数/耗时） */
+  const [createDistill, setCreateDistill] = useState<{ totalChunks: number; processedChunks: number; failedChunks: number; points: number; branches: number; leaves: number; durationMs: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reprocessingId, setReprocessingId] = useState<string | null>(null);
   const [reindexing, setReindexing] = useState(false);
@@ -471,44 +478,48 @@ export default function Learn() {
     if (selectedMaterials.length === 0) return;
 
     setIsCreating(true);
+    setCreateSteps([]);
+    setCreateElapsed(0);
+    const startedAt = Date.now();
+    // 每秒更新耗时（让用户知道「在跑、跑了多久」）
+    const timer = window.setInterval(() => setCreateElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
 
     try {
-      const response = await authFetch('/api/learn/persona', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: '',
-          description: '',
-          style: 'custom',
-          materialIds: selectedMaterials,
-        }),
+      // 流式创建：分块全文蒸馏（进度按块推送）+ 生成人格画像 + 耗时统计
+      const { persona: created, distill } = await createPersonaWithStream(
+        selectedMaterials,
+        (evt) => {
+          // 以「step 序号」为键去重（同一块的 running→done 用最新覆盖）
+          setCreateSteps(prev => {
+            const rest = prev.filter(x => x.step !== evt.step);
+            return [...rest, evt].sort((a, b) => a.step - b.step);
+          });
+        },
+        '',
+      );
+
+      addPersona({
+        id: created.id,
+        name: created.name,
+        description: created.description,
+        style: created.style,
+        isActive: true,
+        materialIds: selectedMaterials,
       });
-
-      const data = await response.json();
-
-      if (data.success) {
-        addPersona({
-          id: data.data.id,
-          name: data.data.name,
-          description: data.data.description,
-          style: data.data.style,
-          isActive: true,
-          materialIds: selectedMaterials,
-        });
-        setActivePersona(data.data.id);
-        setCreatedPersonaName(data.data.name);
-        setShowSuccessPopup(true);
-      } else {
-        showNotice('创建失败: ' + (data.error || '未知错误'));
-      }
+      setActivePersona(created.id);
+      setCreatedPersonaName(created.name);
+      setCreateDistill(distill ?? null);
+      setShowCreatePersona(false);
+      setShowSuccessPopup(true);
     } catch (error) {
       console.error('Create persona error:', error);
-      showNotice('创建失败，请检查网络连接');
+      const msg = error instanceof Error ? error.message : '创建失败，请检查网络连接';
+      showNotice('创建失败：' + msg);
+    } finally {
+      window.clearInterval(timer);
+      setSelectedMaterials([]);
+      setIsCreating(false);
     }
-
-    setShowCreatePersona(false);
-    setSelectedMaterials([]);
-    setIsCreating(false);
   };
 
   const handleActivatePersona = async (persona: Persona) => {
@@ -996,6 +1007,35 @@ export default function Learn() {
               )}
             </div>
 
+            {isCreating && (
+              <div className="mt-4 rounded-xl bg-indigo-50 border border-indigo-100 p-3 space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-indigo-700">
+                  <span className="flex items-center gap-1">
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    正在分块全文蒸馏（抽取观点 → 合并主题 → 建知识树）
+                  </span>
+                  <span className="tabular-nums text-indigo-500">{createElapsed}s</span>
+                </div>
+                <div className="max-h-28 overflow-y-auto space-y-1">
+                  {createSteps.slice(-8).map((st, i) => (
+                    <div key={`${st.step}-${i}`} className="flex items-center gap-1.5 text-[11px]">
+                      {st.status === 'done'
+                        ? <Check className="w-3 h-3 text-emerald-500 flex-shrink-0" />
+                        : <RefreshCw className="w-3 h-3 text-indigo-400 animate-spin flex-shrink-0" />}
+                      <span className="text-gray-700 truncate">{st.name}</span>
+                      {st.detail && <span className="text-gray-400 flex-shrink-0">· {st.detail}</span>}
+                    </div>
+                  ))}
+                  {createSteps.length === 0 && (
+                    <p className="text-[11px] text-gray-400">准备中…</p>
+                  )}
+                </div>
+                <p className="text-[10px] text-indigo-500/70">
+                  一本 10 万字的书约 60 块 ≈ 1~3 分钟（每块一个 LLM 调用）
+                </p>
+              </div>
+            )}
+
             <div className="flex gap-3 mt-6">
               <button
                 onClick={() => {
@@ -1015,7 +1055,7 @@ export default function Learn() {
                 {isCreating ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    AI分析中...
+                    蒸馏中…{createElapsed > 0 ? ` ${createElapsed}s` : ''}
                   </>
                 ) : (
                   <>
@@ -1037,6 +1077,13 @@ export default function Learn() {
             </div>
             <h3 className="text-xl font-semibold text-gray-800 mb-2">创建成功！</h3>
             <p className="text-gray-600 mb-2">人格 <span className="font-semibold text-indigo-600">{createdPersonaName}</span> 已创建</p>
+            {createDistill && (
+              <div className="mb-3 rounded-xl bg-slate-50 p-2.5 text-left text-[11px] text-gray-600 space-y-0.5">
+                <p>📚 已蒸馏 {createDistill.processedChunks}/{createDistill.totalChunks} 块（失败 {createDistill.failedChunks}）</p>
+                <p>🌿 知识树：{createDistill.branches} 个主题 · {createDistill.leaves} 条观点</p>
+                <p>⏱ 耗时 {(createDistill.durationMs / 1000).toFixed(1)}s</p>
+              </div>
+            )}
             <p className="text-sm text-gray-500 mb-4">已自动应用该人格</p>
             <div className="flex gap-3">
               <button

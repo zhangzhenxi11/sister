@@ -1,0 +1,481 @@
+/**
+ * 人格「内化」：分块全文吸收 → 观点抽取 → 层级树合并（思维导图式数据结构）
+ *
+ * 背景（改造前的问题）：
+ *   创建人格时 generatePersonaFromMaterials 只喂 summary（常常是 200 字书封），
+ *   一份 13 万字的书 = 1 个知识节点（= 前 200 字），且在「对话时」只取前 6 个节点，
+ *   等于从未真正内化。本模块负责把「整本资料的全文」变成可检索的观点树。
+ *
+ * 流程：
+ *   1. chunkText 把资料切成 ~600 字的块（不硬切词，按句/段边界）
+ *   2. 每块喂 LLM，抽取 1~3 条「可复述的独立观点」+（可选）主题分类
+ *   3. 合并去重（相同/高度相似的句子只留一条，保权重高的来源）
+ *   4. 用主题分类把叶子挂到 branch 下：root → branch(主题) → concept(观点)
+ *      —— 树存在 knowledgeGraph 里（parentId 指向父节点），对话时按问题检索、
+ *      顺着层级钻取，而不是平铺扫 279 个 chunk。
+ *
+ * 产出：
+ *   - 节点数 / 分支数 / 覆盖率（已处理块数 / 总块数）/ 耗时（便于「怎么知道做成了」）
+ */
+
+import { v4 as uuidv4 } from 'uuid';
+import { chunkText, type TextChunk } from './chunking.js';
+import { chatJSON } from './analysis/llm.js';
+import { errorMessage } from './errors.js';
+import type { KnowledgeNode } from './personaAgent.js';
+
+/** 抽取产物：一条独立观点 */
+export interface ExtractedPoint {
+  /** 可复述的观点（一句话，<= 60 字） */
+  point: string;
+  /** 主题（用于归到哪个 branch）—— LLM 自由给；归并时按相似度聚 */
+  theme?: string;
+  /** 原文佐证（原句摘录，<= 120 字，可空） */
+  evidence?: string;
+}
+
+/** 分块抽取的回调（供 SSE 进度展示） */
+export type OnDistillProgress = (info: {
+  phase: 'chunking' | 'extracting' | 'merging';
+  done: number;
+  total: number;
+  /** 本块抽到的观点数（extracting 阶段） */
+  points?: number;
+  /** 失败时的原因（不中断整体流程，跳过该块） */
+  error?: string;
+}) => void;
+
+export interface DistillOptions {
+  /** 每块最大字数（默认 600，与检索分块一致） */
+  chunkSize?: number;
+  /** 最多处理多少块（防止超大资料刷爆 LLM；默认 60 块 ≈ 3.6 万字） */
+  maxChunks?: number;
+  /** 进度回调 */
+  onProgress?: OnDistillProgress;
+  /** 并发数（默认 2，平衡速度与限流） */
+  concurrency?: number;
+}
+
+export interface DistillResult {
+  nodes: KnowledgeNode[];
+  /** 树根节点（每份资料一个 root） */
+  roots: KnowledgeNode[];
+  stats: {
+    totalChunks: number;
+    processedChunks: number;
+    failedChunks: number;
+    points: number;
+    branches: number;
+    leaves: number;
+    durationMs: number;
+  };
+}
+
+/** 从 LLM 返回里取点（容错：字符串/对象都接受） */
+function normalizePoints(raw: unknown): ExtractedPoint[] {
+  const arr = Array.isArray(raw) ? raw : [];
+  const out: ExtractedPoint[] = [];
+  for (const item of arr) {
+    if (typeof item === 'string') {
+      const p = item.trim();
+      if (p) out.push({ point: p });
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      const o = item as Record<string, unknown>;
+      const p = typeof o.point === 'string' ? o.point.trim() : '';
+      if (!p) continue;
+      out.push({
+        point: p,
+        theme: typeof o.theme === 'string' ? o.theme.trim() : undefined,
+        evidence: typeof o.evidence === 'string' ? o.evidence.trim() : undefined,
+      });
+    }
+  }
+  return out;
+}
+
+/** 观点去重键：去掉空白与标点后比较 */
+function pointKey(p: string): string {
+  return p.replace(/[\s，。、；：？！,.!?;:]+/g, '').toLowerCase();
+}
+
+/** 两段文本相似度（字符 bigram Jaccard，用于判重/归并主题） */
+function similarity(a: string, b: string): number {
+  const norm = (t: string) => t.replace(/[\s，。、；：？！,.!?;:]+/g, '');
+  const grams = (t: string) => {
+    const s = norm(t);
+    const set = new Set<string>();
+    for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2));
+    return set;
+  };
+  const A = grams(a);
+  const B = grams(b);
+  if (A.size === 0 || B.size === 0) return 0;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+
+/** 抽取单块的提示词 */
+function buildExtractPrompt(chunk: TextChunk, materialTitle: string, totalChunks: number): string {
+  return `下面是一份学习资料《${materialTitle}》的第 ${chunk.index + 1}/${totalChunks} 块。
+请从这块内容里抽出「可复述的独立观点」——即这条资料想教人的判断/原则/方法/案例启示，
+用一句话说清（每条 <= 60 字，不要抄整段）。最多 3 条，没有就返回空数组。
+
+只输出 JSON：
+{ "points": [ { "point": "一句可复述的观点", "theme": "所属主题（2-8字，可空）", "evidence": "原文佐证片段（<=120字，可空）" } ] }
+
+要求：
+1. point 要独立可懂（脱离原文也能理解），不要写\"本文说了\"这类元描述；
+2. 优先抽取: 判断标准 / 原则 / 方法步骤 / 常见误区 / 案例启示；
+3. theme 用来归类（比如\"开场\"\"推拉\"\"三阶段理论\"），同一主题尽量用同一词；
+4. 只输出 JSON。`;
+}
+
+/** 把观点集合拼成层级树：root → branch(主题) → leaf(观点) */
+function buildTree(
+  materialId: string,
+  materialTitle: string,
+  points: ExtractedPoint[],
+): { nodes: KnowledgeNode[]; branches: number; leaves: number } {
+  const now = new Date();
+  const nodes: KnowledgeNode[] = [];
+
+  // 1) root
+  const rootId = `root-${materialId.slice(0, 8)}`;
+  const root: KnowledgeNode = {
+    id: rootId,
+    type: 'root',
+    content: materialTitle,
+    sourceMaterialId: materialId,
+    weight: 1,
+    createdAt: now,
+  };
+  nodes.push(root);
+
+  // 2) 按 theme 归并到 branch（theme 为空/相近的归到「综合」）
+  const branchMap = new Map<string, KnowledgeNode>(); // themeKey → branch node
+  let bi = 0;
+  const getBranch = (theme?: string): KnowledgeNode => {
+    const t = (theme || '').trim();
+    // 与已有 branch 主题做相似度归并（>=0.55 视为同一主题）
+    let existing: KnowledgeNode | undefined;
+    for (const b of branchMap.values()) {
+      if (t && similarity(t, b.content) >= 0.55) {
+        existing = b;
+        break;
+      }
+    }
+    if (existing) return existing;
+    const name = t || '综合';
+    const key = pointKey(name) || `branch-${bi}`;
+    const b: KnowledgeNode = {
+      id: `branch-${bi}`,
+      type: 'branch',
+      content: name,
+      parentId: rootId,
+      sourceMaterialId: materialId,
+      weight: 1,
+      createdAt: now,
+    };
+    bi += 1;
+    branchMap.set(key, b);
+    nodes.push(b);
+    return b;
+  };
+
+  // 3) 叶子观点 → 去重 → 挂 branch
+  const seen: string[] = [];
+  let li = 0;
+  for (const p of points) {
+    const key = pointKey(p.point);
+    if (!key || key.length < 4) continue;
+    // 与已采纳观点高度相似（>=0.8）就跳过（重复观点）
+    if (seen.some(s => similarity(s, key) >= 0.8)) continue;
+    seen.push(key);
+    const branch = getBranch(p.theme);
+    nodes.push({
+      id: `leaf-${li}`,
+      type: 'concept',
+      content: p.point,
+      parentId: branch.id,
+      sourceMaterialId: materialId,
+      evidence: p.evidence,
+      weight: 1,
+      createdAt: now,
+    });
+    li += 1;
+  }
+
+  return { nodes, branches: bi, leaves: li };
+}
+
+/**
+ * 对一份资料做分块抽取并合并成树（只建树，不写库）。
+ *
+ * 失败语义：单块失败只跳过该块（计入 failedChunks），不中断整体。
+ */
+export async function distillPersonaMaterial(input: {
+  id: string;
+  title: string;
+  content: string;
+}, options?: DistillOptions): Promise<{ tree: { nodes: KnowledgeNode[]; branches: number; leaves: number }; stats: DistillResult['stats'] }> {
+  const start = Date.now();
+  const maxChunks = options?.maxChunks ?? 60;
+  const concurrency = Math.max(1, Math.min(4, options?.concurrency ?? 2));
+  const onProgress = options?.onProgress;
+
+  const chunks = chunkText(input.content, { maxLength: options?.chunkSize ?? 600, overlap: 80 });
+  const totalChunks = chunks.length;
+  const target = chunks.slice(0, maxChunks);
+  /** 本次实际计划处理的块数（受 maxChunks 限制）——进度用这个，避免变成 1/279 */
+  const plannedChunks = target.length;
+
+  onProgress?.({ phase: 'chunking', done: 0, total: plannedChunks });
+
+  const allPoints: ExtractedPoint[] = [];
+  let failedChunks = 0;
+  let processed = 0;
+  /** 连续失败计数：LLM 不可用（无 key/断网）时早停，避免白跑 60 次 */
+  let consecutiveFailures = 0;
+  const MAX_CONSECUTIVE_FAILURES = 3;
+
+  // 小并发批量抽取
+  for (let i = 0; i < target.length; i += concurrency) {
+    if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+      console.warn(`[personaDistill] 连续 ${MAX_CONSECUTIVE_FAILURES} 块 LLM 不可用，提前停止（已处理 ${processed}/${plannedChunks} 块）`);
+      break;
+    }
+    const batch = target.slice(i, i + concurrency);
+    const results = await Promise.all(
+      batch.map(async (chunk) => {
+        try {
+          const { data, mock } = await chatJSON<{ points?: unknown }>({
+            label: `persona/distill#${chunk.index}`,
+            system: '你是知识观点抽取器。从给的学习资料片段中抽取独立可复述的观点。只输出 JSON。',
+            user: buildExtractPrompt(chunk, input.title, totalChunks),
+            temperature: 0.3,
+            maxTokens: 800,
+            mock: { points: [] },
+          });
+          if (mock) {
+            // LLM 不可用（无 key/超时）：该块无产出
+            return { index: chunk.index, points: [] as ExtractedPoint[], failed: true };
+          }
+          return { index: chunk.index, points: normalizePoints(data.points), failed: false };
+        } catch (e) {
+          console.warn(`[personaDistill] 块 #${chunk.index} 抽取失败:`, errorMessage(e, String(e)));
+          return { index: chunk.index, points: [] as ExtractedPoint[], failed: true };
+        }
+      })
+    );
+
+    for (const r of results) {
+      processed += 1;
+      if (r.failed) { failedChunks += 1; consecutiveFailures += 1; } else { consecutiveFailures = 0; }
+      allPoints.push(...r.points);
+      onProgress?.({ phase: 'extracting', done: processed, total: plannedChunks, points: r.points.length });
+    }
+  }
+
+  onProgress?.({ phase: 'merging', done: processed, total: plannedChunks });
+
+  const tree = buildTree(input.id, input.title, allPoints);
+
+  return {
+    tree,
+    stats: {
+      totalChunks,
+      processedChunks: processed,
+      failedChunks,
+      points: allPoints.length,
+      branches: tree.branches,
+      leaves: tree.leaves,
+      durationMs: Date.now() - start,
+    },
+  };
+}
+
+/**
+ * 多份资料依次蒸馏并合并成一棵森林（每份资料一个 root，共用同一函数）。
+ */
+export async function distillPersonaMaterials(
+  materials: Array<{ id: string; title?: string; content: string }>,
+  options?: DistillOptions & { onMaterial?: (idx: number, total: number) => void },
+): Promise<DistillResult> {
+  const start = Date.now();
+  const nodes: KnowledgeNode[] = [];
+  const roots: KnowledgeNode[] = [];
+  const totals = { totalChunks: 0, processedChunks: 0, failedChunks: 0, points: 0, branches: 0, leaves: 0 };
+
+  for (let mi = 0; mi < materials.length; mi++) {
+    const m = materials[mi];
+    options?.onMaterial?.(mi, materials.length);
+    const { tree, stats } = await distillPersonaMaterial(
+      { id: m.id, title: m.title || '学习资料', content: m.content },
+      options,
+    );
+    nodes.push(...tree.nodes);
+    roots.push(tree.nodes.find(n => n.type === 'root')!);
+    totals.totalChunks += stats.totalChunks;
+    totals.processedChunks += stats.processedChunks;
+    totals.failedChunks += stats.failedChunks;
+    totals.points += stats.points;
+    totals.branches += stats.branches;
+    totals.leaves += stats.leaves;
+  }
+
+  return {
+    nodes,
+    roots,
+    stats: { ...totals, durationMs: Date.now() - start },
+  };
+}
+
+
+/* ==================== 对话时的树形检索 ==================== */
+
+/**
+ * 按用户问题在知识树里检索相关节点（返回用于注入 prompt 的文本）。
+ *
+ * 树形检索（思维导图式）：
+ *   1) 先看 branch（主题）命中哪些 → 命中的主题整支展开（branch + 它的叶子）
+ *   2) 再按词面相似度在叶子里找命中（点+evidence+父 branch 名一起打分）
+ *   3) 都没命中时：给 root 主题列表（让模型知道有哪些分支可问），而不是硬塞前 6 个
+ *
+ * 与旧版 buildPersonaContext（取前 6 个节点）的区别：按问题选，不按序号选。
+ */
+export function retrievePersonaContext(
+  nodes: Array<{
+    id: string;
+    type?: string;
+    content?: string;
+    parentId?: string;
+    evidence?: string;
+    weight?: number;
+  }>,
+  query: string,
+  opts?: { maxLeaves?: number; maxBranches?: number },
+): string {
+  const all = nodes.filter(n => (n.content || '').trim());
+  if (all.length === 0) return '';
+  const maxLeaves = opts?.maxLeaves ?? 8;
+  const maxBranches = opts?.maxBranches ?? 4;
+
+  const roots = all.filter(n => n.type === 'root');
+  const branches = all.filter(n => n.type === 'branch');
+  const leaves = all.filter(n => n.type !== 'root' && n.type !== 'branch');
+  const byId = new Map(all.map(n => [n.id, n]));
+
+  // ── 查询词：只取「有意义」的项，避免虚词把一切刷命中 ──
+  // 中文 bigram 先过虚词/疑问词表（我该/怎么/什么/如何/是否...），否则短问句会把整棵树都拉进来
+  const STOP = new Set([
+    '怎么', '什么', '如何', '是否', '可以', '应该', '我的', '这个', '那个', '一下', '我想', '请问',
+    '为什么', '到底', '怎么办', '就是说', '然后', '但是', '所以', '如果', '的话', '一个', '我们',
+    '你们', '他们', '自己', '现在', '已经', '还是', '就是', '不是', '有没有', '能不能',
+  ]);
+  const q = (query || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const terms = new Set<string>();
+  for (const m of q.match(/[a-z0-9_]{2,}/g) ?? []) terms.add(m);
+  for (const run of q.match(/[\u4e00-\u9fff]+/g) ?? []) {
+    if (run.length === 1) continue; // 单字太泛，弃用
+    for (let i = 0; i < run.length - 1; i++) {
+      const bg = run.slice(i, i + 2);
+      if (!STOP.has(bg)) terms.add(bg);
+    }
+  }
+  const termsArr = [...terms];
+  if (termsArr.length === 0) {
+    // 没有任何有效词 → 退化为「主题目录」（不给具体叶子，避免污染）
+    return branches.length > 0
+      ? '■ 可用主题\n' + branches.slice(0, 12).map(b => `  - ${b.content}`).join('\n')
+      : '';
+  }
+
+  const scoreOf = (text: string): number => {
+    const t = text.toLowerCase();
+    let sc = 0;
+    for (const term of termsArr) if (t.includes(term)) sc += term.length;
+    return sc;
+  };
+
+  /** 一条命中：必须至少命中一个「非通用」词（bigram 命中的才算） */
+  const hit = (text: string): boolean => scoreOf(text) > 0;
+
+  // ── 1) 叶子命中（主路径）：content + evidence + 父 branch 名 ──
+  const leafScored = leaves
+    .map(l => {
+      const parent = l.parentId ? byId.get(l.parentId) : undefined;
+      const text = `${l.content || ''} ${l.evidence || ''} ${parent?.content || ''}`;
+      return { l, score: scoreOf(text), direct: hit(l.content || '') };
+    })
+    .filter(x => x.score > 0)
+    .sort((a, b) => b.score - a.score || (a.direct === b.direct ? 0 : a.direct ? -1 : 1));
+
+  const picked = new Map<string, { id: string; content?: string; type?: string; parentId?: string; evidence?: string }>();
+  const addLeaf = (l: any) => {
+    if (picked.size >= maxLeaves) return;
+    picked.set(l.id, l);
+  };
+
+  for (const { l } of leafScored) addLeaf(l);
+
+  // ── 2) 分支命中：只展开「该分支下最相关的叶子」，不整支全展开（避免 maxLeaves 失效） ──
+  if (picked.size < maxLeaves) {
+    const branchScored = branches
+      .map(b => ({ b, score: scoreOf(b.content || '') }))
+      .filter(x => x.score > 0)
+      .sort((x, y) => y.score - x.score)
+      .slice(0, maxBranches);
+    for (const { b } of branchScored) {
+      if (picked.size >= maxLeaves) break;
+      // 该分支下的叶子，按对该 query 的相关度排序，补位到上限
+      const under = leaves
+        .filter(l => l.parentId === b.id)
+        .map(l => ({ l, score: scoreOf(`${l.content || ''} ${l.evidence || ''}` ) }))
+        .sort((x, y) => y.score - x.score);
+      for (const { l } of under) {
+        if (picked.size >= maxLeaves) break;
+        picked.set(l.id, l);
+      }
+    }
+  }
+
+  // ── 3) 输出（层级缩进：■ 主题 → - 观点） ──
+  const chosen = [...picked.values()];
+  const chosenLeaves = chosen.filter(n => n.type !== 'root' && n.type !== 'branch');
+  const byBranch = new Map<string, typeof chosenLeaves>();
+  for (const l of chosenLeaves) {
+    const key = l.parentId || '__orphan__';
+    const list = byBranch.get(key) ?? [];
+    list.push(l);
+    byBranch.set(key, list);
+  }
+
+  const lines: string[] = [];
+  for (const b of branches) {
+    const ls = byBranch.get(b.id);
+    if (!ls || ls.length === 0) continue;
+    lines.push(`■ ${b.content}`);
+    for (const l of ls) lines.push(`  - ${l.content}${l.evidence ? '（原文：' + l.evidence.slice(0, 80) + '）' : ''}`);
+  }
+  const orphan = byBranch.get('__orphan__');
+  if (orphan && orphan.length > 0) {
+    lines.push('■ 相关观点');
+    for (const l of orphan) lines.push(`  - ${l.content}`);
+  }
+
+  // ── 4) 完全没命中 → 只给主题目录（让模型知道树里有什么，不硬塞具体观点） ──
+  if (lines.length === 0) {
+    if (branches.length > 0) {
+      lines.push('■ 可用主题（未命中具体问题，可参考以下主题）');
+      for (const b of branches.slice(0, 12)) lines.push(`  - ${b.content}`);
+    } else if (roots.length > 0) {
+      lines.push('■ 资料');
+      for (const r of roots.slice(0, 6)) lines.push(`  - ${r.content}`);
+    }
+  }
+
+  return lines.join('\n');
+}

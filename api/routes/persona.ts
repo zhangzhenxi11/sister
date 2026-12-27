@@ -3,12 +3,12 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   createPersonaAgent,
   generatePersonaFromMaterials,
-  mergeKnowledgeGraph,
   adjustKnowledgeWeights,
 } from '../services/personaAgent.js';
 import type { Persona } from '../data/store.js';
 import { getMaterials, getPersonas, addPersona, deletePersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
+import { distillPersonaMaterials } from '../services/personaDistill.js';
 
 const router = express.Router();
 
@@ -25,6 +25,8 @@ router.post('/persona', async (req: Request, res: Response): Promise<void> => {
     }
 
     let personaData: Omit<Persona, 'id' | 'createdAt' | 'updatedAt'>;
+    /** 蒸馏统计（分块数/节点数/耗时）：创建人格接口一并返回，便于验证内化是否成功 */
+    let distillStats: Record<string, number> | undefined;
 
     if (materialIds.length > 0) {
       const allMaterials = getMaterials();
@@ -38,6 +40,20 @@ router.post('/persona', async (req: Request, res: Response): Promise<void> => {
         return;
       }
 
+      // ---- ① 分块全文蒸馏：逐块抽观点 → 合并去重 → 层级树（root→branch→leaf）----
+      const distill = await distillPersonaMaterials(
+        selectedMaterials.map(m => ({
+          id: m.id,
+          title: m.title,
+          content: m.content || m.summary || '',
+        })),
+        { maxChunks: 60, concurrency: 2 },
+      );
+
+      // ---- ② 用人格画像（名称/描述/规则）——用蒸馏出的观点，而不是 summary ----
+      const distilledPoints = distill.nodes
+        .filter(n => n.type !== 'root' && n.type !== 'branch')
+        .map(n => n.content);
       personaData = {
         ...(await generatePersonaFromMaterials(
           selectedMaterials.map(m => ({
@@ -46,10 +62,16 @@ router.post('/persona', async (req: Request, res: Response): Promise<void> => {
             summary: m.summary,
             type: m.type,
           })),
-          name
+          name,
+          distilledPoints,
         )),
+        // ③ 知识图谱 = 层级树（覆盖之前 generate 里的平铺节点）
+        knowledgeGraph: distill.nodes,
         isActive: false,
       };
+
+      // ④ 蒸馏统计（耗时/节点数/覆盖率）——返回给前端，也能在 persona.stats 看
+      distillStats = distill.stats;
     } else {
       personaData = {
         name: name || 'AI人格',
@@ -85,13 +107,118 @@ router.post('/persona', async (req: Request, res: Response): Promise<void> => {
       updatedAt: new Date(),
       materialIds,
     };
+    // 蒸馏统计持久化到 persona.stats（「怎么知道做成了」的可查证据）
+    if (distillStats) {
+      persona.stats = { ...(persona.stats || { totalConversations: 0, successfulInteractions: 0, failedInteractions: 0, feedbackScores: [], lastUpdated: new Date() }), distill: distillStats as Persona['stats']['distill'] };
+    }
 
     addPersona(persona);
 
-    res.json({ success: true, data: persona });
+    // 附带蒸馏统计：方便「怎么知道做成了」——前端可展示，接口可核查
+    res.json({ success: true, data: persona, distill: distillStats });
   } catch (error) {
     console.error('Create persona error:', error);
     res.status(500).json({ success: false, error: 'Failed to create persona' });
+  }
+});
+
+/**
+ * POST /persona/stream —— 流式创建人格（SSE 进度）。
+ *
+ * 事件：
+ *   event: step  { step, name, status, detail? }  进度（分块抽取按块推进）
+ *   event: done  { persona, distill }             完成（含蒸馏统计：节点数/耗时/覆盖率）
+ *   event: error { message }
+ *
+ * 为什么单独开一条：分块全文抽取要逐块调 LLM（一本 10 万字书 ≈ 60 块 ≈ 1-3 分钟），
+ * 同步请求看不到进度、不知道卡在哪；SSE 能实时看到「第几块/共几块」和最终耗时。
+ */
+router.post('/persona/stream', async (req: Request, res: Response): Promise<void> => {
+  const { name, materialIds = [] } = req.body || {};
+  const ids: string[] = Array.isArray(materialIds) ? materialIds.filter((x: unknown): x is string => typeof x === 'string') : [];
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  const send = (event: string, data: unknown): void => {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  // 心跳保活（SSE 长时间无数据会被网关/浏览器掐断）
+  const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(': ping\n\n'); }, 15_000);
+  res.on('close', () => clearInterval(heartbeat));
+
+  try {
+    if (ids.length === 0) {
+      send('error', { message: 'materialIds 不能为空' });
+      res.end();
+      return;
+    }
+    const selectedMaterials = getMaterials().filter(m => ids.includes(m.id) && m.status === 'completed');
+    if (selectedMaterials.length === 0) {
+      send('error', { message: '没有可用的已完成资料' });
+      res.end();
+      return;
+    }
+
+    send('step', { step: 1, name: '开始蒸馏资料', status: 'done', detail: `${selectedMaterials.length} 份资料` });
+
+    const distill = await distillPersonaMaterials(
+      selectedMaterials.map(m => ({ id: m.id, title: m.title, content: m.content || m.summary || '' })),
+      {
+        maxChunks: 60,
+        concurrency: 2,
+        onProgress: (info) => {
+          if (info.phase === 'extracting') {
+            send('step', {
+              step: info.done,
+              name: `抽取观点 ${info.done}/${info.total} 块`,
+              status: info.done >= info.total ? 'done' : 'running',
+              detail: `本块 ${info.points ?? 0} 条观点`,
+            });
+          } else if (info.phase === 'merging') {
+            send('step', { step: info.total, name: '合并主题与观点树', status: 'done' });
+          }
+        },
+      },
+    );
+
+    const distilledPoints = distill.nodes.filter(n => n.type !== 'root' && n.type !== 'branch').map(n => n.content);
+    send('step', { step: 0, name: '生成人格画像', status: 'running' });
+    const personaData = {
+      ...(await generatePersonaFromMaterials(
+        selectedMaterials.map(m => ({ id: m.id, content: m.content || m.summary || '', summary: m.summary, type: m.type })),
+        name,
+        distilledPoints,
+      )),
+      knowledgeGraph: distill.nodes,
+      isActive: false,
+    };
+    send('step', { step: 0, name: '生成人格画像', status: 'done' });
+
+    const persona: Persona = {
+      ...personaData,
+      id: uuidv4(),
+      isActive: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      materialIds: ids,
+    };
+    persona.stats = {
+      ...(persona.stats || { totalConversations: 0, successfulInteractions: 0, failedInteractions: 0, feedbackScores: [], lastUpdated: new Date() }),
+      distill: distill.stats as Persona['stats']['distill'],
+    };
+    addPersona(persona);
+
+    send('done', { persona, distill: distill.stats });
+  } catch (error) {
+    console.error('Persona stream error:', error);
+    send('error', { message: errorMessage(error, '创建人格失败') });
+  } finally {
+    clearInterval(heartbeat);
+    res.end();
   }
 });
 
@@ -110,7 +237,17 @@ router.get('/persona/:id', (req: Request, res: Response): void => {
     return;
   }
 
-  res.json({ success: true, data: persona });
+  // 内化结果的可验证视图：树形统计 + 主题列表（不新增前端页面，仅供 API 核查）
+  const kg = persona.knowledgeGraph || [];
+  const summary = {
+    totalNodes: kg.length,
+    roots: kg.filter(n => n.type === 'root').length,
+    branches: kg.filter(n => n.type === 'branch').length,
+    leaves: kg.filter(n => n.type !== 'root' && n.type !== 'branch').length,
+    themes: kg.filter(n => n.type === 'branch').map(n => n.content).slice(0, 30),
+    distill: persona.stats?.distill ?? null,
+  };
+  res.json({ success: true, data: persona, treeSummary: summary });
 });
 
 router.put('/persona/:id/activate', (req: Request, res: Response): void => {
@@ -186,34 +323,48 @@ router.post('/persona/:id/learn', (req: Request, res: Response): void => {
     return;
   }
 
-  const merged = mergeKnowledgeGraph(
-    persona.knowledgeGraph || [],
-    newMaterials.map(m => ({
-      id: m.id,
-      content: m.content || m.summary || '',
-      summary: m.summary,
-      type: m.type,
-    }))
-  );
+  // 增量学习 = 对新资料跑一遍「分块全文蒸馏」（与创建人格同一逻辑），
+  // 然后把新树节点合并进现有 knowledgeGraph（同 sourceMaterialId 的旧节点/旧子树先清掉）
+  void (async () => {
+    try {
+      const distill = await distillPersonaMaterials(
+        newMaterials.map(m => ({ id: m.id, title: m.title, content: m.content || m.summary || '' })),
+        { maxChunks: 60, concurrency: 2 },
+      );
 
-  const existingIds = new Set(persona.materialIds || []);
-  for (const m of newMaterials) existingIds.add(m.id);
+      // 新资料的旧节点（若有）先移除：同 sourceMaterialId 的节点由新蒸馏结果替换
+      const newIds = new Set(newMaterials.map(m => m.id).filter(Boolean));
+      const kept = (persona.knowledgeGraph || []).filter(n => !n.sourceMaterialId || !newIds.has(n.sourceMaterialId));
+      const mergedGraph = [...kept, ...distill.nodes];
 
-  persona.materialIds = Array.from(existingIds);
-  persona.knowledgeGraph = merged.graph;
-  persona.updatedAt = new Date();
-  savePersonas(getPersonas());
+      const existingIds = new Set(persona.materialIds || []);
+      for (const m of newMaterials) existingIds.add(m.id);
 
-  res.json({
-    success: true,
-    data: {
-      personaId: persona.id,
-      added: merged.added,
-      updated: merged.updated,
-      totalMaterials: persona.materialIds.length,
-      totalKnowledgeNodes: persona.knowledgeGraph.length,
-    },
-  });
+      persona.materialIds = Array.from(existingIds);
+      persona.knowledgeGraph = mergedGraph;
+      persona.updatedAt = new Date();
+      if (!persona.stats) {
+        persona.stats = { totalConversations: 0, successfulInteractions: 0, failedInteractions: 0, feedbackScores: [], lastUpdated: new Date() };
+      }
+      persona.stats = { ...persona.stats, distill: distill.stats as Persona['stats']['distill'] };
+      savePersonas(getPersonas());
+
+      res.json({
+        success: true,
+        data: {
+          personaId: persona.id,
+          added: distill.stats.leaves,
+          updated: 0,
+          totalMaterials: persona.materialIds.length,
+          totalKnowledgeNodes: persona.knowledgeGraph.length,
+          distill: distill.stats,
+        },
+      });
+    } catch (error) {
+      console.error('Persona learn error:', error);
+      res.status(500).json({ success: false, error: errorMessage(error, '增量学习失败') });
+    }
+  })();
 });
 
 router.post('/persona/:id/feedback', (req: Request, res: Response): void => {

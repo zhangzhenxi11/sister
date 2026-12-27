@@ -18,6 +18,7 @@ import { generateResponse, generateAgentReply, type AgentHistoryMessage } from '
 import { errorMessage, friendlyUpstreamError } from '../services/errors.js';
 import { analyzeImage } from '../services/multimodal.js';
 import { createPersonaAgent } from '../services/personaAgent.js';
+import { retrievePersonaContext } from '../services/personaDistill.js';
 import { analyzeScreenshots } from '../services/analysis/index.js';
 import { collectFromAnalysis, collectSelfCorpus } from '../services/self/collect.js';
 import { selfRepo } from '../services/selfRepo.js';
@@ -156,11 +157,22 @@ function resolveTutorPrompt(tutorId: unknown): string | undefined {
 /**
  * 把人格转成「思路素材」文本（供 generateAgentReply 的 personaContext）。
  *
- * 只提供：名称 / 描述 / 规则 / 知识节点（前几条）。
- * 不提供 systemPrompt（那是旧式"角色扮演"用的，会把导师风格冲掉——与
+ * 只提供：名称 / 描述 / 规则 / **按问题检索到的知识树节点**。
+ * ⚠️ 不提供 systemPrompt（那是旧式"角色扮演"用的，会把导师风格冲掉——与
  *   「导师风格严格归导师」的边界冲突）。
+ *
+ * 检索方式：retrievePersonaContext（树形：分支→叶子，按 query 词面匹配）。
+ * 旧版是「取前 6 个固定节点」，改成按问题选之后，一本书的观点才真正可被问到。
  */
-function buildPersonaContext(persona: { name?: string; description?: string; rules?: Array<{ name?: string; action?: string }>; knowledgeGraph?: Array<{ content?: string }> }): string {
+function buildPersonaContext(
+  persona: {
+    name?: string;
+    description?: string;
+    rules?: Array<{ name?: string; action?: string }>;
+    knowledgeGraph?: Array<{ id: string; type?: string; content?: string; parentId?: string; evidence?: string; weight?: number }>;
+  },
+  query?: string,
+): string {
   const parts: string[] = [];
   if (persona.name) parts.push(`人格名称：${persona.name}`);
   if (persona.description) parts.push(`人格描述：${persona.description}`);
@@ -168,11 +180,12 @@ function buildPersonaContext(persona: { name?: string; description?: string; rul
     .map(r => [r.name, r.action].filter(Boolean).join('：'))
     .filter(Boolean);
   if (rules.length > 0) parts.push(`人格规则：${rules.join('；')}`);
-  const nodes = (persona.knowledgeGraph || [])
-    .map(k => (k.content || '').trim())
-    .filter(Boolean)
-    .slice(0, 6);
-  if (nodes.length > 0) parts.push(`知识节点：\n${nodes.map(n => `- ${n.slice(0, 300)}`).join('\n')}`);
+
+  const graph = persona.knowledgeGraph || [];
+  if (graph.length > 0) {
+    const tree = retrievePersonaContext(graph, query || '', { maxLeaves: 8, maxBranches: 4 });
+    if (tree) parts.push(`知识（按问题从树中检索）：\n${tree}`);
+  }
   return parts.join('\n');
 }
 
@@ -626,7 +639,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
 
     // 人格：作为「思路/知识来源」注入（不改变导师的说话风格）
     const persona = typeof personaId === 'string' && personaId ? getPersonaById(personaId) : undefined;
-    const personaContext = persona ? buildPersonaContext(persona) : undefined;
+    const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     const reply = await generateAgentReply({
       history,

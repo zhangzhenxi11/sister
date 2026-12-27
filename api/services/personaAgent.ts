@@ -29,9 +29,15 @@ export interface Persona {
 
 export interface KnowledgeNode {
   id: string;
-  type: 'concept' | 'strategy' | 'example' | 'rule';
+  /** 节点类型：根 / 分支主题 / 叶子观点。树形结构（思维导图式）用于检索时按层下钻 */
+  type: 'root' | 'branch' | 'concept' | 'strategy' | 'example' | 'rule';
+  /** 节点内容（叶子=一条可复述的观点；branch=主题名；root=资料根） */
   content: string;
+  /** 父节点 id：构成层级树（思维导图式结构）；root 无 parentId */
+  parentId?: string;
   sourceMaterialId?: string;
+  /** 叶子观点在原文中的摘录（便于溯源/校对） */
+  evidence?: string;
   embedding?: number[];
   /** 权重：检索打分用（weight*20）；随用户反馈动态加权/衰减，范围 0.2~3 */
   weight: number;
@@ -55,6 +61,16 @@ export interface PersonaStats {
   failedInteractions: number;
   feedbackScores: number[];
   lastUpdated: Date;
+  /** 最近一次「蒸馏内化」的统计（节点数/耗时；写入 self/persona 时可验证） */
+  distill?: {
+    totalChunks: number;
+    processedChunks: number;
+    failedChunks: number;
+    points: number;
+    branches: number;
+    leaves: number;
+    durationMs: number;
+  };
 }
 
 export interface UserFeedback {
@@ -587,14 +603,16 @@ export function adjustKnowledgeWeights(
 
 export async function generatePersonaFromMaterials(
   materials: Array<{ id: string; content: string; summary?: string; type: string }>,
-  customName?: string
+  customName?: string,
+  /** 可选：已蒸馏出的观点（来自 personaDistill）。有则用它生成画像（而不是只看 summary） */
+  distilledPoints?: string[],
 ): Promise<Omit<Persona, 'id' | 'createdAt' | 'updatedAt'>> {
-  const openai = getOpenAI();
   const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
-  const contentSummary = materials.map(m => 
-    `[${m.type}] ${m.summary || m.content.slice(0, 1000)}`
-  ).join('\n\n---\n\n');
+  // 画像来源：优先用蒸馏出的观点（覆盖全文）；没有才退回 summary（<=1000字）
+  const contentSummary = distilledPoints && distilledPoints.length > 0
+    ? `${materials.map(m => `-[b][${m.type}] ${m.summary || ''}`).join('\n')}\n\n## 从全文蒸馏出的观点（节选 ${Math.min(distilledPoints.length, 60)} 条）\n${distilledPoints.slice(0, 60).map((p, i) => `${i + 1}. ${p}`).join('\n')}`
+    : materials.map(m => `[${m.type}] ${m.summary || m.content.slice(0, 1000)}`).join('\n\n---\n\n');
 
   const generationPrompt = `
 请根据以下学习资料，创建一个独特的AI人格配置。
@@ -621,6 +639,9 @@ ${contentSummary}
   let parsed: Record<string, unknown>;
   
   try {
+    // 注意：getOpenAI() 必须在 try 内 —— 无 key 时它会抛错，
+    // 放在外面会让「降级到默认画像」失效（整个创建人格失败）
+    const openai = getOpenAI();
     const response = await openai.chat.completions.create({
       model,
       messages: [
