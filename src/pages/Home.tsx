@@ -171,6 +171,15 @@ export default function Home() {
           </Link>
         </div>
 
+        {authMode === 'passcode' && (
+          <div className="mt-6 rounded-xl bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-700 leading-relaxed">
+            <p className="font-medium mb-1">内测说明</p>
+            <p>· 用群口令 + 昵称即可进入，数据按昵称独立保存</p>
+            <p>· 内容由 AI 生成，可能有误，请自行判断；涉及隐私请先脱敏</p>
+            <p>· 用量有限（每人每天有额度），遇到失败可稍后再试</p>
+          </div>
+        )}
+
         <div className="mt-8 text-center">
           <Heart className="w-6 h-6 text-indigo-500 mx-auto mb-2" />
           <p className="text-xs text-gray-400">用AI赋能你的情感成长</p>
