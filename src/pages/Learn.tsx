@@ -276,6 +276,10 @@ export default function Learn() {
                 `如非必要可删除其中一份，避免重复占用检索。`
               );
             } else if (data.degraded) showNotice(`「${file.name}」已处理，但向量服务降级为本地模式（可稍后重建索引）`);
+            else showNotice(`「${file.name}」已入库 ✓　下一步：勾选资料 → 点「一键AI分析创建人格」`);
+
+            // 上传完自动勾选这份新资料（省去用户再去列表里找）
+            setSelectedMaterials(prev => prev.includes(m.id) ? prev : [...prev, m.id]);
           } else {
             // 处理失败：状态已落库，展示失败原因
             if (data.data) {

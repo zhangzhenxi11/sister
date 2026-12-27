@@ -254,7 +254,7 @@ class PersonaAgent {
 
   private async think(context: ProcessingContext, contextInfo: string): Promise<ThoughtProcess> {
     const openai = getOpenAI();
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
     const thinkingPrompt = `
 你正在以"${this.persona.name}"的身份思考如何回复用户。
@@ -300,7 +300,7 @@ ${context.userMessage}
 
   private async execute(userMessage: string, thoughtProcess: ThoughtProcess, contextInfo: string): Promise<ExecutionResult> {
     const openai = getOpenAI();
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
     console.log('=== Execute Phase ===');
     console.log('contextInfo:', contextInfo ? contextInfo.slice(0, 200) : 'EMPTY');
@@ -409,7 +409,7 @@ ${rulesContent ? `\n# 人格规则（按优先级从高到低）\n${rulesContent
     }
 
     const openai = getOpenAI();
-    const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+    const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
     const recentFeedback = this.feedbackHistory.slice(-10);
     
@@ -607,7 +607,7 @@ export async function generatePersonaFromMaterials(
   /** 可选：已蒸馏出的观点（来自 personaDistill）。有则用它生成画像（而不是只看 summary） */
   distilledPoints?: string[],
 ): Promise<Omit<Persona, 'id' | 'createdAt' | 'updatedAt'>> {
-  const model = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+  const model = getLlmOverride().model || process.env.OPENAI_MODEL || 'gpt-4o-mini';
 
   // 画像来源：优先用蒸馏出的观点（覆盖全文）；没有才退回 summary（<=1000字）
   const contentSummary = distilledPoints && distilledPoints.length > 0
