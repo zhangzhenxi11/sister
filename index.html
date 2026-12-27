@@ -21,6 +21,9 @@
     <!-- iOS 会把长串数字识别成电话，聊天内容里容易误触发 -->
     <meta name="format-detection" content="telephone=no" />
 
+    <!-- 访问统计（匿名页面浏览，仅应用所有者可见） -->
+    <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+
     <script type="module">
       if (import.meta.hot?.on) {
         import.meta.hot.on('vite:error', (error) => {
