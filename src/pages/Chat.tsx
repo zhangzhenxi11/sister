@@ -4,7 +4,7 @@
  * 对话与分析合一：
  * - 发文字 = 聊天；发图（可多张）= 自动分析，出结构化卡片
  * - 分析后可继续追问，模型记得上下文与该人物画像
- * - 顶部有两组选择：跟谁聊（人物 tab）、用哪位导师的风格
+ * - 顶部有选择：跟谁聊（人物 tab）、用哪种「思路」（内置思路 / 学习资料人格，二合一）
  * - 图片只用于当轮，不落库
  */
 import { useState, useRef, useEffect } from 'react';
@@ -30,13 +30,23 @@ const MAX_IMAGES = 9;
 /** 人物少于等于这个数时平铺 tab，超过则收成下拉 */
 const TAB_LIMIT = 5;
 
-/** 情感导师（回复风格） */
-const TUTORS = [
+/**
+ * 内置思路（2026-12-29 合并后）：
+ * 以前是「导师 4 风格」+「人格（思路）」两个选择器，语义混淆；
+ * 现在合成一个「思路」选择器：内置思路 + 学习资料人格。
+ *  - jiushu = 默认（九术流水线，无 systemPrompt）
+ *  - gentle/rational/humorous/direct = 各有 systemPrompt 的说话风格
+ */
+const BUILTIN_THOUGHTS = [
+  { id: 'jiushu', name: '默认（九术流水线）', desc: '按规则引擎 + 九术知识库走八步流水线' },
   { id: 'gentle', name: '温柔倾听', desc: '先共情再建议' },
   { id: 'rational', name: '理性分析', desc: '看清结构再行动' },
   { id: 'humorous', name: '幽默犀利', desc: '笑着把话说透' },
   { id: 'direct', name: '直给答案', desc: '少废话，怎么办' },
 ] as const;
+
+/** 记住上次选的「思路」（人格 or 内置思路），跨刷新/跨设备保留 */
+const THOUGHT_STORAGE_KEY = 'guanlan-chat-thought';
 
 const STRATEGY_STYLES: Record<string, string> = {
   advance: 'bg-emerald-100 text-emerald-700',
@@ -485,11 +495,18 @@ export default function Chat() {
   /** 待发送的多张图片 */
   const [selectedImages, setSelectedImages] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
-  const [tutorId, setTutorId] = useState<string>('gentle');
-  const [showTutorPicker, setShowTutorPicker] = useState(false);
-  /** 学习资料创建的人格（思路/知识来源）；null = 默认九术流水线 */
-  const [personaId, setPersonaId] = useState<string | null>(null);
-  const [showPersonaPicker, setShowPersonaPicker] = useState(false);
+  /**
+   * 统一「思路」选择（2026-12-29 合并）：内置思路 id 或 人格 id。
+   * 初值从 localStorage 恢复——用户反馈"每次进来都要重新选，很烦"。
+   */
+  const [thoughtId, setThoughtIdState] = useState<string>(() => {
+    try { return localStorage.getItem(THOUGHT_STORAGE_KEY) || 'jiushu'; } catch { return 'jiushu'; }
+  });
+  const [showThoughtPicker, setShowThoughtPicker] = useState(false);
+  const setThoughtId = (id: string) => {
+    setThoughtIdState(id);
+    try { localStorage.setItem(THOUGHT_STORAGE_KEY, id); } catch { /* 忽略 */ }
+  };
   const { personas, loadPersonas } = useLearnStore();
   const [showProfile, setShowProfile] = useState(false);
   const [showNewPerson, setShowNewPerson] = useState(false);
@@ -508,20 +525,28 @@ export default function Chat() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const activePerson = persons.find(p => p.id === activePersonId) ?? null;
-  const activeTutor = TUTORS.find(t => t.id === tutorId) ?? TUTORS[0];
-  const activePersona = personaId ? personas.find(p => p.id === personaId) ?? null : null;
+  /** 统一思路：先看内置思路，再看人格；都没有则回落到默认 */
+  const activeThought = (() => {
+    const b = BUILTIN_THOUGHTS.find(t => t.id === thoughtId);
+    if (b) return { id: b.id, name: b.name, desc: b.desc, kind: 'builtin' as const };
+    const p = personas.find(x => x.id === thoughtId);
+    if (p) return { id: p.id, name: p.name, desc: p.description || '学习资料人格', kind: 'persona' as const };
+    return { id: 'jiushu', name: BUILTIN_THOUGHTS[0].name, desc: BUILTIN_THOUGHTS[0].desc, kind: 'builtin' as const };
+  })();
+  /** 当前选的是否为学习资料人格（复盘指引按人格匹配时用） */
+  const activePersona = activeThought.kind === 'persona' ? activeThought : null;
 
   /**
    * 输入框联动的「思路指引」：
-   *   - 用户选了人格（personaId）→ 取最近复盘里按该人格生成的指引（source=persona 且名字对得上）
-   *   - 没选人格（默认九术）→ 取最近复盘的九术指引（source=jiushu）
+   *   - 用户选的是人格 → 取最近复盘里按该人格生成的指引（source=persona 且名字对得上）
+   *   - 选内置思路（含默认九术）→ 取最近复盘的九术指引（source=jiushu）
    * 两者对不上时不硬展示（说明上次复盘用的不是当前思路），给出「切回默认/换人格重复盘」的提示。
    */
   const reviewGuide = lastReview?.decision?.tacticGuide ?? null;
   const guideMatchesCurrent = (() => {
     if (!reviewGuide) return false;
-    if (personaId) {
-      return reviewGuide.source === 'persona' && reviewGuide.sourceName === activePersona?.name;
+    if (activePersona) {
+      return reviewGuide.source === 'persona' && reviewGuide.sourceName === activePersona.name;
     }
     return reviewGuide.source !== 'persona';
   })();
@@ -696,8 +721,8 @@ export default function Chat() {
       text,
       images: imageData.length > 0 ? imageData : undefined,
       personId: activePersonId,
-      tutorId,
-      personaId: personaId ?? undefined,
+      // 统一思路：内置 id 或 人格 id 都走这个字段（后端按 id 识别）
+      thoughtId,
       // P1-1：补充思路随本次请求发出；发送后清空（避免下一轮被误带）
       extraThought: thought.trim() || undefined,
     });
@@ -881,85 +906,53 @@ export default function Chat() {
           </div>
         )}
 
-        {/* 导师选择（回复风格） */}
+        {/* 统一选择器：思路 = 顾问怎么想 + 怎么说（内置思路 / 学习资料人格 二合一） */}
         <div className="px-3 pb-2 pt-1">
           <div className="relative">
             <button
-              onClick={() => setShowTutorPicker(v => !v)}
+              onClick={() => setShowThoughtPicker(v => !v)}
               className="flex items-center gap-1.5 text-[11px] text-gray-500 hover:text-indigo-600"
             >
-              <GraduationCap className="w-3.5 h-3.5" />
-              <span>导师：{activeTutor.name}</span>
+              <Brain className="w-3.5 h-3.5" />
+              <span>{activeThought.kind === 'persona' ? `人格：${activeThought.name}` : `思路：${activeThought.name}`}</span>
               <span className="text-gray-300">·</span>
-              <span className="text-gray-400">{activeTutor.desc}</span>
+              <span className="text-gray-400">{activeThought.desc}</span>
+              <ChevronDown className="w-3 h-3" />
             </button>
 
-            {showTutorPicker && (
-              <div className="absolute left-0 top-full mt-1.5 w-64 bg-white rounded-xl shadow-lg border z-30 overflow-hidden">
-                {TUTORS.map(t => (
+            {showThoughtPicker && (
+              <div className="absolute left-0 top-full mt-1.5 w-64 bg-white rounded-xl shadow-lg border z-30 overflow-hidden max-h-72 overflow-y-auto">
+                <p className="px-3 pt-2 pb-1 text-[10px] text-gray-400">内置思路</p>
+                {BUILTIN_THOUGHTS.map(t => (
                   <button
                     key={t.id}
-                    onClick={() => { setTutorId(t.id); setShowTutorPicker(false); }}
+                    onClick={() => { setThoughtId(t.id); setShowThoughtPicker(false); }}
                     className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-gray-50 ${
-                      tutorId === t.id ? 'bg-indigo-50' : ''
+                      activeThought.id === t.id ? 'bg-indigo-50' : ''
                     }`}
                   >
                     <div>
                       <p className="text-xs font-medium text-gray-800">{t.name}</p>
                       <p className="text-[10px] text-gray-500">{t.desc}</p>
                     </div>
-                    {tutorId === t.id && <Check className="w-3.5 h-3.5 text-indigo-600" />}
+                    {activeThought.id === t.id && <Check className="w-3.5 h-3.5 text-indigo-600" />}
                   </button>
                 ))}
-              </div>
-            )}
-          </div>
 
-          {/* 人格（思路/知识来源）：不选 = 默认九术流水线 */}
-          <div className="relative mt-1">
-            <button
-              onClick={() => setShowPersonaPicker(v => !v)}
-              className="flex items-center gap-1.5 text-[11px] text-gray-500 hover:text-indigo-600"
-            >
-              <Brain className="w-3.5 h-3.5" />
-              <span>
-                {activePersona ? `人格：${activePersona.name}` : '思路：默认（九术流水线）'}
-              </span>
-              {!activePersona && (
-                <>
-                  <span className="text-gray-300">·</span>
-                  <span className="text-gray-400">未使用学习资料人格</span>
-                </>
-              )}
-            </button>
-
-            {showPersonaPicker && (
-              <div className="absolute left-0 top-full mt-1.5 w-64 bg-white rounded-xl shadow-lg border z-30 overflow-hidden max-h-64 overflow-y-auto">
-                <button
-                  onClick={() => { setPersonaId(null); setShowPersonaPicker(false); }}
-                  className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-gray-50 ${
-                    personaId === null ? 'bg-indigo-50' : ''
-                  }`}
-                >
-                  <div>
-                    <p className="text-xs font-medium text-gray-800">默认（九术流水线）</p>
-                    <p className="text-[10px] text-gray-500">按规则引擎 + 九术知识库走八步流水线</p>
-                  </div>
-                  {personaId === null && <Check className="w-3.5 h-3.5 text-indigo-600" />}
-                </button>
+                <p className="px-3 pt-2 pb-1 text-[10px] text-gray-400 border-t border-gray-50">学习资料人格</p>
                 {personas.map(p => (
                   <button
                     key={p.id}
-                    onClick={() => { setPersonaId(p.id); setShowPersonaPicker(false); }}
+                    onClick={() => { setThoughtId(p.id); setShowThoughtPicker(false); }}
                     className={`w-full px-3 py-2 text-left flex items-center justify-between hover:bg-gray-50 ${
-                      personaId === p.id ? 'bg-indigo-50' : ''
+                      activeThought.id === p.id ? 'bg-indigo-50' : ''
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-medium text-gray-800 truncate">{p.name}</p>
                       <p className="text-[10px] text-gray-500 truncate">{p.description || '学习资料人格'}</p>
                     </div>
-                    {personaId === p.id && <Check className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />}
+                    {activeThought.id === p.id && <Check className="w-3.5 h-3.5 text-indigo-600 flex-shrink-0" />}
                   </button>
                 ))}
                 {personas.length === 0 && (
@@ -1112,7 +1105,7 @@ export default function Chat() {
                 {reviewGuide && !guideMatchesCurrent && (
                   <p className="mb-2 text-[10px] text-gray-400 leading-relaxed">
                     上次复盘用的是「{reviewGuide.source === 'persona' ? reviewGuide.sourceName : '九术'}」思路，
-                    当前选的是「{personaId ? activePersona?.name : '默认九术'}」；去「详情」里用当前思路重新复盘即可看到对应指引。
+                    当前选的是「{activePersona ? activePersona.name : '默认九术'}」；去「详情」里用当前思路重新复盘即可看到对应指引。
                   </p>
                 )}
 

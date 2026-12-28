@@ -29,7 +29,7 @@ import { searchSimilar } from '../services/vectorStore.js';
 import { conversationRepo } from '../services/chatRepo.js';
 import { personRepo } from '../services/personRepo.js';
 import type { Person } from '../services/personTypes.js';
-import { getPersonaById, getReviews, type StoredMessage } from '../data/store.js';
+import { getPersonaById, getPersonas, getReviews, type StoredMessage } from '../data/store.js';
 import { generatePortrait, getPortrait, getConfirmedPortraitText, resolvePortraitItems } from '../services/portrait/index.js';
 import { llmQuota } from '../services/usage.js';
 
@@ -165,35 +165,70 @@ function buildSelfContext(profile: SelfProfile): string {
 }
 
 /**
- * 情感导师预设。
+ * 「思路 / 人格」统一选择模型（2026-12-29 用户定稿 · 勿再拆回两组选择）
  *
- * 导师是一个完整的外部参谋：思路、视角、语气、措辞都归导师本人。
- * 说话风格严格遵循导师设定，**不掺入使用者的个人风格**（styleContext 只用于
- * 「使用者本人要发出去的话术候选」，见 services/chat.ts 的注入分层）。
+ * 旧版有两个互不感知的选择器：
+ *   ① 导师 4 风格（gentle/rational/humorous/direct）→ systemPrompt（语气措辞）
+ *   ② 人格 personaId → personaContext（知识来源）
+ * 用户反馈两者语义混淆、前者"不一定有作用"。现合并为**一个选择器**，
+ * 一个选项 = 一种「顾问思路」，同时定下：怎么想（知识来源）+ 怎么说话（风格）。
+ *
+ * 两类选项：
+ *   - 内置思路（id 固定，永远可选）：九术流水线 / 温柔倾听 / 理性分析 / 幽默犀利 / 直给答案
+ *   - 学习资料人格（动态，id = personaId）：知识树提供依据 + 自己的说话风格
+ *
+ * 兼容：旧请求仍可能只传 tutorId（旧版前端/缓存）→ resolveId 优先用
+ * personaId（若为内置 id）再退 tutorId，都不识别则走默认。
  */
-const TUTOR_PROMPTS: Record<string, { name: string; prompt: string }> = {
+
+/** 内置思路：`jiushu` = 默认九术流水线（无 systemPrompt、无 personaContext） */
+const BUILTIN_THOUGHTS: Record<string, { name: string; desc: string; prompt?: string }> = {
+  jiushu: {
+    name: '默认（九术流水线）',
+    desc: '按规则引擎 + 九术知识库走八步流水线',
+  },
   gentle: {
     name: '温柔倾听',
+    desc: '先共情再建议',
     prompt: '你是一位温柔耐心的情感顾问。先共情、接住对方的情绪，再给建议。语气柔和，多用"我理解""这确实难受"，不说教、不指责。建议要具体可执行。',
   },
   rational: {
     name: '理性分析',
+    desc: '看清结构再行动',
     prompt: '你是一位理性清醒的情感顾问。直接指出关系中的结构问题与双方博弈，用事实和逻辑说话，不灌鸡汤。语气冷静但不冷漠，结论明确。',
   },
   humorous: {
     name: '幽默犀利',
+    desc: '笑着把话说透',
     prompt: '你是一位幽默犀利的情感顾问。用轻松机锋的方式点破问题，可以适度自嘲和调侃，但绝不刻薄贬低。让人笑完之后能真正想明白。',
   },
   direct: {
     name: '直给答案',
+    desc: '少废话，怎么办',
     prompt: '你是一位干脆利落的情感顾问。不铺垫、不共情，直接给出该怎么做、该说什么，附一句极简理由。篇幅控制在三句以内。',
   },
 };
 
-/** 按导师 ID 取系统提示词；未指定或无效时返回 undefined（走默认系统提示） */
-function resolveTutorPrompt(tutorId: unknown): string | undefined {
-  if (typeof tutorId !== 'string') return undefined;
-  return TUTOR_PROMPTS[tutorId]?.prompt;
+/**
+ * 解析「本轮思路」——把两个旧入参收敛成一个结果。
+ *
+ * 优先级：`personaId`（若是内置 id → 内置思路；否则视为人格 id）→ `tutorId`（旧请求兼容）→ 默认九术。
+ * 返回的 `systemPrompt` 只在内置思路有 prompt 时存在（人格不碰导师风格，见下方 buildPersonaContext 注释）。
+ */
+function resolveThought(
+  rawPersonaId: unknown,
+  rawTutorId: unknown,
+): { builtinId?: string; prompt?: string } {
+  const pid = typeof rawPersonaId === 'string' ? rawPersonaId : '';
+  if (pid && BUILTIN_THOUGHTS[pid]) {
+    return { builtinId: pid, prompt: BUILTIN_THOUGHTS[pid].prompt };
+  }
+  if (pid) return {}; // 走人格路径（由调用方按 personaId 查库）
+  const tid = typeof rawTutorId === 'string' ? rawTutorId : '';
+  if (tid && BUILTIN_THOUGHTS[tid]) {
+    return { builtinId: tid, prompt: BUILTIN_THOUGHTS[tid].prompt };
+  }
+  return { builtinId: 'jiushu' };
 }
 
 /**
@@ -203,6 +238,8 @@ function resolveTutorPrompt(tutorId: unknown): string | undefined {
  * ⚠️ 不提供 systemPrompt（那是旧式"角色扮演"用的，会把导师风格冲掉——与
  *   「导师风格严格归导师」的边界冲突）。
  *
+ * 合并后：人格 + 导师风格 = 同一个选择（思路）。所以人格选项本来就带
+ * 它自己的「风格」；只有内置思路才用 systemPrompt 定风格。
  * 检索方式：retrievePersonaContext（树形：分支→叶子，按 query 词面匹配）。
  * 旧版是「取前 6 个固定节点」，改成按问题选之后，一本书的观点才真正可被问到。
  */
@@ -231,11 +268,43 @@ function buildPersonaContext(
   return parts.join('\n');
 }
 
-/** 导师列表（前端渲染选择器用） */
-router.get('/tutors', (_req: Request, res: Response): void => {
+/**
+ * 思路选项（前端渲染统一选择器用）。
+ * 合并前叫 `/tutors`（只有 4 个导师风格）；现在返回「内置思路 + 学习资料人格」两类。
+ * `/tutors` 保留为兼容别名（返回内置部分），新前端走 `/thoughts`。
+ */
+function listThoughts(userId: string): Array<{
+  id: string;
+  name: string;
+  desc: string;
+  kind: 'builtin' | 'persona';
+}> {
+  const builtins = Object.entries(BUILTIN_THOUGHTS).map(([id, v]) => ({
+    id,
+    name: v.name,
+    desc: v.desc,
+    kind: 'builtin' as const,
+  }));
+  const personas = getPersonas()
+    .filter(p => p.userId === userId || !p.userId)
+    .map(p => ({
+      id: p.id,
+      name: p.name,
+      desc: p.description || '学习资料人格',
+      kind: 'persona' as const,
+    }));
+  return [...builtins, ...personas];
+}
+
+router.get('/thoughts', (req: Request, res: Response): void => {
+  res.json({ success: true, data: listThoughts(currentUser(req)) });
+});
+
+/** 兼容旧前端：只返回内置思路 */
+router.get('/tutors', (req: Request, res: Response): void => {
   res.json({
     success: true,
-    data: Object.entries(TUTOR_PROMPTS).map(([id, v]) => ({ id, name: v.name })),
+    data: listThoughts(currentUser(req)).filter(t => t.kind === 'builtin'),
   });
 });
 
@@ -521,7 +590,7 @@ router.patch('/agent/conversations/:id', async (req: Request, res: Response): Pr
  * 无图时直接用一条 step 表示"正在思考"，随后 done。
  */
 router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response): Promise<void> => {
-  const { personId, conversationId, message = '', image, images, useRag = false, extraThought, personaId } = req.body || {};
+  const { personId, conversationId, message = '', image, images, useRag = false, extraThought, personaId, tutorId } = req.body || {};
   const text = String(message || '').trim();
 
   const imageList: string[] = [];
@@ -679,10 +748,13 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     const selfContext = buildSelfContext(self);
     const styleContext = buildStyleContext(self.styleCard);
 
-    // 人格：作为「思路/知识来源」注入（不改变导师的说话风格）
+    // 思路（合并后的统一选择）：内置思路（systemPrompt）或 人格（personaContext）
     // 人格按用户隔离：只能用「自己的」或历史共享人格（没有 userId）；别人的 personaId 查不到
-    const cand = typeof personaId === 'string' && personaId ? getPersonaById(personaId) : undefined;
-    const persona = cand && (cand.userId === userId || !cand.userId) ? cand : undefined;
+    const thought = resolveThought(personaId, tutorId);
+    const personaOnly = !thought.builtinId && typeof personaId === 'string' && personaId
+      ? getPersonaById(personaId)
+      : undefined;
+    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId) ? personaOnly : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     const reply = await generateAgentReply({
@@ -692,7 +764,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
       selfContext: selfContext || undefined,
       styleContext: styleContext || undefined,
       personaContext,
-      systemPrompt: resolveTutorPrompt(req.body?.tutorId),
+      systemPrompt: thought.prompt,
       useRag: Boolean(useRag),
     });
     send('step', { step: 1, name: '理解你的问题', status: 'done', detail: person ? `已结合「${person.name}」的画像` : undefined });
@@ -710,18 +782,25 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
         .catch(e => console.error('Self 语料采集失败（不影响对话）:', errorMessage(e)));
     }
 
+    // 记录本轮思考来源（人格名 或 内置思路名）；默认九术不标
+    const thoughtName = persona
+      ? persona.name
+      : thought.builtinId && thought.builtinId !== 'jiushu'
+        ? BUILTIN_THOUGHTS[thought.builtinId]?.name
+        : undefined;
+
     const updated = await conversationRepo.append(userId, convId, {
       role: 'assistant',
       content: reply,
       createdAt: new Date().toISOString(),
-      personaName: persona?.name,
+      personaName: thoughtName,
     });
     if (person) await personRepo.touch(userId, person.id, 2);
 
     send('done', {
       conversationId: convId,
       personId: person?.id,
-      personaName: persona?.name,
+      personaName: thoughtName,
       title: updated?.title ?? conv.title,
       message: userMsg,
       reply,
@@ -745,7 +824,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
  */
 router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Promise<void> => {
   try {
-    const { personId, conversationId, message = '', image, images, useRag = false, extraThought } = req.body || {};
+    const { personId, conversationId, message = '', image, images, useRag = false, extraThought, personaId, tutorId } = req.body || {};
     const text = String(message || '').trim();
 
     // 统一成图片数组：兼容单图 image 与多图 images
@@ -874,7 +953,14 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
       .map(m => ({ role: m.role as 'user' | 'assistant', content: m.content }));
 
     const personContext = person ? buildPersonContext(person) : undefined;
-    const systemPrompt = resolveTutorPrompt(req.body?.tutorId);
+
+    // 思路（合并后的统一选择）：内置思路 → systemPrompt；人格 → personaContext
+    const thought = resolveThought(personaId, tutorId);
+    const personaOnly = !thought.builtinId && typeof personaId === 'string' && personaId
+      ? getPersonaById(personaId)
+      : undefined;
+    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId) ? personaOnly : undefined;
+    const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     // P0-4：注入「我」的内核与说话风格
     const self = await selfRepo.getOrEmpty(userId);
@@ -889,7 +975,8 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
         personContext,
         selfContext: selfContext || undefined,
         styleContext: styleContext || undefined,
-        systemPrompt,
+        personaContext,
+        systemPrompt: thought.prompt,
         useRag: Boolean(useRag),
       });
     } catch (err) {

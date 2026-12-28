@@ -39,10 +39,12 @@ export interface SendInput {
   /** 多张图片的 data URI */
   images?: string[];
   personId?: string;
-  /** 学习资料创建的人格（思路/知识来源；不传=默认九术流水线） */
-  personaId?: string;
-  /** 情感导师（回复风格） */
-  tutorId?: string;
+  /**
+   * 「思路」——合并后的统一选择（2026-12-29）。
+   * 可以是内置思路 id（jiushu/gentle/rational/humorous/direct）或人格 id。
+   * 不传 = 默认（九术流水线）。
+   */
+  thoughtId?: string;
   /**
    * 用户补充的前提/想法（P1-1「添加思路」）。
    *
@@ -235,7 +237,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
     }
   },
 
-  send: async ({ text, images, personId, personaId, tutorId, extraThought }) => {
+  send: async ({ text, images, personId, thoughtId, extraThought }) => {
     if (get().sending) return;
     const content = text.trim();
     const hasImages = Boolean(images && images.length > 0);
@@ -268,8 +270,8 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
           conversationId: current?.id || undefined,
           message: content,
           images,
-          tutorId,
-          personaId,
+          // 统一思路：内置 id 或 人格 id 都走 personaId 字段，后端 resolveThought 识别
+          personaId: thoughtId,
           extraThought: extraThought?.trim() || undefined,
         }),
       });

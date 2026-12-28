@@ -6,7 +6,8 @@
  *   node scripts/seed-knowledge.mjs --force    # 全量重建（清空系统库后重导）
  *
  * 种子源（开发者唯一的编辑入口）：
- *   docs/L4/九术操作版_*.xmind   → 真九术体系（每术 1 条聚合记录，保留道/术/注意层级）
+ *   docs/L4/九术资料库/九术操作版_*.xmind   → 真九术体系（每术 1 条聚合记录，保留道/术/注意层级）
+ *   （旧位置 docs/L4/九术操作版_*.xmind 仍兼容）
  *   docs/L4/01-泡妞的本质.md     → L4 内核条目
  *   docs/L4/README.md            → 六道关卡元信息
  *
@@ -55,11 +56,23 @@ const uid = (prefix, key) => `${prefix}-${sha1(key).slice(0, 16)}`;
 /* xmind 解析                                                          */
 /* ------------------------------------------------------------------ */
 
-/** 找到 L4 目录下的 xmind 源文件 */
+/**
+ * 找到 xmind 源文件。
+ *
+ * 2026-12-29 起九术资料统一收进 `docs/L4/九术资料库/`（xmind + 魅男笔记等 PDF 一起作
+ * 「九术人格」的多模态蒸馏原料），旧位置 `docs/L4/九术操作版_*.xmind` 也已兼容。
+ */
 function findXmind() {
-  if (!fs.existsSync(L4_DIR)) return null;
-  const f = fs.readdirSync(L4_DIR).find((n) => n.toLowerCase().endsWith('.xmind'));
-  return f ? path.join(L4_DIR, f) : null;
+  const candidates = [
+    L4_DIR,
+    path.join(L4_DIR, '九术资料库'),
+  ];
+  for (const dir of candidates) {
+    if (!fs.existsSync(dir)) continue;
+    const f = fs.readdirSync(dir).find((n) => n.toLowerCase().endsWith('.xmind'));
+    if (f) return path.join(dir, f);
+  }
+  return null;
 }
 
 /**

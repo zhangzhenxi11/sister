@@ -308,8 +308,8 @@ router.put('/persona/:id/activate', (req: Request, res: Response): void => {
 
 router.put('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const { name, description, style, systemPrompt, rules } = req.body;
-  
+  const { name, description, style, systemPrompt, rules, knowledgeGraph } = req.body;
+
   const uid = currentUid(req);
   const personas = getPersonas();
   const index = personas.findIndex(p => p.id === id && isOwnorShared(p, uid));
@@ -319,6 +319,43 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
     return;
   }
 
+  /**
+   * knowledgeGraph 更新（2026-12-29）：
+   * 合并九术进人格（方案 B）需要把整棵知识树写回，原 PUT 只更新元数据字段。
+   * 只允许「自己的」人格更新 knowledgeGraph（共享人格不改，防止串改）；
+   * 结构校验：必须是数组，每项有 id + content，parentId 指向存在的节点（防断链）。
+   */
+  let nextGraph = personas[index].knowledgeGraph;
+  if (knowledgeGraph !== undefined) {
+    if (personas[index].userId !== uid) {
+      res.status(403).json({ success: false, error: '只能更新自己的人格知识树' });
+      return;
+    }
+    if (!Array.isArray(knowledgeGraph) || knowledgeGraph.length === 0) {
+      res.status(400).json({ success: false, error: 'knowledgeGraph 必须是非空数组' });
+      return;
+    }
+    const ids = new Set<string>();
+    for (const n of knowledgeGraph as Array<Record<string, unknown>>) {
+      if (!n || typeof n.id !== 'string' || typeof n.content !== 'string' || !n.content.trim()) {
+        res.status(400).json({ success: false, error: 'knowledgeGraph 节点缺少 id/content' });
+        return;
+      }
+      if (ids.has(n.id)) {
+        res.status(400).json({ success: false, error: `knowledgeGraph 存在重复 id：${n.id}` });
+        return;
+      }
+      ids.add(n.id);
+    }
+    for (const n of knowledgeGraph as Array<Record<string, unknown>>) {
+      if (typeof n.parentId === 'string' && n.parentId && !ids.has(n.parentId)) {
+        res.status(400).json({ success: false, error: `knowledgeGraph 断链：${String(n.id)} 的 parentId 不存在` });
+        return;
+      }
+    }
+    nextGraph = knowledgeGraph;
+  }
+
   personas[index] = {
     ...personas[index],
     name: name || personas[index].name,
@@ -326,6 +363,7 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
     style: style || personas[index].style,
     systemPrompt: systemPrompt || personas[index].systemPrompt,
     rules: rules || personas[index].rules,
+    knowledgeGraph: nextGraph,
     updatedAt: new Date(),
   };
 
