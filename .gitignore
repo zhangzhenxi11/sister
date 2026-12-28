@@ -64,3 +64,7 @@ ios/
 *.sw?
 图片案例/
 USER-SOP.pdf
+
+# 发布安全助手：临时移走的 data 目录（deploy:stash 产生）
+.data-stash
+.data-stash-active
