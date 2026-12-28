@@ -47,8 +47,8 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
 
 | 文档 | 用途 |
 |---|---|
-| `docs/SELF-MODEL.md` | 中心设计思想、Self 数据模型、采集机制、成长体系、八步流水线 |
-| `docs/SELF-IMPROVEMENT.md` | 改造清单 P0-P3（含勾选进度） |
+| `docs/自我模型设计.md` | 中心设计思想、Self 数据模型、采集机制、成长体系、八步流水线 |
+| `docs/自我提升规划.md` | 改造清单 P0-P3（含勾选进度） |
 | `docs/L4/README.md` | L4 内核资料索引 + 六道关卡表 + 落地边界 |
 | `CODE_WIKI.md` | 代码级架构说明（**部分已过时**，见 P3-6） |
 
@@ -312,7 +312,7 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
 | `api/server.ts` | 启动先 bootstrapCloud 再监听 |
 
 **启用方式**：填 `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE` 5 个变量即切，
-`store.ts` 36 函数 **零改动**。详见 `docs/CLOUD-DATA.md`。
+`store.ts` 36 函数 **零改动**。详见 `docs/云数据库说明.md`。
 
 **三层镜像原理**：启动云→本地→内存；读内存（同步）；写内存→本地→异步推云。
 

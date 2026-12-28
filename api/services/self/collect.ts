@@ -1,7 +1,7 @@
 /**
  * Self 语料被动采集（P0-3b · 通道 B）
  *
- * 核心洞察（见 docs/SELF-MODEL.md §4.3）：
+ * 核心洞察（见 docs/自我模型设计.md §4.3）：
  *   analysis 流水线**早已**产出 `dialog.turns[]` 并标注 `speaker='user'|'rival'`，
  *   但此前 `chat.ts` 只回写对方画像（applyProfile），**我方发言被丢弃**。
  *   本模块补上这个出口——用户正常使用 App，人设就自动生长。

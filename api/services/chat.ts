@@ -135,7 +135,7 @@ export interface AgentReplyOptions {
    * 用户自己的内核摘要（P0-4）。
    *
    * 注入顺序在 personContext **之前**：先确立"我是谁"，再谈"对方是谁"。
-   * 主命题（docs/SELF-MODEL.md §3.4）：L1/L2 是 L4/L3 的表现形式，
+   * 主命题（docs/自我模型设计.md §3.4）：L1/L2 是 L4/L3 的表现形式，
    * 脱离内核谈技巧 = 教会小男孩更熟练地讨好。
    */
   selfContext?: string;

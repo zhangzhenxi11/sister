@@ -71,7 +71,7 @@ void (async () => {
   try {
     const result = await bootstrapCloud(path.join(process.cwd(), 'data'));
     if (!result.enabled) {
-      console.log('[release-check] 数据源=本地 data/（各机器独立；配置 DATABASE_URL 可跨机器共享，见 docs/CLOUD-DATA.md）');
+      console.log('[release-check] 数据源=本地 data/（各机器独立；配置 DATABASE_URL 可跨机器共享，见 docs/云数据库说明.md）');
     } else if (!result.ok) {
       console.warn(`[release-check] ⚠️ 云库配置存在但连接失败（已退回本地）：${result.message}`);
     }

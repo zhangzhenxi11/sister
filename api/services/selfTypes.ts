@@ -8,7 +8,7 @@
  * 三层递进：
  *   了解自己（采集）→ 模仿自己（生成）→ 成长自己（沉淀）
  *
- * 主命题（见 docs/SELF-MODEL.md §3.4）：
+ * 主命题（见 docs/自我模型设计.md §3.4）：
  *   L1/L2 是 L4/L3 的表现形式（投影）。
  *   脱离内核谈技巧 = 教会小男孩更熟练地讨好。
  *
@@ -68,7 +68,7 @@ export type SelfValueCategory =
  * 价值体系条目（会什么 / 有什么 / 想成为什么）
  *
  * 必须结构化（category + weight）而非一段自由文本，
- * 否则无法用于生成时的硬约束（见 docs/SELF-MODEL.md §6.2）。
+ * 否则无法用于生成时的硬约束（见 docs/自我模型设计.md §6.2）。
  */
 export interface SelfValue {
   id: string;
@@ -96,7 +96,7 @@ export interface SelfProfile {
    * MBTI 人格类型（如 "INFJ"）。
    *
    * 采集方式：用户手填为主；语料足够时由系统推断并请用户确认
-   * （高敏感推断不可自动生效，见 docs/SELF-MODEL.md §8 原则 9）。
+   * （高敏感推断不可自动生效，见 docs/自我模型设计.md §8 原则 9）。
    */
   mbti?: string;
   /**
@@ -161,7 +161,7 @@ export interface SelfGrowthLog {
   createdAt: Date;
 }
 
-/** 自我状态觉察（内核校验层产出，见 docs/SELF-MODEL.md §3.4.3） */
+/** 自我状态觉察（内核校验层产出，见 docs/自我模型设计.md §3.4.3） */
 export type SelfMode = 'boy' | 'man' | 'transition';
 
 /** 小男孩模式的三个症状（对应 L4 资料三症状） */
@@ -213,7 +213,7 @@ export const MAX_CATCHPHRASES = 10;
 /**
  * 未建档时的中性内核基线。
  *
- * 设计理由（docs/SELF-MODEL.md §3.4.4）：
+ * 设计理由（docs/自我模型设计.md §3.4.4）：
  * 冷启动**不跳过内核层**，否则立即退回"纯术"、失去与截图产品的区分度。
  * 基线既不偏向讨好，也不偏向强势。
  */

@@ -76,7 +76,7 @@
 | "看事实，不脑补" | `ruleId` + `reason[]` | `api/services/analysis/types.ts:97` |
 | "该推进时推进、该停时停" | `Strategy` 四态 | `api/services/analysis/types.ts:86` |
 | "她不给窗口，我就收" | `retreat_unload` | `api/data/rules.yaml` |
-| "定义权不交出去" | `SelfValue.boundary` | `docs/SELF-MODEL.md` §3.2 |
+| "定义权不交出去" | `SelfValue.boundary` | `docs/自我模型设计.md` §3.2 |
 
 ---
 
