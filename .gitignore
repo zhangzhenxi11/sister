@@ -38,6 +38,8 @@ data/.data-stash
 # trial-first-seen.json  按 IP 的首次访问时间
 data/usage.json
 data/trial-first-seen.json
+# 加密的默认大模型 Key（密钥在 .env，不进仓库）
+data/secrets.json
 
 # SQLite：二进制，不提交（合并必坏）
 data/*.db
