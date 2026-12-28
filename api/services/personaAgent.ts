@@ -1,16 +1,12 @@
-import { default as OpenAI } from 'openai';
-import { getLlmOverride } from './llmContext.js';
+import { createOpenAI } from './llmClient.js';
 import { getModel } from './analysis/llm.js';
 import { errorMessage } from './errors.js';
 import { isRecord, pickArray, pickNumber, pickString } from './json.js';
 import { searchSimilar } from './vectorStore.js';
 
+// 统一走 llmClient（key 池集中管理，不再各自复制）
 function getOpenAI() {
-  const override = getLlmOverride();
-  return new OpenAI({
-    apiKey: override.apiKey || process.env.OPENAI_API_KEY,
-    baseURL: override.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-  });
+  return createOpenAI();
 }
 
 export interface Persona {

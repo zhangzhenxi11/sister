@@ -1,7 +1,6 @@
-import { default as OpenAI } from 'openai';
 import { searchSimilar, type SearchHit } from './vectorStore.js';
 import { getMaterials } from '../data/store.js';
-import { getLlmOverride } from './llmContext.js';
+import { createOpenAI } from './llmClient.js';
 import { analyzeImage } from './multimodal.js';
 import { getModel } from './analysis/llm.js';
 
@@ -38,15 +37,9 @@ async function simpleSearchSimilar(query: string, limit: number): Promise<Search
   return scored.filter(s => s.score > 0).slice(0, limit);
 }
 
+// 统一走 llmClient（key 池 + 超时默认值集中管理，不再各自复制）
 function getOpenAI() {
-  const override = getLlmOverride();
-  return new OpenAI({
-    apiKey: override.apiKey || process.env.OPENAI_API_KEY,
-    baseURL: override.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-    // 防止模型服务挂起导致对话无限等待
-    timeout: Number(process.env.LLM_TIMEOUT_MS) || 90_000,
-    maxRetries: 1,
-  });
+  return createOpenAI();
 }
 
 export interface ChatMessage {

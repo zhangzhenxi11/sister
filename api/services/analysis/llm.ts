@@ -7,6 +7,8 @@
 import { default as OpenAI } from 'openai';
 import { getLlmOverride } from '../llmContext.js';
 import { errorMessage } from '../errors.js';
+import { nextKey, markKeyFailed, markKeyOk, isKeyRelatedError, poolSize } from '../keyPool.js';
+import { createOpenAI } from '../llmClient.js';
 
 export const MOCK_MODE = process.env.MOCK_LLM === 'true';
 
@@ -19,14 +21,23 @@ export const MOCK_MODE = process.env.MOCK_LLM === 'true';
  */
 const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 90_000;
 
-function getOpenAI(): OpenAI {
-  const override = getLlmOverride();
-  return new OpenAI({
-    apiKey: override.apiKey || process.env.OPENAI_API_KEY,
-    baseURL: override.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-    timeout: LLM_TIMEOUT_MS,
-    maxRetries: 1,
-  });
+/**
+ * 构造 OpenAI 客户端。
+ *
+ * Key 来源（保持原有优先级）：
+ *   1. 用户自带（override.apiKey）—— 完全不走 key 池
+ *   2. 服务器默认 key 池 —— 支持多 key 轮换（见 keyPool.ts）
+ *
+ * @param explicitKey 显式指定 key（key 池重试时传入"下一把"）
+ */
+function getOpenAI(explicitKey?: string): OpenAI {
+  // 统一走 llmClient：key 优先级（显式 > 用户自带 > key 池 > env）与超时/BaseURL 集中管理
+  return createOpenAI(explicitKey, LLM_TIMEOUT_MS);
+}
+
+/** 当前请求是否在"用户自带 key"模式下（此时不该动 key 池） */
+function usingOwnKey(): boolean {
+  return Boolean(getLlmOverride().apiKey);
 }
 
 /**
@@ -134,47 +145,82 @@ export async function chatJSON<T>(opts: JSONCallOptions<T>): Promise<JSONCallRes
     console.log(`[mock-llm] ${opts.label}: skipped`);
     return { data: opts.mock, mock: true };
   }
-  try {
-    const model = getModel();
-    const openai = getOpenAI();
-    const maxTokens = initialMaxTokens(model, opts.maxTokens);
-    const response = await openai.chat.completions.create({
-      model,
-      messages: [
-        { role: 'system', content: opts.system },
-        { role: 'user', content: opts.user },
-      ],
-      temperature: opts.temperature ?? 0.3,
-      max_tokens: maxTokens,
-    });
-    const msg = response.choices[0]?.message as unknown as Record<string, unknown> | undefined;
-    const content = typeof msg?.content === 'string' ? msg.content : '';
-    // 推理模型（DeepSeek-R1 等）可能只在 reasoning_content 中输出
-    const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
-    if (reasoning) markReasoningModel(model);
-    const parsed = extractJson(content) ?? (reasoning ? extractJson(reasoning) : null);
-    if (parsed === null) {
-      const finishReason = response.choices[0]?.finish_reason;
-      // 输出被截断（推理模型思考耗光预算）：加倍 maxTokens 重试（上限见 maxTokenCeiling）
-      if (finishReason === 'length') {
-        const ceiling = maxTokenCeiling(getModel());
-        if (maxTokens < ceiling) {
-          const bumped = Math.min(maxTokens * 2, ceiling);
-          console.warn(`[${opts.label}] 输出截断（finish_reason=length），加倍重试 maxTokens ${maxTokens} -> ${bumped}`);
-          return chatJSON({ ...opts, maxTokens: bumped });
-        }
+
+  /**
+   * Key 池重试：仅在「使用服务器默认 key」且池里有多把时启用。
+   * 遇到 401/429/quota 类错误 → 标记该 key 冷却 → 换下一把重试。
+   * 最多尝试池大小次，避免无限循环。
+   */
+  const maxAttempts = usingOwnKey() ? 1 : Math.max(1, poolSize());
+
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // 每次尝试重新选 key（第一次走轮询，后续走"切下一把"）
+    const key = usingOwnKey() ? undefined : (attempt === 0 ? nextKey() : nextKey());
+    try {
+      const result = await chatOnce(opts, key ?? undefined);
+      if (key) markKeyOk(key);
+      return result;
+    } catch (error) {
+      lastError = error;
+      // 用户自带 key：不切换（换也没用，用户只有一把）
+      if (usingOwnKey() || !key) break;
+      // 非 key 相关错误（400/404/超时）：换 key 也没用，直接降级
+      if (!isKeyRelatedError(error)) break;
+      // key 相关错误：标记冷却，尝试下一把
+      markKeyFailed(key, error);
+      if (attempt + 1 < maxAttempts) {
+        console.warn(`[${opts.label}] key 失败，切换到池中下一把（第 ${attempt + 2}/${maxAttempts} 次尝试）`);
       }
-      console.error(
-        `[${opts.label}] LLM 未返回合法 JSON（finish_reason=${finishReason}）:`,
-        `content="${content.slice(0, 300)}" reasoning="${reasoning.slice(0, 200)}"`,
-      );
-      throw new Error('LLM 未返回合法 JSON');
     }
-    return { data: parsed as T, mock: false };
-  } catch (error) {
-    console.error(`[${opts.label}] LLM 调用失败，降级为 mock 数据:`, errorMessage(error, String(error)));
-    return { data: opts.mock, mock: true };
   }
+
+  console.error(`[${opts.label}] LLM 调用失败，降级为 mock 数据:`, errorMessage(lastError, String(lastError)));
+  return { data: opts.mock, mock: true };
+}
+
+/**
+ * 单次 LLM 调用（不含 key 切换）。
+ *
+ * @param explicitKey 指定使用的 key；为空则用 override 或 env 默认
+ */
+async function chatOnce<T>(opts: JSONCallOptions<T>, explicitKey?: string): Promise<JSONCallResult<T>> {
+  const model = getModel();
+  const openai = getOpenAI(explicitKey);
+  const maxTokens = initialMaxTokens(model, opts.maxTokens);
+  const response = await openai.chat.completions.create({
+    model,
+    messages: [
+      { role: 'system', content: opts.system },
+      { role: 'user', content: opts.user },
+    ],
+    temperature: opts.temperature ?? 0.3,
+    max_tokens: maxTokens,
+  });
+  const msg = response.choices[0]?.message as unknown as Record<string, unknown> | undefined;
+  const content = typeof msg?.content === 'string' ? msg.content : '';
+  // 推理模型（DeepSeek-R1 等）可能只在 reasoning_content 中输出
+  const reasoning = typeof msg?.reasoning_content === 'string' ? msg.reasoning_content : '';
+  if (reasoning) markReasoningModel(model);
+  const parsed = extractJson(content) ?? (reasoning ? extractJson(reasoning) : null);
+  if (parsed === null) {
+    const finishReason = response.choices[0]?.finish_reason;
+    // 输出被截断（推理模型思考耗光预算）：加倍 maxTokens 重试（上限见 maxTokenCeiling）
+    if (finishReason === 'length') {
+      const ceiling = maxTokenCeiling(getModel());
+      if (maxTokens < ceiling) {
+        const bumped = Math.min(maxTokens * 2, ceiling);
+        console.warn(`[${opts.label}] 输出截断（finish_reason=length），加倍重试 maxTokens ${maxTokens} -> ${bumped}`);
+        return chatOnce({ ...opts, maxTokens: bumped }, explicitKey);
+      }
+    }
+    console.error(
+      `[${opts.label}] LLM 未返回合法 JSON（finish_reason=${finishReason}）:`,
+      `content="${content.slice(0, 300)}" reasoning="${reasoning.slice(0, 200)}"`,
+    );
+    throw new Error('LLM 未返回合法 JSON');
+  }
+  return { data: parsed as T, mock: false };
 }
 
 export interface VisionJSONOptions<T> extends JSONCallOptions<T> {

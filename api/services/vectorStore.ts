@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { QdrantClient } from '@qdrant/js-client-rest';
 import { getMaterials } from '../data/store.js';
 import { getLlmOverride } from './llmContext.js';
+import { createOpenAI } from './llmClient.js';
 import { errorMessage } from './errors.js';
 import { lexicalSearch } from './vectorSearch.js';
 
@@ -216,15 +217,9 @@ export async function deleteVector(id: string): Promise<void> {
 }
 
 async function getEmbedding(text: string): Promise<number[]> {
-  const { default: OpenAI } = await import('openai');
-
+  // 统一走 llmClient（key 池 + BaseURL 集中管理）
+  const openai = createOpenAI();
   const override = getLlmOverride();
-  const baseURL = override.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1';
-
-  const openai = new OpenAI({
-    apiKey: override.apiKey || process.env.OPENAI_API_KEY,
-    baseURL: baseURL,
-  });
 
   const embeddingModel = override.model && override.model.includes('embed')
     ? override.model

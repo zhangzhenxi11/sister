@@ -4,9 +4,8 @@ import os from 'os';
 import { spawn } from 'child_process';
 import { fileURLToPath } from 'url';
 import ffmpeg from 'fluent-ffmpeg';
-import { default as OpenAI } from 'openai';
 import ffmpegInstaller from '@ffmpeg-installer/ffmpeg';
-import { getLlmOverride } from './llmContext.js';
+import { createOpenAI } from './llmClient.js';
 import { getModel } from './analysis/llm.js';
 import { errorMessage } from './errors.js';
 import { normalizeText } from './chunking.js';
@@ -161,15 +160,9 @@ async function parsePdf(filePath: string): Promise<{ text: string; numpages: num
   }
 }
 
+// 统一走 llmClient（key 池 + 超时默认值集中管理，不再各自复制）
 function getOpenAI() {
-  const override = getLlmOverride();
-  return new OpenAI({
-    apiKey: override.apiKey || process.env.OPENAI_API_KEY,
-    baseURL: override.baseURL || process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
-    // 识图是单次调用，超时可稍短，避免卡住整条分析链
-    timeout: Number(process.env.LLM_TIMEOUT_MS) || 90_000,
-    maxRetries: 1,
-  });
+  return createOpenAI();
 }
 
 export type MaterialType = 'video' | 'audio' | 'image' | 'text' | 'pdf';

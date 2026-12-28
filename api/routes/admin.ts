@@ -33,6 +33,7 @@ import {
 } from '../data/store.js';
 import { usageSnapshot, planningUsed, planningQuota, resetPlanningUsage, dailyLimit } from '../services/usage.js';
 import { viewSettings, updateSettings } from '../services/runtimeConfig.js';
+import { keyPoolStatus } from '../services/keyPool.js';
 
 const router = express.Router();
 
@@ -140,6 +141,8 @@ router.get('/overview', (_req: Request, res: Response): void => {
       activeToday: Object.entries(snap).filter(([k, d]) => k.startsWith('u:') && (d?.[today] ?? 0) > 0).length,
       usageToday: totalUsageToday,
       dailyLimit: dailyLimit(),
+      // 默认 Key 池状态（多 key 轮换时能看到哪把在冷却）
+      keyPool: keyPoolStatus(),
     },
   });
 });
