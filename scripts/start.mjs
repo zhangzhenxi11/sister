@@ -67,11 +67,31 @@ async function waitFree(port, ms) {
 function runStep(label, command, fatal = false) {
   console.log(`[start] ${label} ...`);
   try {
-    execSync(command, { stdio: 'inherit', timeout: 300_000, env: process.env });
+    // 捕获输出而非 inherit：沙箱里 inherit 的输出会丢，失败时看不到真实报错。
+    const r = execSync(command, {
+      timeout: 300_000,
+      env: process.env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const out = String(r || '').trim();
+    if (out) console.log(out);
     console.log(`[start] ${label} 完成`);
   } catch (e) {
     const msg = e?.message || String(e);
+    const detail = [e?.stdout, e?.stderr]
+      .map((b) => (b ? b.toString() : ''))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
     console.error(`[start] ${label} 失败：${msg}`);
+    if (detail) {
+      console.error(`[start] ===== ${label} 真实错误输出 =====`);
+      console.error(detail.slice(-6000));
+      console.error(`[start] ===== 输出结束 =====`);
+    } else {
+      console.error('[start] （子进程无任何输出，可能是可执行文件不存在）');
+    }
     if (fatal) throw new Error(`${label} 失败，中止启动：${msg}`);
     console.warn(`[start] ${label} 失败（不阻断启动）`);
   }
@@ -103,7 +123,12 @@ if (process.env.SKIP_WEB_BUILD !== 'true') {
   const isWin = process.platform === 'win32';
   const tsc = path.join(binDir, isWin ? 'tsc.cmd' : 'tsc');
   const vite = path.join(binDir, isWin ? 'vite.cmd' : 'vite');
-  runStep('类型检查与构建', `"${tsc}" -b && "${vite}" build`, true);
+  // 两步分开执行，便于定位是哪一步失败（合成一条 && 时只看得到"命令失败"）。
+  // ⚠️ 用 `tsc --noEmit` 而不是 `tsc -b`：
+  //   本项目 tsconfig 是 noEmit:true 且没有 composite，`tsc -b` 依赖 .tsbuildinfo
+  //   增量缓存，在发布沙箱这种干净环境里会报错导致整个启动中断（2026-12-28 实测）。
+  runStep('类型检查', `"${tsc}" --noEmit`, true);
+  runStep('前端构建', `"${vite}" build`, true);
 } else {
   console.log('[start] SKIP_WEB_BUILD=true，跳过前端构建');
 }
