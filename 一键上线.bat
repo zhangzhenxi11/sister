@@ -19,7 +19,7 @@ echo.
 echo   Press any key to start...
 pause > nul
 
-call npm run release
+node "%~dp0scripts\release.mjs"
 set EXITCODE=%ERRORLEVEL%
 
 echo.
@@ -28,7 +28,7 @@ if not "%EXITCODE%"=="0" (
   echo   FAILED  exit code %EXITCODE%
   echo.
   echo   If the data folder is missing, run:
-  echo     npm run deploy:restore
+  echo     node scripts\deploy-publish.mjs --restore
   echo ==================================================
 )
 

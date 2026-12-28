@@ -85,6 +85,60 @@ function run(cmd, opts = {}) {
   return r.status === 0;
 }
 
+/**
+ * 直接调用 node_modules/.bin 下的可执行文件，**不经 npm**。
+ *
+ * ## 为什么不写 npm run xxx
+ * 本脚本本身就是 `npm run release` 启动的，再调 `npm run build` 就是
+ * npm → node → npm → node 三层套娃：慢、错误码被 npm 的 "npm ERR!" 包装、
+ * 中断时留下孤儿进程。直接 spawn 二进制最干净。
+ *
+ * ## Windows 的坑（实测 EINVAL）
+ * Node 18+ 出于安全考虑禁止 spawnSync 直接执行 `.cmd`/`.bat`（CVE-2024-27980），
+ * 会抛 EINVAL。必须显式用 cmd.exe /c 包一层。
+ */
+const BIN = path.join(root, 'node_modules', '.bin');
+
+function binPath(name) {
+  return process.platform === 'win32' ? path.join(BIN, `${name}.cmd`) : path.join(BIN, name);
+}
+
+/** 直接跑本地二进制；失败返回 false */
+function runBin(name, binArgs = [], opts = {}) {
+  const exe = binPath(name);
+  if (!fs.existsSync(exe)) {
+    bad(`找不到 ${name}（${path.relative(root, exe)}）—— 先执行 npm install`);
+    return false;
+  }
+  let r;
+  if (process.platform === 'win32') {
+    // .cmd 必须经 cmd.exe 执行。
+    // ⚠️ 实测：把「exe + 参数」拼成一整串传给 /c 会让 cmd 的引号解析出错，
+    //    无端返回 1（tsc 明明 0 错误）。必须把 exe 和每个参数分开传。
+    r = spawnSync('cmd.exe', ['/d', '/s', '/c', exe, ...binArgs], { stdio: 'inherit', ...opts });
+  } else {
+    r = spawnSync(exe, binArgs, { stdio: 'inherit', ...opts });
+  }
+  if (r.error) {
+    bad(`无法启动 ${name}：${r.error.code || r.error.message}`);
+    return false;
+  }
+  return r.status === 0;
+}
+
+/** 直接跑 node 脚本（不经 npm，也不经 .cmd） */
+function runNode(scriptRelPath, scriptArgs = [], opts = {}) {
+  const r = spawnSync(process.execPath, [path.join(root, scriptRelPath), ...scriptArgs], {
+    stdio: 'inherit',
+    ...opts,
+  });
+  if (r.error) {
+    bad(`无法启动 ${scriptRelPath}：${r.error.code || r.error.message}`);
+    return false;
+  }
+  return r.status === 0;
+}
+
 function capture(cmd) {
   try {
     return execSync(cmd, { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -165,6 +219,32 @@ async function main() {
     die('当前目录不是项目根目录（找不到 package.json）', false);
   }
 
+  // ---- 并发锁 ----
+  // 实测教训：两个 release 同时跑时，两个 tsc 抢同一个 node_modules/.tmp 缓存，
+  // 会互相破坏导致「明明 0 错误却返回非 0」的假失败。必须禁止并发。
+  const lockFile = path.join(root, '.release.lock');
+  if (fs.existsSync(lockFile)) {
+    let info = '';
+    try { info = fs.readFileSync(lockFile, 'utf-8').trim(); } catch { /* ignore */ }
+    const pid = Number(info.split(/\s+/)[0]);
+    let alive = false;
+    if (pid) {
+      try { process.kill(pid, 0); alive = true; } catch { alive = false; }
+    }
+    if (alive) {
+      die(`已有另一个上线流程在运行（PID ${pid}），请等它结束或手动关闭`, false);
+    }
+    warn('发现上次残留的锁文件（进程已不存在），自动清理');
+    try { fs.unlinkSync(lockFile); } catch { /* ignore */ }
+  }
+  if (!DRY) {
+    fs.writeFileSync(lockFile, `${process.pid} ${new Date().toISOString()}`);
+    const release_ = () => { try { fs.unlinkSync(lockFile); } catch { /* ignore */ } };
+    process.on('exit', release_);
+    process.on('SIGINT', () => { release_(); process.exit(130); });
+    process.on('SIGTERM', () => { release_(); process.exit(143); });
+  }
+
   // 上次没恢复完就再跑 → 先把 data 拿回来，否则后面全乱
   if (fs.existsSync(stashDir) && !fs.existsSync(dataDir)) {
     warn('.data-stash 存在但 data/ 不在 → 上次流程没走完');
@@ -219,20 +299,31 @@ async function main() {
     if (!/^y(es)?$/i.test(a)) { log('\n已取消，未做任何改动。'); return; }
   }
   /* ---------- 1. 本地验证 ---------- */
-  step(1, '本地验证（类型检查 + 测试）');
+  step(1, '本地验证（类型检查 + 测试 + 构建）');
   if (SKIP_TEST) {
-    warn('已跳过（--no-test）');
+    warn('已跳过类型检查与测试（--no-test）');
   } else {
-    ok('tsc --noEmit …');
-    if (!run('npm run check')) die('类型检查未通过，修好再来（数据未动）', false);
-    ok('测试 …');
-    if (!run('npm test')) die('测试未通过，修好再来（数据未动）', false);
+    ok('类型检查 tsc --noEmit …');
+    if (!runBin('tsc', ['--noEmit'])) die('类型检查未通过，修好再来（数据未动）', false);
+
+    // 测试文件：直接 glob，不经 npm，也不用 shell 展开
+    const testDir = path.join(root, 'api', 'tests');
+    const testFiles = fs.existsSync(testDir)
+      ? fs.readdirSync(testDir).filter((f) => f.endsWith('.test.ts')).map((f) => path.join(testDir, f))
+      : [];
+    if (testFiles.length === 0) {
+      warn('没找到测试文件，跳过测试');
+    } else {
+      ok(`测试 ${testFiles.length} 个文件 …`);
+      if (!runBin('tsx', ['--test', ...testFiles])) die('测试未通过，修好再来（数据未动）', false);
+    }
     ok('类型检查 + 测试全过');
   }
 
   // 构建验证：能构建才可能发布成功
-  ok('前端构建 …');
-  if (!run('npm run build')) die('构建失败，修好再来（数据未动）', false);
+  ok('构建 tsc -b + vite build …');
+  if (!runBin('tsc', ['-b'])) die('构建失败（tsc -b），修好再来（数据未动）', false);
+  if (!runBin('vite', ['build'])) die('生产构建失败（vite build），修好再来（数据未动）', false);
   ok('构建通过');
 
   /* ---------- 2. 提交代码 ---------- */
@@ -265,7 +356,7 @@ async function main() {
 
   /* ---------- 3. 备份本地数据 ---------- */
   step(3, '备份本地 data/');
-  if (!run('npm run backup:data')) die('备份失败，中止（不冒险发布）');
+  if (!runNode('scripts/backup-data.mjs')) die('备份失败，中止（不冒险发布）');
   ok('本地备份完成（data/backups/）');
 
   /* ---------- 4. 移走 data/ ---------- */
@@ -274,7 +365,7 @@ async function main() {
   dim(`移走前：${before.count} 个数据文件，校验和 ${before.hash}`);
 
   // 用已有脚本，它已处理「被占用→自动停服务」的重试逻辑
-  if (!run('npm run deploy:stash')) {
+  if (!runNode('scripts/deploy-publish.mjs', ['--stash'])) {
     die('移走 data/ 失败。请关掉所有 npm run dev / 终端后重试');
   }
   if (fs.existsSync(dataDir)) die('移走后 data/ 仍然存在，中止');
@@ -305,7 +396,7 @@ async function main() {
 
   /* ---------- 6. 恢复 data/ ---------- */
   step(6, '恢复 data/');
-  if (!run('npm run deploy:restore')) die('恢复失败！立即执行 npm run backup:data -- --list 查看备份');
+  if (!runNode('scripts/deploy-publish.mjs', ['--restore'])) die('恢复失败！立即执行 npm run backup:data -- --list 查看备份');
 
   const after = fingerprint(dataDir);
   if (after.count === before.count && after.hash === before.hash) {

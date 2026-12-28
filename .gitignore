@@ -16,6 +16,8 @@ dist-ssr
 .env
 .env.*
 !.env.example
+# 配置搬运片段（env:portable 生成，明文含密钥，绝不能进库）
+.env.snippet
 
 # ============================================================
 # 数据层（2026-12-28 架构决策：数据与代码分离）
@@ -45,6 +47,8 @@ data/*.db-wal
 # 发布安全助手的临时目录
 .data-stash
 .data-stash-active
+# 上线流程并发锁
+.release.lock
 
 !data/.gitkeep
 # 用户上传文件

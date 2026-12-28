@@ -11,6 +11,6 @@ echo.
 echo   Read-only. Nothing will be modified.
 echo.
 
-call npm run release -- --dry-run
+node "%~dp0scripts\release.mjs" --dry-run
 echo.
 pause

@@ -21,6 +21,7 @@
     "deploy:stash": "node scripts/deploy-publish.mjs --stash",
     "deploy:status": "node scripts/deploy-publish.mjs",
     "release": "node scripts/release.mjs",
+    "env:portable": "node scripts/env-portable.mjs",
     "dev": "concurrently \"npm run client:dev\" \"npm run server:dev\"",
     "dev:lan": "concurrently \"npm run client:dev:lan\" \"npm run server:dev\"",
     "lint": "eslint .",
