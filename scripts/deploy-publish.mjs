@@ -66,7 +66,9 @@ function stopLocalServer() {
     const pids = out
       .split('\n')
       .map(l => l.split(',')[1]?.replace(/"/g, '').trim())
-      .filter(p => p && /^\d+$/.test(p));
+      .filter(p => p && /^\d+$/.test(p))
+      // ⚠️ 必须排除自身：本脚本就是 node 进程
+      .filter(p => p !== String(process.pid));
     if (pids.length === 0) {
       log('未发现运行中的 node 进程');
       return true;

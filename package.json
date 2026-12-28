@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "backup:data": "node scripts/backup-data.mjs",
     "build": "tsc -b && vite build",
     "cap:android": "npx cap open android",
     "cap:ios": "npx cap open ios",
@@ -15,6 +16,7 @@
     "data:claim": "node scripts/claim-legacy-data.mjs",
     "data:restore": "node scripts/restore-material.mjs",
     "deploy:check": "node scripts/check-data-safety.mjs --strict",
+    "deploy:go": "node scripts/deploy-go.mjs",
     "deploy:restore": "node scripts/deploy-publish.mjs --restore",
     "deploy:stash": "node scripts/deploy-publish.mjs --stash",
     "deploy:status": "node scripts/deploy-publish.mjs",
