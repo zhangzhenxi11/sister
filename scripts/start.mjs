@@ -49,20 +49,25 @@ async function waitFree(port, ms) {
 }
 
 /**
- * 同步执行一个步骤。
+ * 同步执行一条 shell 命令。
  *
- * @param fatal 为 true 时失败即抛出（中断启动）——
- *   用于**前端构建**：静默失败会直接上线旧版前端（2026-12-28 踩坑），
+ * @param command 完整命令串（直接交给 sh 执行，不要再加引号包裹）
+ * @param fatal   true = 失败即抛出（中断启动）
+ *
+ * 为什么用完整字符串而非 (cmd, args)：
+ *   历史上用 (cmd, args) 时，数组插值会变成逗号（npm run,build），
+ *   再包一层引号又变成 ""/path/tsc" ..." —— 两次踩坑。
+ *   直接给完整命令串，语义最清晰，不再有拼接歧义。
+ *
+ * fatal 使用约定：
+ *   前端构建用 fatal=true —— 静默失败会直接上线旧版前端（2026-12-28 踩坑），
  *   宁可发布失败暴露问题，也不要"看起来成功但内容是旧的"。
- *   数据初始化类步骤用 fatal=false（服务能起、功能降级优于宕机）。
+ *   数据初始化类用 fatal=false（服务能起、功能降级优于宕机）。
  */
-function runInit(label, cmd, args, fatal = false) {
+function runStep(label, command, fatal = false) {
   console.log(`[start] ${label} ...`);
-  // ⚠️ 必须 args.join(' ')：直接把数组插值进模板串会得到 "run,build"（逗号），
-  //    而不是 "run build"，导致 npm 报 "Command failed: npm run,build"。
-  const argStr = Array.isArray(args) ? args.join(' ') : String(args);
   try {
-    execSync(`"${cmd}" ${argStr}`, { stdio: 'inherit', timeout: 300_000, env: process.env });
+    execSync(command, { stdio: 'inherit', timeout: 300_000, env: process.env });
     console.log(`[start] ${label} 完成`);
   } catch (e) {
     const msg = e?.message || String(e);
@@ -98,7 +103,7 @@ if (process.env.SKIP_WEB_BUILD !== 'true') {
   const isWin = process.platform === 'win32';
   const tsc = path.join(binDir, isWin ? 'tsc.cmd' : 'tsc');
   const vite = path.join(binDir, isWin ? 'vite.cmd' : 'vite');
-  runInit('类型检查与构建', `"${tsc}" -b && "${vite}" build`, [], true);
+  runStep('类型检查与构建', `"${tsc}" -b && "${vite}" build`, true);
 } else {
   console.log('[start] SKIP_WEB_BUILD=true，跳过前端构建');
 }
@@ -115,8 +120,8 @@ try {
 }
 
 // ---- 初始化数据（幂等，可重复执行）----
-runInit('知识库种子导入', process.execPath, ['--import', 'tsx', 'scripts/seed-knowledge.mjs']);
-runInit('业务数据迁移', process.execPath, ['scripts/migrate-business.mjs']);
+runStep('知识库种子导入', `"${process.execPath}" --import tsx scripts/seed-knowledge.mjs`);
+runStep('业务数据迁移', `"${process.execPath}" scripts/migrate-business.mjs`);
 
 const child = spawn(process.execPath, ['--import', 'tsx', 'api/server.ts'], {
   stdio: 'inherit',
