@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, ShieldCheck, ShieldAlert, Users, Activity, Search,
-  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2, Crown, Brain,
+  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2, Crown, Brain, Download,
 } from 'lucide-react';
 
 const ADMIN_TOKEN_KEY = 'guanlan-admin-token';
@@ -195,6 +195,32 @@ export default function Admin() {
   useEffect(() => {
     if (token) void load();
   }, [token, load]);
+
+  /** 导出用户运营数据（CSV）。不导出聊天原文/画像/Key，仅运营所需字段。 */
+  const handleExportUsers = async () => {
+    setActionMsg('');
+    setError('');
+    try {
+      const res = await adminFetch('/export/users.csv');
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({ error: '导出失败' }));
+        setError(j.error || `导出失败（HTTP ${res.status}）`);
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `guanlan-users-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setActionMsg('已导出用户数据（CSV，可用 Excel 打开）');
+    } catch {
+      setError('导出失败，请检查网络');
+    }
+  };
 
   const handleLogin = async () => {
     if (!passcode.trim() || busy) return;
@@ -502,6 +528,13 @@ export default function Admin() {
         <h1 className="font-semibold text-gray-800 flex-1">运营后台</h1>
         <button onClick={() => void load()} className="p-2 text-gray-500 hover:bg-gray-100 rounded-full" title="刷新">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+        </button>
+        <button
+          onClick={() => void handleExportUsers()}
+          className="p-2 text-gray-500 hover:bg-gray-100 rounded-full"
+          title="导出用户数据（CSV）"
+        >
+          <Download className="w-4 h-4" />
         </button>
         <button
           onClick={() => { clearToken(); setTokenState(''); setUsers([]); setOverview(null); }}

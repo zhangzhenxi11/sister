@@ -361,6 +361,105 @@ function personaSummary(p: ReturnType<typeof getPersonas>[number]) {
 }
 
 /**
+ * GET /api/admin/export/users.csv —— 导出用户运营数据（CSV，可用 Excel 打开）。
+ *
+ * ## 为什么要这个
+ * 群友数据在线上沙箱，管理员本地看不到。导出 CSV 后：
+ *   - 下载到本地，可用于对账、分析、做账
+ *   - 不涉及用户隐私（不含聊天原文/画像/Key）
+ *
+ * ## 导出字段（仅运营所需，均为非隐私）
+ * 昵称、账号（脱敏）、注册时间、最近登录、状态、审核状态、
+ * 会员等级、会员到期、今日用量、累计用量、特色功能已用/上限、
+ * 资料数、人格数、会话数、分析数、复盘数
+ *
+ * ## 安全
+ * - 账号已脱敏（手机号 138****1234）
+ * - 不含任何聊天内容、画像内容、用户 Key
+ * - UTF-8 BOM 开头，Excel 打开不乱码
+ */
+router.get('/export/users.csv', (_req: Request, res: Response): void => {
+  const snap = usageSnapshot();
+  const users = getUsers();
+
+  const headers = [
+    '昵称', '账号', '注册时间', '最近登录', '状态', '审核状态',
+    '会员等级', '会员到期', '今日用量', '累计用量',
+    '特色功能已用', '特色功能上限',
+    '资料数', '人格数', '会话数', '分析数', '复盘数',
+  ];
+
+  /** CSV 单元格转义：双引号包裹 + 内部双引号翻倍 */
+  const cell = (v: unknown): string => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+
+  const fmtDate = (d: unknown): string => {
+    if (!d) return '';
+    try {
+      const dt = new Date(d as string | Date);
+      if (Number.isNaN(dt.getTime())) return '';
+      const p = (n: number) => String(n).padStart(2, '0');
+      return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())} ${p(dt.getHours())}:${p(dt.getMinutes())}`;
+    } catch {
+      return '';
+    }
+  };
+
+  const approvalLabel = (u: User): string => {
+    if (u.approvalStatus === 'pending') return '待审核';
+    if (u.approvalStatus === 'rejected') return '已拒绝';
+    return '已通过';
+  };
+
+  const memberLabel = (u: User): string => {
+    if (!isMembershipActive(u)) return '免费';
+    if (u.membership === 'super') return '超级会员';
+    if (u.membership === 'member') return '会员';
+    return '免费';
+  };
+
+  const rows: string[] = [];
+  rows.push(headers.map(cell).join(','));
+
+  for (const u of users) {
+    const usage = usageOf(snap, u.id);
+    const c = countsOf(u.id);
+    rows.push([
+      u.nickname,
+      maskAccount(u.phone),
+      fmtDate(u.createdAt),
+      fmtDate(u.lastLoginAt),
+      u.status === 'disabled' ? '已禁用' : '正常',
+      approvalLabel(u),
+      memberLabel(u),
+      u.membership === 'super' ? '永久' : fmtDate(u.membershipExpiresAt),
+      usage.today,
+      usage.total,
+      planningUsed(u.id),
+      planningQuota(),
+      c.materials,
+      c.personas,
+      c.conversations,
+      c.analyses,
+      c.reviews,
+    ].map(cell).join(','));
+  }
+
+  // UTF-8 BOM，保证 Excel 打开中文不乱码
+  const csv = '\uFEFF' + rows.join('\r\n') + '\r\n';
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename = `guanlan-users-${stamp}.csv`;
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(csv);
+
+  console.log(`[admin] 导出用户数据 ${users.length} 条 → ${filename}`);
+});
+
+/**
  * GET /api/admin/personas —— 列出所有人格（含共享与各用户私有）。
  *
  * 只回摘要（不含 knowledgeGraph 全文），避免响应膨胀。
