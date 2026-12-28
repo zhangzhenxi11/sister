@@ -16,6 +16,7 @@
  * 不回用户的大模型 Key、不回语料/聊天内容原文。
  */
 import express, { type Request, type Response } from 'express';
+import { v4 as uuidv4 } from 'uuid';
 import { requireAdmin, adminLogin, adminEnabled, adminTokenTtlSec } from '../services/adminAuth.js';
 import {
   getUsers,
@@ -28,6 +29,9 @@ import {
   findUserById,
   getMaterials,
   getPersonas,
+  getPersonaById,
+  addPersona,
+  deletePersona,
   getConversations,
   getAnalyses,
   getReviews,
@@ -321,6 +325,160 @@ router.put('/settings', (req: Request, res: Response): void => {
 
   console.log(`[admin] 参数配置已更新：${JSON.stringify(patch)}`);
   res.json({ success: true, data: viewSettings() });
+});
+
+/* ---------------- 人格管理（共享人格导入/导出） ---------------- */
+
+/**
+ * 人格数据模型（与 api/services/personaAgent.ts 的 Persona 对齐）。
+ * 这里只做**结构校验**，不做内容再加工——导入即原样入库。
+ */
+interface PersonaLike {
+  name?: unknown;
+  description?: unknown;
+  style?: unknown;
+  systemPrompt?: unknown;
+  knowledgeGraph?: unknown;
+  rules?: unknown;
+  stats?: unknown;
+  materialIds?: unknown;
+}
+
+/** 精简人格摘要（列表用，不回传整棵知识树，避免响应过大） */
+function personaSummary(p: ReturnType<typeof getPersonas>[number]) {
+  return {
+    id: p.id,
+    name: p.name,
+    description: p.description,
+    /** 共享 = 无 userId（所有人可见） */
+    shared: !p.userId,
+    userId: p.userId || null,
+    nodeCount: Array.isArray(p.knowledgeGraph) ? p.knowledgeGraph.length : 0,
+    ruleCount: Array.isArray(p.rules) ? p.rules.length : 0,
+    createdAt: p.createdAt,
+    updatedAt: p.updatedAt,
+  };
+}
+
+/**
+ * GET /api/admin/personas —— 列出所有人格（含共享与各用户私有）。
+ *
+ * 只回摘要（不含 knowledgeGraph 全文），避免响应膨胀。
+ */
+router.get('/personas', (_req: Request, res: Response): void => {
+  const all = getPersonas();
+  const shared = all.filter(p => !p.userId);
+  const priv = all.filter(p => p.userId);
+  res.json({
+    success: true,
+    data: all.map(personaSummary),
+    sharedCount: shared.length,
+    privateCount: priv.length,
+  });
+});
+
+/**
+ * POST /api/admin/personas/import —— 导入一个人格，默认作为「共享人格」。
+ *
+ * 用途：管理员在本地训练好人格（如"迷男人格"）后，
+ * 把导出的 JSON 粘贴/上传到这里 → 写入线上 → 所有群友立即可见。
+ * 这就是"不需要重新发布即可上线人格"的机制。
+ *
+ * body: { persona: {...}, shared?: boolean, overwriteId?: string }
+ *   - persona：人格 JSON（可从 Persona 导出，或直接粘贴对象）
+ *   - shared：是否共享给所有用户（默认 true）
+ *   - overwriteId：若提供，则覆盖同 id 的人格（用于更新已有共享人格）
+ */
+router.post('/personas/import', (req: Request, res: Response): void => {
+  const body = (req.body || {}) as { persona?: PersonaLike; shared?: boolean; overwriteId?: string };
+  const raw = body.persona;
+
+  if (!raw || typeof raw !== 'object') {
+    res.status(400).json({ success: false, error: '缺少 persona 字段（应为人格 JSON 对象）' });
+    return;
+  }
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!name) {
+    res.status(400).json({ success: false, error: '人格缺少 name（名称不能为空）' });
+    return;
+  }
+  const graph = raw.knowledgeGraph;
+  if (!Array.isArray(graph) || graph.length === 0) {
+    res.status(400).json({ success: false, error: '人格缺少有效 knowledgeGraph（知识节点不能为空）' });
+    return;
+  }
+
+  // 覆盖模式：先删旧条目（仅允许覆盖"共享人格"，防止误改用户私有数据）
+  const overwriteId = typeof body.overwriteId === 'string' ? body.overwriteId.trim() : '';
+  if (overwriteId) {
+    const target = getPersonaById(overwriteId);
+    if (!target) {
+      res.status(404).json({ success: false, error: `要覆盖的人格不存在：${overwriteId}` });
+      return;
+    }
+    if (target.userId) {
+      res.status(403).json({ success: false, error: '该人格属于某个用户，不可被管理员覆盖' });
+      return;
+    }
+    deletePersona(overwriteId);
+  }
+
+  const id = overwriteId || `shared-${uuidv4()}`;
+  const now = new Date();
+  const shared = body.shared !== false; // 默认共享
+
+  const persona = {
+    id,
+    // shared=true → 不设 userId（全局可见）；shared=false → 仍不设（保持简单，由 id 前缀标识）
+    name,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    style: typeof raw.style === 'string' ? raw.style : '',
+    systemPrompt: typeof raw.systemPrompt === 'string' ? raw.systemPrompt : '',
+    knowledgeGraph: graph as never[],
+    rules: Array.isArray(raw.rules) ? (raw.rules as never[]) : [],
+    isActive: false,
+    createdAt: now,
+    updatedAt: now,
+    stats: (raw.stats && typeof raw.stats === 'object')
+      ? (raw.stats as never)
+      : {
+          totalConversations: 0,
+          successfulInteractions: 0,
+          failedInteractions: 0,
+          feedbackScores: [],
+          lastUpdated: now,
+        },
+    materialIds: Array.isArray(raw.materialIds) ? (raw.materialIds as string[]) : undefined,
+  };
+
+  addPersona(persona as never);
+  console.log(`[admin] 导入${shared ? '共享' : '私有'}人格「${name}」（${(graph as unknown[]).length} 节点，id=${id}）`);
+
+  res.json({
+    success: true,
+    data: personaSummary(getPersonaById(id) as never),
+    message: shared
+      ? `已导入共享人格「${name}」，所有群友刷新即可见`
+      : `已导入人格「${name}」`,
+  });
+});
+
+/**
+ * DELETE /api/admin/personas/:id —— 删除人格（仅允许删共享人格，保护用户私有数据）。
+ */
+router.delete('/personas/:id', (req: Request, res: Response): void => {
+  const target = getPersonaById(req.params.id);
+  if (!target) {
+    res.status(404).json({ success: false, error: '人格不存在' });
+    return;
+  }
+  if (target.userId) {
+    res.status(403).json({ success: false, error: '该人格属于某个用户，不可被管理员删除' });
+    return;
+  }
+  const ok = deletePersona(req.params.id);
+  console.log(`[admin] 删除共享人格「${target.name}」：${ok ? '成功' : '失败'}`);
+  res.json({ success: ok, data: { id: req.params.id, name: target.name } });
 });
 
 /* ---------------- 审核（口令申请制） ---------------- */

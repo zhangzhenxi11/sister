@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, ShieldCheck, ShieldAlert, Users, Activity, Search,
-  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2, Crown,
+  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2, Crown, Brain,
 } from 'lucide-react';
 
 const ADMIN_TOKEN_KEY = 'guanlan-admin-token';
@@ -74,6 +74,20 @@ interface PendingUser {
   createdAt: string;
 }
 
+/** 人格摘要（后台人格管理列表用） */
+interface PersonaItem {
+  id: string;
+  name: string;
+  description: string;
+  /** 共享 = 无 userId（所有人可见） */
+  shared: boolean;
+  userId: string | null;
+  nodeCount: number;
+  ruleCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 const SOURCE_LABEL: Record<SettingItem['source'], string> = {
   admin: '后台设置',
   env: '环境变量',
@@ -124,6 +138,12 @@ export default function Admin() {
   const [draft, setDraft] = useState<Record<string, string>>({});
   /** 待审核申请列表 */
   const [pending, setPending] = useState<PendingUser[]>([]);
+  /** 人格管理：列表 + 导入框内容 + 折叠开关 */
+  const [personas, setPersonas] = useState<PersonaItem[]>([]);
+  const [personaOpen, setPersonaOpen] = useState(false);
+  const [personaJson, setPersonaJson] = useState('');
+  const [personaMsg, setPersonaMsg] = useState('');
+  const [importing, setImporting] = useState(false);
 
   const load = useCallback(async () => {
     if (!getToken()) return;
@@ -157,6 +177,13 @@ export default function Admin() {
         const pRes = await adminFetch('/pending');
         const p = await pRes.json();
         if (p.success) setPending(p.data as PendingUser[]);
+      } catch { /* 忽略 */ }
+
+      // 人格列表
+      try {
+        const peRes = await adminFetch('/personas');
+        const pe = await peRes.json();
+        if (pe.success) setPersonas(pe.data as PersonaItem[]);
       } catch { /* 忽略 */ }
     } catch {
       setError('加载失败，请检查网络');
@@ -276,6 +303,67 @@ export default function Admin() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /* ---------- 人格管理 ---------- */
+  const handleImportPersona = async () => {
+    setPersonaMsg('');
+    setError('');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(personaJson.trim());
+    } catch {
+      setPersonaMsg('JSON 格式有误，请检查后重试');
+      return;
+    }
+    // 兼容两种形态：直接是人格对象，或 { persona: {...} }
+    const persona = (parsed && typeof parsed === 'object' && 'persona' in (parsed as Record<string, unknown>))
+      ? (parsed as { persona: unknown; shared?: boolean; overwriteId?: string })
+      : { persona: parsed, shared: true };
+
+    setImporting(true);
+    try {
+      const res = await adminFetch('/personas/import', {
+        method: 'POST',
+        body: JSON.stringify(persona),
+      });
+      const j = await res.json();
+      if (j.success) {
+        setPersonaMsg(j.message || '已导入');
+        setPersonaJson('');
+        void load();
+      } else {
+        setPersonaMsg(j.error || '导入失败');
+      }
+    } catch {
+      setPersonaMsg('导入失败，请检查网络');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleDeletePersona = async (p: PersonaItem) => {
+    setPersonaMsg('');
+    setError('');
+    try {
+      const res = await adminFetch(`/personas/${p.id}`, { method: 'DELETE' });
+      const j = await res.json();
+      if (j.success) {
+        setPersonaMsg(`已删除人格「${p.name}」`);
+        void load();
+      } else {
+        setError(j.error || '删除失败');
+      }
+    } catch {
+      setError('删除失败，请检查网络');
+    }
+  };
+
+  const handlePersonaFile = (f: File | undefined) => {
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => setPersonaJson(String(reader.result || ''));
+    reader.readAsText(f, 'utf-8');
   };
 
   /* ---------- 运营参数配置 ---------- */
@@ -501,7 +589,93 @@ export default function Admin() {
           </div>
         )}
 
-        {/* 待审核申请（口令申请制：新用户必须在此批准才能进入） */}
+        {/* 人格管理（共享人格导入：本地训练好 → 粘贴/上传 → 群友立即可见） */}
+        <div className="bg-white rounded-2xl shadow-sm p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+              <Brain className="w-4 h-4" /> 人格管理
+              {personas.filter(p => p.shared).length > 0 && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600">
+                  共享 {personas.filter(p => p.shared).length}
+                </span>
+              )}
+            </h2>
+            <button
+              onClick={() => setPersonaOpen(v => !v)}
+              className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
+            >
+              {personaOpen ? '收起' : '导入人格'}
+            </button>
+          </div>
+
+          {/* 已有人格列表 */}
+          {personas.length > 0 && (
+            <div className="mt-2.5 space-y-1.5">
+              {personas.map(p => (
+                <div key={p.id} className="flex items-center gap-2 bg-slate-50 rounded-xl px-3 py-2">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm text-gray-800 truncate flex items-center gap-1.5">
+                      {p.name}
+                      {p.shared
+                        ? <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-600">共享</span>
+                        : <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-500">私有</span>}
+                    </p>
+                    <p className="text-[11px] text-gray-400 truncate">
+                      {p.nodeCount} 节点 · {p.ruleCount} 规则{p.description ? ` · ${p.description}` : ''}
+                    </p>
+                  </div>
+                  {p.shared ? (
+                    <button
+                      onClick={() => void handleDeletePersona(p)}
+                      className="p-1.5 text-gray-400 hover:text-red-500"
+                      title="删除共享人格"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-gray-300 px-1" title="用户私有，不可后台删除">用户所有</span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 导入区 */}
+          {personaOpen && (
+            <div className="mt-3 space-y-2">
+              <p className="text-[11px] text-gray-500 leading-relaxed">
+                把在本地训练好的人格 JSON <b>粘贴</b>到下面，或<b>选择文件</b>上传。
+                导入后作为<b>共享人格</b>，所有群友刷新即可见 —— <b>无需重新发布</b>。
+              </p>
+              <textarea
+                value={personaJson}
+                onChange={e => setPersonaJson(e.target.value)}
+                rows={6}
+                placeholder='{"name":"迷男人格","knowledgeGraph":[...]}  （也支持 {"persona":{...},"shared":true}）'
+                className="w-full px-3 py-2 rounded-lg border border-gray-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-100"
+              />
+              <div className="flex items-center gap-2">
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={e => handlePersonaFile(e.target.files?.[0])}
+                  className="text-xs"
+                />
+                <button
+                  onClick={() => void handleImportPersona()}
+                  disabled={importing || !personaJson.trim()}
+                  className="ml-auto px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium disabled:opacity-50"
+                >
+                  {importing ? '导入中…' : '导入为共享人格'}
+                </button>
+              </div>
+              {personaMsg && (
+                <p className="text-[11px] text-indigo-600 bg-indigo-50 rounded-lg px-2.5 py-1.5">{personaMsg}</p>
+              )}
+            </div>
+          )}
+        </div>
+
         {pending.length > 0 && (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
             <h2 className="text-sm font-semibold text-amber-800 flex items-center gap-1.5 mb-2">
