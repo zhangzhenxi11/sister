@@ -526,20 +526,24 @@ export default function Admin() {
         </Link>
         <ShieldCheck className="w-5 h-5 text-slate-700" />
         <h1 className="font-semibold text-gray-800 flex-1">运营后台</h1>
-        <button onClick={() => void load()} className="p-2 text-gray-500 hover:bg-gray-100 rounded-full" title="刷新">
+        <button onClick={() => void load()} className="p-2 text-gray-500 hover:bg-gray-100 rounded-full" title="刷新" aria-label="刷新">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
+        {/* 导出必须有文字：纯图标在移动端和首次使用时几乎发现不了 */}
         <button
           onClick={() => void handleExportUsers()}
-          className="p-2 text-gray-500 hover:bg-gray-100 rounded-full"
-          title="导出用户数据（CSV）"
+          className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-full transition-colors"
+          title="导出用户运营数据（CSV，可用 Excel 打开）"
+          aria-label="导出 CSV"
         >
-          <Download className="w-4 h-4" />
+          <Download className="w-3.5 h-3.5" />
+          <span>导出 CSV</span>
         </button>
         <button
           onClick={() => { clearToken(); setTokenState(''); setUsers([]); setOverview(null); }}
           className="p-2 text-gray-500 hover:bg-gray-100 rounded-full"
           title="退出后台"
+          aria-label="退出后台"
         >
           <LogOut className="w-4 h-4" />
         </button>
