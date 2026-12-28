@@ -4,6 +4,16 @@
  * 背景：沙箱部署器可能残留上一次的 dev 进程（vite/nodemon 占着端口），
  * 直接 `tsx api/server.ts` 会 EADDRINUSE。这里先清掉占端口者、等端口释放，
  * 再拉起 Express（托管 dist + API，监听 PORT）。
+ *
+ * 启动链（与 Dockerfile 保持一致，均幂等）：
+ *   1) seed-knowledge   从 docs/L4 导入九术/L4 知识到 knowledge.db
+ *   2) migrate-business 把 data/*.json 导入 business.db（首次为空则建表）
+ *   3) server           起服务
+ *
+ * 为什么必须先跑 1、2：
+ *   沙箱首次部署 data/ 是空的新盘，不 seed 则知识库为空 →
+ *   第 6 步九术匹配全部"无条目"、第 8 步拿不到 L4 六关卡。
+ *   两个脚本都按 hash/主键幂等，重复启动只做增量，不会重复写。
  */
 import { spawn, execSync } from 'node:child_process';
 import net from 'node:net';
@@ -36,6 +46,17 @@ async function waitFree(port, ms) {
   return false;
 }
 
+/** 同步执行一个初始化脚本；失败只告警不阻断（宁可服务起来、功能降级） */
+function runInit(label, cmd, args) {
+  console.log(`[start] ${label} ...`);
+  try {
+    execSync(`"${cmd}" ${args}`, { stdio: 'inherit', timeout: 180_000, env: process.env });
+    console.log(`[start] ${label} 完成`);
+  } catch (e) {
+    console.warn(`[start] ${label} 失败（不阻断启动）：`, e?.message || e);
+  }
+}
+
 if (process.platform !== 'win32') {
   if (!(await portFree(PORT))) {
     console.log(`[start] 端口 ${PORT} 被占用，清理旧 dev 进程...`);
@@ -44,6 +65,10 @@ if (process.platform !== 'win32') {
     if (!ok) console.warn(`[start] 端口 ${PORT} 仍未释放，继续尝试启动（可能 EADDRINUSE）`);
   }
 }
+
+// ---- 初始化数据（幂等，可重复执行）----
+runInit('知识库种子导入', process.execPath, ['--import', 'tsx', 'scripts/seed-knowledge.mjs']);
+runInit('业务数据迁移', process.execPath, ['scripts/migrate-business.mjs']);
 
 const child = spawn(process.execPath, ['--import', 'tsx', 'api/server.ts'], {
   stdio: 'inherit',
