@@ -419,6 +419,37 @@ export interface User {
   disabledReason?: string;
   /** 禁用时间 */
   disabledAt?: Date;
+  /**
+   * 会员等级（内测期由运营后台手动开通，不做支付）。
+   *   free    —— 免费用户，受试用期与特色功能额度限制
+   *   member  —— 会员（一年），特色功能不限次；到期自动按 expiresAt 判定失效
+   *   super   —— 超级会员（永久），不受期限与额度限制
+   */
+  membership?: 'free' | 'member' | 'super';
+  /** 会员到期时间；super（永久）时为 undefined */
+  membershipExpiresAt?: Date;
+}
+
+/**
+ * 会员是否有效（用于放开试用期与特色功能额度）。
+ *
+ * 规则：
+ *   - super：永久有效
+ *   - member：未设到期时间视为无效；已过期视为无效（自动回落 free）
+ *   - free / 未设置：无效
+ *
+ * 注意：判据集中在函数内，任何"会员能不能用"的判断都应走这里，
+ * 不要在调用点各自拼条件（否则"到期仍放行"这类问题会到处漏）。
+ */
+export function isMembershipActive(user: User | undefined): boolean {
+  if (!user || !user.membership || user.membership === 'free') return false;
+  if (user.membership === 'super') return true;
+  if (user.membership === 'member') {
+    const exp = user.membershipExpiresAt;
+    if (!exp) return false;
+    return new Date(exp).getTime() > Date.now();
+  }
+  return false;
 }
 
 const usersFile = path.join(dataDir, 'users.json');
@@ -542,6 +573,33 @@ export function touchUserLogin(id: string): void {
     user.lastLoginAt = new Date();
     saveUsers();
   }
+}
+
+/**
+ * 设置会员等级（运营后台手动开通）。
+ *
+ * @param level free / member / super
+ * @param expiresAt member 必填到期时间（ISO 或 Date）；super 忽略；free 清除
+ * @returns 更新后的用户；用户不存在返回 undefined
+ */
+export function setUserMembership(
+  id: string,
+  level: 'free' | 'member' | 'super',
+  expiresAt?: string | Date,
+): User | undefined {
+  const user = findUserById(id);
+  if (!user) return undefined;
+
+  user.membership = level;
+  if (level === 'member') {
+    if (!expiresAt) return undefined; // member 必须有到期时间，避免"永久会员"误配
+    user.membershipExpiresAt = new Date(expiresAt);
+  } else {
+    // super 永久 / free 无期限：都清掉到期时间
+    delete user.membershipExpiresAt;
+  }
+  saveUsers();
+  return user;
 }
 
 /** 更新账号资料（昵称/偏好/大模型配置） */

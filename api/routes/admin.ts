@@ -20,6 +20,8 @@ import { requireAdmin, adminLogin, adminEnabled, adminTokenTtlSec } from '../ser
 import {
   getUsers,
   setUserDisabled,
+  setUserMembership,
+  isMembershipActive,
   deleteUserCascade,
   findUserById,
   getMaterials,
@@ -27,8 +29,10 @@ import {
   getConversations,
   getAnalyses,
   getReviews,
+  type User,
 } from '../data/store.js';
-import { usageSnapshot } from '../services/usage.js';
+import { usageSnapshot, planningUsed, planningQuota, resetPlanningUsage, dailyLimit } from '../services/usage.js';
+import { viewSettings, updateSettings } from '../services/runtimeConfig.js';
 
 const router = express.Router();
 
@@ -62,13 +66,13 @@ function usageOf(snap: Record<string, Record<string, number>>, uid: string): Age
   const days = snap[`u:${uid}`] || {};
   return {
     today: days[localDay()] ?? 0,
-    limit: Number(process.env.DAILY_LLM_LIMIT || 50),
+    limit: dailyLimit(),
     total: Object.values(days).reduce((a, b) => a + b, 0),
   };
 }
 
 /** 汇总一个用户的展示信息（不含敏感字段） */
-function summarize(user: ReturnType<typeof getUsers>[number], usage: AgentUsage) {
+function summarize(user: User, usage: AgentUsage) {
   return {
     id: user.id,
     nickname: user.nickname,
@@ -80,6 +84,16 @@ function summarize(user: ReturnType<typeof getUsers>[number], usage: AgentUsage)
     disabledReason: user.disabledReason || '',
     counts: countsOf(user.id),
     usage,
+    // ── 会员与特色功能额度（内测期手动开通，不做支付）──
+    membership: user.membership || 'free',
+    membershipExpiresAt: user.membershipExpiresAt || null,
+    membershipActive: isMembershipActive(user),
+    planning: {
+      used: planningUsed(user.id),
+      limit: planningQuota(),
+      /** 会员不限次 */
+      unlimited: isMembershipActive(user),
+    },
   };
 }
 
@@ -125,7 +139,7 @@ router.get('/overview', (_req: Request, res: Response): void => {
       disabledUsers: disabled,
       activeToday: Object.entries(snap).filter(([k, d]) => k.startsWith('u:') && (d?.[today] ?? 0) > 0).length,
       usageToday: totalUsageToday,
-      dailyLimit: Number(process.env.DAILY_LLM_LIMIT || 50),
+      dailyLimit: dailyLimit(),
     },
   });
 });
@@ -194,6 +208,114 @@ router.post('/users/:id/enable', (req: Request, res: Response): void => {
   }
   console.log(`[admin] 解禁用户 ${user.nickname}（${maskAccount(user.phone)}）`);
   res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/**
+ * POST /api/admin/users/:id/membership —— 设置会员等级（内测期手动开通，不做支付）。
+ *
+ * body: { level: 'free'|'member'|'super', expiresAt?: string }
+ *   - free   ：降为免费用户（清除到期时间）
+ *   - member ：会员（一年），expiresAt 必填（ISO 日期）；不填则默认一年后
+ *   - super  ：超级会员（永久），忽略 expiresAt
+ *
+ * 说明：这是"内测期人工开通"的落地接口——群友微信转账后，管理员在此设为 member/super。
+ * 正式运营接入支付后，只需在此处被支付回调调用，无需改判定逻辑（统一走 isMembershipActive）。
+ */
+router.post('/users/:id/membership', (req: Request, res: Response): void => {
+  const rawLevel = String(req.body?.level || '').trim();
+  if (rawLevel !== 'free' && rawLevel !== 'member' && rawLevel !== 'super') {
+    res.status(400).json({ success: false, error: 'level 必须是 free / member / super' });
+    return;
+  }
+
+  let expiresAt: string | undefined;
+  if (rawLevel === 'member') {
+    const input = String(req.body?.expiresAt || '').trim();
+    if (input) {
+      const d = new Date(input);
+      if (Number.isNaN(d.getTime())) {
+        res.status(400).json({ success: false, error: 'expiresAt 不是合法日期' });
+        return;
+      }
+      expiresAt = d.toISOString();
+    } else {
+      // 未填到期日：默认一年后（商业规则：会员=一年）
+      const oneYearLater = new Date();
+      oneYearLater.setFullYear(oneYearLater.getFullYear() + 1);
+      expiresAt = oneYearLater.toISOString();
+    }
+  }
+
+  const user = setUserMembership(req.params.id, rawLevel, expiresAt);
+  if (!user) {
+    res.status(404).json({ success: false, error: '用户不存在（member 需提供到期时间）' });
+    return;
+  }
+  console.log(
+    `[admin] 设置会员 ${user.nickname}（${maskAccount(user.phone)}）→ ${rawLevel}` +
+    (expiresAt ? `，到期 ${expiresAt.slice(0, 10)}` : ''),
+  );
+  res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/** POST /api/admin/users/:id/reset-planning —— 重置该用户特色功能累计次数 */
+router.post('/users/:id/reset-planning', (req: Request, res: Response): void => {
+  const user = findUserById(req.params.id);
+  if (!user) {
+    res.status(404).json({ success: false, error: '用户不存在' });
+    return;
+  }
+  resetPlanningUsage(user.id);
+  console.log(`[admin] 重置特色功能额度 ${user.nickname}（${maskAccount(user.phone)}）`);
+  res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/* ---------------- 参数配置（运营可调，即时生效） ---------------- */
+
+/**
+ * GET /api/admin/settings —— 读取三个运营参数的生效值。
+ *
+ * 返回每项的 { value, source, range, label }：
+ *   source = 'admin'（后台设置）/ 'env'（.env）/ 'default'（代码默认）
+ * 便于管理员知道"现在这个值从哪来"。
+ */
+router.get('/settings', (_req: Request, res: Response): void => {
+  res.json({ success: true, data: viewSettings() });
+});
+
+/**
+ * PUT /api/admin/settings —— 修改运营参数（即时生效，无需重启）。
+ *
+ * body: { trialDays?: number|null, dailyLimit?: number|null, planningQuota?: number|null }
+ *   - 传数字：校验范围后保存
+ *   - 传 null：清除该键，回退到 .env / 默认
+ *   - 不传：该项不变
+ */
+router.put('/settings', (req: Request, res: Response): void => {
+  const body = (req.body || {}) as Record<string, unknown>;
+  const patch: Partial<Record<'trialDays' | 'dailyLimit' | 'planningQuota', number | null>> = {};
+
+  for (const key of ['trialDays', 'dailyLimit', 'planningQuota'] as const) {
+    if (!(key in body)) continue;
+    const v = body[key];
+    if (v === null) {
+      patch[key] = null;
+    } else if (typeof v === 'number') {
+      patch[key] = v;
+    } else {
+      res.status(400).json({ success: false, error: `${key} 必须是数字或 null` });
+      return;
+    }
+  }
+
+  const result = updateSettings(patch);
+  if (!result.ok) {
+    res.status(400).json({ success: false, error: result.error });
+    return;
+  }
+
+  console.log(`[admin] 参数配置已更新：${JSON.stringify(patch)}`);
+  res.json({ success: true, data: viewSettings() });
 });
 
 export default router;

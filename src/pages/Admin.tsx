@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft, ShieldCheck, ShieldAlert, Users, Activity, Search,
-  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2,
+  Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2, Crown,
 } from 'lucide-react';
 
 const ADMIN_TOKEN_KEY = 'guanlan-admin-token';
@@ -37,6 +37,12 @@ interface AdminUser {
     personasShared: number;
   };
   usage: { today: number; limit: number; total: number };
+  /** 会员等级（内测期手动开通） */
+  membership: 'free' | 'member' | 'super';
+  membershipExpiresAt: string | null;
+  membershipActive: boolean;
+  /** 特色功能（帮我规划）试用额度 */
+  planning: { used: number; limit: number; unlimited: boolean };
 }
 
 interface Overview {
@@ -46,6 +52,21 @@ interface Overview {
   usageToday: number;
   dailyLimit: number;
 }
+
+/** 运营参数（后台可改，即时生效） */
+interface SettingItem {
+  value: number;
+  source: 'admin' | 'env' | 'default';
+  range: { min: number; max: number };
+  label: string;
+}
+type SettingsMap = Record<'trialDays' | 'dailyLimit' | 'planningQuota', SettingItem>;
+
+const SOURCE_LABEL: Record<SettingItem['source'], string> = {
+  admin: '后台设置',
+  env: '环境变量',
+  default: '默认值',
+};
 
 function getToken(): string {
   try { return sessionStorage.getItem(ADMIN_TOKEN_KEY) || ''; } catch { return ''; }
@@ -82,6 +103,13 @@ export default function Admin() {
   const [reason, setReason] = useState('');
   /** 删除确认（二次确认：填删/点确认后才真删） */
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  /** 会员设置弹窗：正在编辑的用户 id + 选择的等级 */
+  const [memberId, setMemberId] = useState<string | null>(null);
+  const [memberLevel, setMemberLevel] = useState<'free' | 'member' | 'super'>('member');
+  /** 运营参数配置 */
+  const [settings, setSettings] = useState<SettingsMap | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [draft, setDraft] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     if (!getToken()) return;
@@ -102,6 +130,13 @@ export default function Admin() {
       }
       if (o.success) setOverview(o.data);
       if (u.success) setUsers(u.data);
+
+      // 参数配置（独立请求，失败不影响主列表）
+      try {
+        const sRes = await adminFetch('/settings');
+        const s = await sRes.json();
+        if (s.success) setSettings(s.data as SettingsMap);
+      } catch { /* 忽略 */ }
     } catch {
       setError('加载失败，请检查网络');
     } finally {
@@ -201,6 +236,94 @@ export default function Admin() {
     }
   };
 
+  /* ---------- 运营参数配置 ---------- */
+  const openSettings = () => {
+    if (!settings) return;
+    const d: Record<string, string> = {};
+    (Object.keys(settings) as Array<keyof SettingsMap>).forEach(k => {
+      d[k] = String(settings[k].value);
+    });
+    setDraft(d);
+    setSettingsOpen(true);
+  };
+
+  const handleSaveSettings = async () => {
+    setBusy(true);
+    setActionMsg('');
+    setError('');
+    try {
+      const patch: Record<string, number | null> = {};
+      (Object.keys(draft) as string[]).forEach(k => {
+        const raw = draft[k].trim();
+        if (raw === '') { patch[k] = null; return; }   // 清空 → 回退 env/默认
+        const n = Number(raw);
+        if (!Number.isFinite(n)) { throw new Error(`${k} 必须是数字`); }
+        patch[k] = n;
+      });
+      const res = await adminFetch('/settings', {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      });
+      const j = await res.json();
+      if (j.success) {
+        setSettings(j.data as SettingsMap);
+        setSettingsOpen(false);
+        setActionMsg('运营参数已保存，立即生效（无需重启）');
+        void load();
+      } else {
+        setError(j.error || '保存失败');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /* ---------- 会员设置 ---------- */
+  const handleSetMembership = async (u: AdminUser) => {
+    setBusy(true);
+    setActionMsg('');
+    try {
+      const res = await adminFetch(`/users/${u.id}/membership`, {
+        method: 'POST',
+        body: JSON.stringify({ level: memberLevel }),
+      });
+      const j = await res.json();
+      if (j.success) {
+        const label = memberLevel === 'super' ? '超级会员（永久）' : memberLevel === 'member' ? '会员（一年）' : '免费用户';
+        setActionMsg(`已设置「${u.nickname}」为 ${label}`);
+        setMemberId(null);
+        void load();
+      } else {
+        setError(j.error || '设置失败');
+      }
+    } catch {
+      setError('设置失败，请检查网络');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetPlanning = async (u: AdminUser) => {
+    setBusy(true);
+    setActionMsg('');
+    try {
+      const res = await adminFetch(`/users/${u.id}/reset-planning`, { method: 'POST' });
+      const j = await res.json();
+      if (j.success) {
+        setActionMsg(`已重置「${u.nickname}」的特色功能额度`);
+        void load();
+      } else {
+        setError(j.error || '重置失败');
+      }
+    } catch {
+      setError('重置失败，请检查网络');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   /* ---------- 未登录：管理员口令 ---------- */
   if (!token) {
     return (
@@ -270,6 +393,72 @@ export default function Admin() {
           </div>
         )}
 
+        {/* 运营参数配置（可折叠） */}
+        {settings && (
+          <div className="bg-white rounded-2xl shadow-sm p-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+                <RefreshCw className="w-3.5 h-3.5" /> 运营参数
+              </h2>
+              <button
+                onClick={settingsOpen ? () => setSettingsOpen(false) : openSettings}
+                className="text-xs px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200"
+              >
+                {settingsOpen ? '收起' : '修改'}
+              </button>
+            </div>
+
+            {!settingsOpen ? (
+              <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
+                {(Object.keys(settings) as Array<keyof SettingsMap>).map(k => (
+                  <span key={k} className="px-2 py-0.5 rounded-full bg-slate-50 text-slate-600">
+                    {settings[k].label} <b>{settings[k].value}</b>
+                    <span className="text-slate-400"> · {SOURCE_LABEL[settings[k].source]}</span>
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2.5">
+                {(Object.keys(settings) as Array<keyof SettingsMap>).map(k => (
+                  <div key={k}>
+                    <label className="text-xs text-gray-600 flex items-center justify-between">
+                      <span>{settings[k].label}</span>
+                      <span className="text-[10px] text-gray-400">
+                        范围 {settings[k].range.min}~{settings[k].range.max} · 现值来自 {SOURCE_LABEL[settings[k].source]}
+                      </span>
+                    </label>
+                    <input
+                      type="number"
+                      value={draft[k] ?? ''}
+                      onChange={e => setDraft(d => ({ ...d, [k]: e.target.value }))}
+                      placeholder={`留空则回退环境变量（当前 ${settings[k].value}）`}
+                      className="w-full mt-1 px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                    />
+                  </div>
+                ))}
+                <p className="text-[11px] text-gray-400">
+                  保存后立即生效（下一次请求即按新值），无需重启。留空表示清除后台值、回退到 .env。
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => void handleSaveSettings()}
+                    disabled={busy}
+                    className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium disabled:opacity-50"
+                  >
+                    {busy ? '保存中…' : '保存并生效'}
+                  </button>
+                  <button
+                    onClick={() => setSettingsOpen(false)}
+                    className="px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* 搜索 */}
         <div className="relative">
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -320,12 +509,41 @@ export default function Admin() {
                   <Chip>人格 {u.counts.personas}</Chip>
                   <Chip>分析 {u.counts.analyses}</Chip>
                   <Chip>复盘 {u.counts.reviews}</Chip>
+                  <Chip>
+                    特色功能 {u.planning.unlimited ? '不限' : `${u.planning.used}/${u.planning.limit}`}
+                  </Chip>
+                </div>
+
+                {/* 会员状态 */}
+                <div className="flex items-center gap-1.5 mt-1.5">
+                  {u.membershipActive ? (
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                      u.membership === 'super' ? 'bg-amber-100 text-amber-700' : 'bg-indigo-100 text-indigo-600'
+                    }`}>
+                      {u.membership === 'super' ? '超级会员 · 永久' : '会员'}
+                      {u.membership === 'member' && u.membershipExpiresAt
+                        ? ` · 至 ${new Date(u.membershipExpiresAt).toLocaleDateString('zh-CN')}`
+                        : ''}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-100 text-gray-500">
+                      {u.membership === 'member' ? '会员已过期' : '免费用户'}
+                    </span>
+                  )}
                 </div>
                 {u.status === 'disabled' && u.disabledReason && (
                   <p className="text-[11px] text-red-500 mt-1">原因：{u.disabledReason}</p>
                 )}
               </div>
               <div className="flex flex-col gap-1.5 flex-shrink-0">
+                <button
+                  onClick={() => { setMemberId(u.id); setMemberLevel(u.membership || 'member'); }}
+                  disabled={busy}
+                  title="设置会员等级（手动开通）"
+                  className="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-700 text-xs font-medium flex items-center gap-1 disabled:opacity-40"
+                >
+                  <Crown className="w-3.5 h-3.5" /> 会员
+                </button>
                 {u.status === 'disabled' ? (
                   <button
                     onClick={() => void handleEnable(u)}
@@ -353,6 +571,60 @@ export default function Admin() {
                 </button>
               </div>
             </div>
+
+            {memberId === u.id && (
+              <div className="mt-3 pt-3 border-t border-gray-100 space-y-2">
+                <p className="text-xs text-gray-600">
+                  设置「{u.nickname}」的会员等级（内测期手动开通，不做支付）：
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {([
+                    { v: 'free', label: '免费用户' },
+                    { v: 'member', label: '会员（一年）' },
+                    { v: 'super', label: '超级会员（永久）' },
+                  ] as const).map(opt => (
+                    <button
+                      key={opt.v}
+                      onClick={() => setMemberLevel(opt.v)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                        memberLevel === opt.v
+                          ? 'bg-amber-500 text-white border-amber-500'
+                          : 'bg-white text-gray-600 border-gray-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-gray-400">
+                  会员 = 特色功能（截图速析/人格蒸馏）不限次，到期自动失效；
+                  超会 = 永久有效。选「免费用户」可降级并清除到期时间。
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => void handleSetMembership(u)}
+                    disabled={busy}
+                    className="px-3 py-2 rounded-lg bg-amber-600 text-white text-xs font-medium disabled:opacity-50"
+                  >
+                    {busy ? '设置中…' : '确认设置'}
+                  </button>
+                  <button
+                    onClick={() => setMemberId(null)}
+                    className="px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs"
+                  >
+                    取消
+                  </button>
+                  <button
+                    onClick={() => void handleResetPlanning(u)}
+                    disabled={busy}
+                    className="px-3 py-2 rounded-lg bg-slate-100 text-slate-600 text-xs"
+                    title="把特色功能已用次数清零（试用期重来）"
+                  >
+                    重置试用次数
+                  </button>
+                </div>
+              </div>
+            )}
 
             {deleteId === u.id && (
               <div className="mt-3 pt-3 border-t border-gray-100 space-y-2">

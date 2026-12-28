@@ -8,7 +8,7 @@ import {
 import type { Persona } from '../data/store.js';
 import { getMaterials, getPersonas, addPersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
-import { trialGuard } from '../services/usage.js';
+import { trialGuard, planningGuard } from '../services/usage.js';
 import { distillPersonaMaterials } from '../services/personaDistill.js';
 
 const router = express.Router();
@@ -34,7 +34,7 @@ function personasFor(uid: string): Persona[] {
   return getPersonas().filter(p => isOwnorShared(p, uid));
 }
 
-router.post('/persona', trialGuard(), async (req: Request, res: Response): Promise<void> => {
+router.post('/persona', trialGuard(), planningGuard(), async (req: Request, res: Response): Promise<void> => {
   try {
     const { name, description, style, materialIds = [] } = req.body;
 
@@ -164,7 +164,7 @@ router.post('/persona', trialGuard(), async (req: Request, res: Response): Promi
  * 为什么单独开一条：分块全文抽取要逐块调 LLM（一本 10 万字书 ≈ 60 块 ≈ 1-3 分钟），
  * 同步请求看不到进度、不知道卡在哪；SSE 能实时看到「第几块/共几块」和最终耗时。
  */
-router.post('/persona/stream', trialGuard(), async (req: Request, res: Response): Promise<void> => {
+router.post('/persona/stream', trialGuard(), planningGuard(), async (req: Request, res: Response): Promise<void> => {
   const { name, materialIds = [] } = req.body || {};
   const ids: string[] = Array.isArray(materialIds) ? materialIds.filter((x: unknown): x is string => typeof x === 'string') : [];
 

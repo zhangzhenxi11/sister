@@ -19,7 +19,7 @@ import { analyzeCoverage, evaluateAll, listRules, type RuleFacts } from '../serv
 import { personRepo } from '../services/personRepo.js';
 import { errorMessage } from '../services/errors.js';
 import { optionalAuth } from '../middleware/auth.js';
-import { llmQuota } from '../services/usage.js';
+import { llmQuota, planningGuard } from '../services/usage.js';
 import { selfRepo } from '../services/selfRepo.js';
 import { THEME_LABEL } from '../services/knowledge/l4.js';
 import {
@@ -143,7 +143,7 @@ function extractImages(req: Request): string[] {
   return [];
 }
 
-router.post('/', llmQuota(), (req: Request, res: Response): void => {
+router.post('/', llmQuota(), planningGuard(), (req: Request, res: Response): void => {
   const images = extractImages(req);
   if (images.length === 0) {
     res.status(400).json({ success: false, error: '缺少截图：请提供 images 数组或 image（base64 / data URI）' });
@@ -175,7 +175,7 @@ router.post('/upload', llmQuota(), (req: Request, res: Response, next: NextFunct
  * 前端压缩后 base64 走 JSON 提交（EventSource 不支持 POST，用 fetch + ReadableStream 读取）。
  * 支持多张截图：{ images: [base64, ...] } 或兼容 { image: base64 }。
  */
-router.post('/stream', llmQuota(), (req: Request, res: Response): void => {
+router.post('/stream', llmQuota(), planningGuard(), (req: Request, res: Response): void => {
   const images = extractImages(req);
   if (images.length === 0) {
     res.status(400).json({ success: false, error: '缺少截图：请提供 images 数组或 image（base64 / data URI）' });
