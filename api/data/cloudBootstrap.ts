@@ -1,5 +1,5 @@
 /**
- * 云库启动引导：把云数据拉进本地 JSON，并注册「写本地 → 推云」钩子。
+ * 云库启动引导（MySQL）：把云数据拉进本地 JSON，并注册「写本地 → 推云」钩子。
  *
  * ## 工作流程
  * ```
@@ -32,7 +32,7 @@ import {
   cloudLoad,
   cloudSave,
   cloudListCollections,
-} from './tursoStore.js';
+} from './mysqlStore.js';
 import { setCloudPush } from './jsonFile.js';
 
 export interface CloudBootstrapResult {

@@ -73,7 +73,7 @@ function backupBeforeWrite(file: string): void {
 }
 
 /**
- * 云同步钩子（2026-12-28 接入 Turso）。
+ * 云同步钩子（2026-12-28 接入 MySQL 云库）。
  *
  * 设计：`writeJsonAtomic` 是全项目唯一的写盘入口（11 处写点都经过它），
  * 所以在这里挂一个「写本地 + 异步推云」的钩子，就能全覆盖，
