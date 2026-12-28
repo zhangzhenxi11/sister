@@ -17,8 +17,6 @@
  */
 import { spawn, execSync } from 'node:child_process';
 import net from 'node:net';
-import path from 'node:path';
-import { existsSync } from 'node:fs';
 
 const PORT = Number(process.env.PORT) || 3001;
 
@@ -69,14 +67,18 @@ if (process.platform !== 'win32') {
 }
 
 // ---- 前端构建产物 ----
-// 发布沙箱上传源码时已排除 dist/（构建产物），server.ts 又依赖 dist/ 托管前端，
-// 因此这里必须确保 dist 存在，否则线上前端会缺失或停留在旧版。
-// 判定：dist/index.html 不存在 → 执行 npm run build（一次约 20-30 秒）。
-if (!existsSync(path.join(process.cwd(), 'dist', 'index.html'))) {
-  console.log('[start] 前端产物 dist/ 不存在，开始构建（npm run build）...');
+// 发布沙箱上传源码时已排除 dist/（构建产物），server.ts 又依赖 dist/ 托管前端。
+//
+// ⚠️ 为什么**必须无条件构建**，而不是"dist 不存在才构建"：
+//   沙箱会复用上次的 sandbox，旧 dist/ 仍在其中 —— 用 existsSync 判断会误判为
+//   "已存在"而跳过，导致线上前端停留在旧版（2026-12-28 实际踩坑：改了守卫与
+//   审核逻辑，线上 JS 仍是旧文件名、无新代码）。
+//   代价：每次发布多约 20-30 秒构建时间，但能确保线上前端与源码一致。
+if (process.env.SKIP_WEB_BUILD !== 'true') {
+  console.log('[start] 构建前端产物（npm run build）...');
   runInit('前端构建', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build']);
 } else {
-  console.log('[start] 前端产物 dist/ 已存在，跳过构建');
+  console.log('[start] SKIP_WEB_BUILD=true，跳过前端构建');
 }
 
 // ---- 初始化数据（幂等，可重复执行）----
