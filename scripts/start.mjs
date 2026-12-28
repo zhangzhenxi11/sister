@@ -58,8 +58,11 @@ async function waitFree(port, ms) {
  */
 function runInit(label, cmd, args, fatal = false) {
   console.log(`[start] ${label} ...`);
+  // ⚠️ 必须 args.join(' ')：直接把数组插值进模板串会得到 "run,build"（逗号），
+  //    而不是 "run build"，导致 npm 报 "Command failed: npm run,build"。
+  const argStr = Array.isArray(args) ? args.join(' ') : String(args);
   try {
-    execSync(`"${cmd}" ${args}`, { stdio: 'inherit', timeout: 300_000, env: process.env });
+    execSync(`"${cmd}" ${argStr}`, { stdio: 'inherit', timeout: 300_000, env: process.env });
     console.log(`[start] ${label} 完成`);
   } catch (e) {
     const msg = e?.message || String(e);
@@ -87,9 +90,15 @@ if (process.platform !== 'win32') {
 //   审核逻辑，线上 JS 仍是旧文件名、无新代码）。
 //   代价：每次发布多约 20-30 秒构建时间，但能确保线上前端与源码一致。
 if (process.env.SKIP_WEB_BUILD !== 'true') {
-  console.log('[start] 构建前端产物（npm run build）...');
-  // fatal=true：构建失败必须暴露，否则会静默上线旧版前端
-  runInit('前端构建', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], true);
+  console.log('[start] 构建前端产物（tsc + vite build）...');
+  // 不经过 npm 包装层，直接执行本地 node_modules 里的可执行文件 ——
+  // 避免 "npm run" 在某些环境下解析奇怪（历史上遇到过 npm 命令拼接/路径问题）。
+  // fatal=true：构建失败必须暴露，否则会静默上线旧版前端。
+  const binDir = path.join(process.cwd(), 'node_modules', '.bin');
+  const isWin = process.platform === 'win32';
+  const tsc = path.join(binDir, isWin ? 'tsc.cmd' : 'tsc');
+  const vite = path.join(binDir, isWin ? 'vite.cmd' : 'vite');
+  runInit('类型检查与构建', `"${tsc}" -b && "${vite}" build`, [], true);
 } else {
   console.log('[start] SKIP_WEB_BUILD=true，跳过前端构建');
 }
