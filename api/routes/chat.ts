@@ -29,7 +29,7 @@ import { searchSimilar } from '../services/vectorStore.js';
 import { conversationRepo } from '../services/chatRepo.js';
 import { personRepo } from '../services/personRepo.js';
 import type { Person } from '../services/personTypes.js';
-import { getPersonaById, type StoredMessage } from '../data/store.js';
+import { getPersonaById, getReviews, type StoredMessage } from '../data/store.js';
 import { generatePortrait, getPortrait, getConfirmedPortraitText, resolvePortraitItems } from '../services/portrait/index.js';
 import { llmQuota } from '../services/usage.js';
 
@@ -73,7 +73,49 @@ function buildPersonContext(person: Person): string {
   // 深度画像：用户逐条确认过的推断（带证据），可信度高
   const portraitText = getConfirmedPortraitText(person.id);
   if (portraitText) parts.push(portraitText);
+
+  // 最近一次复盘（若归档到此人）：把复盘结论与九术指引带进聊天，让建议接着复盘走
+  const reviewText = buildLatestReviewContext(person.id);
+  if (reviewText) parts.push(reviewText);
+
   return parts.join('\n');
+}
+
+/**
+ * 某人物最近一次复盘的摘要（给聊天上下文用）。
+ * 只取「结论性」字段（阶段/走向/建议/九术指引），不把聊天原文塞进 prompt。
+ */
+function buildLatestReviewContext(personId: string): string {
+  try {
+    const latest = getReviews()
+      .filter(r => r.personId === personId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0];
+    if (!latest) return '';
+    const lines: string[] = ['【最近一次复盘结论（供接着往下聊）】'];
+    lines.push(`复盘阶段：${latest.insight.stage}；关系走向：${latest.insight.trajectory}`);
+    if (latest.insight.rivalAttitude) lines.push(`对方态度：${latest.insight.rivalAttitude}`);
+    if (latest.decision?.strategyLabel) lines.push(`当时建议策略：${latest.decision.strategyLabel}（${latest.decision.action}）`);
+    const g = latest.decision?.tacticGuide;
+    if (g) {
+      if (g.source === 'persona') {
+        lines.push(`思路来源：人格「${g.sourceName}」；${g.headline}`);
+        if (g.problemPoints?.length) {
+          lines.push('问题点定位：' + g.problemPoints.map(p => `${p.point}（依据：${p.basis}；改法：${p.fix}）`).join('；'));
+        }
+      } else {
+        lines.push(`九术进度：当前在「${g.currentLevel}」；${g.retreatTo ? `建议回退到「${g.retreatTo}」` : `下一步：${g.nextStep}`}`);
+      }
+    }
+    if (latest.insight.advice?.length) lines.push(`当时建议：${latest.insight.advice.slice(0, 3).join('；')}`);
+    lines.push(
+      g?.source === 'persona'
+        ? `回答时请以此为准：按「${g.sourceName}」的思路继续，优先修正复盘指出的问题点。`
+        : '回答时请以此为准：顺着复盘给出的九术层级走，不要跳过当前层级直接推进。',
+    );
+    return lines.join('\n');
+  } catch {
+    return '';
+  }
 }
 
 /**

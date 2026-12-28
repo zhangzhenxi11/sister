@@ -15,6 +15,10 @@ import { runReview } from '../services/review/index.js';
 import { addReview, deleteReview, getReviewById, getReviews } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
 import { llmQuota } from '../services/usage.js';
+import type { ReviewResult } from '../services/review/types.js';
+import { personRepo } from '../services/personRepo.js';
+import { getPersonaById } from '../data/store.js';
+import { generatePortraitFromTurns } from '../services/portrait/index.js';
 
 const router = express.Router();
 
@@ -74,17 +78,65 @@ router.post('/stream', llmQuota(), (req: Request, res: Response, next: NextFunct
 
   void (async () => {
     try {
-      const result = await runReview(filePath, originalName, (stepNum, name, status, detail) => {
-        send('step', { step: stepNum, name, status, detail });
-      });
-      result.userId = (req as { user?: { uid: string } }).user?.uid ?? undefined;
+      const userId = (req as { user?: { uid: string } }).user?.uid ?? 'anonymous';
+
+      // 所选人格（思路来源）：复盘的「问题点定位」按它来；不传 = 默认九术
+      const personaIdRaw = typeof req.body?.personaId === 'string' ? req.body.personaId.trim() : '';
+      let persona;
+      if (personaIdRaw) {
+        const p = getPersonaById(personaIdRaw);
+        // 归属校验：只能用自己的或共享人格
+        if (p && (p.userId === userId || !p.userId)) persona = p;
+      }
+
+      const { result, turns } = await runReview(
+        filePath,
+        originalName,
+        (stepNum, name, status, detail) => {
+          send('step', { step: stepNum, name, status, detail });
+        },
+        { persona },
+      );
+      result.userId = userId === 'anonymous' ? undefined : userId;
       // 归档到人物（可选）：multipart body.personId
       const personId = typeof req.body?.personId === 'string' && req.body.personId.trim()
         ? req.body.personId.trim()
         : undefined;
       result.personId = personId;
       addReview(result);
-      send('done', result);
+
+      /**
+       * 复盘 → 同步刻画对方画像（2026-12-28 新增）。
+       *
+       * 用户诉求：「详情里上传资料复盘，要同步刻画对方画像」。
+       * 复盘已经解析出全部发言（turns），有 personId 时直接把「对方」的发言
+       * 交给画像流水线（同一套五维度采样 + 证据要求），结果进 portraits.json
+       * （候选 = pending，需用户确认后才进聊天上下文——产品边界 #3）。
+       *
+       * 失败不影响复盘：画像失败只记日志，复盘照常返回。
+       */
+      let portrait:
+        | { items: number; rivalTurnCount: number; mock: boolean; error?: string }
+        | undefined;
+      if (personId) {
+        try {
+          const person = await personRepo.get(userId, personId);
+          if (person) {
+            const p = await generatePortraitFromTurns(personId, userId, person.name, turns);
+            portrait = {
+              items: p.doc.items.filter(i => i.status === 'pending').length,
+              rivalTurnCount: p.rivalTurnCount,
+              mock: p.mock,
+            };
+            console.log(`[review] 画像联动：person=${personId} 候选=${portrait.items} 对方发言=${p.rivalTurnCount}`);
+          }
+        } catch (e) {
+          portrait = { items: 0, rivalTurnCount: 0, mock: false, error: errorMessage(e, '画像刻画失败') };
+          console.warn('[review] 画像联动失败（不影响复盘）:', errorMessage(e));
+        }
+      }
+
+      send('done', { ...result, portrait });
     } catch (error) {
       console.error('[review/stream] 复盘失败:', errorMessage(error, String(error)));
       send('error', { message: errorMessage(error, '复盘失败，请稍后重试') });
@@ -114,6 +166,81 @@ router.get('/', (req: Request, res: Response): void => {
       personId: r.personId,
     }));
   res.json({ success: true, data: list });
+});
+
+/**
+ * GET /api/review/export —— 导出复盘（JSON 文件下载，可用于备份/换机迁移）
+ * query: personId（可选，只导某人）；id（可选，只导单条）
+ * 返回：JSON 文件（Content-Disposition attachment）
+ */
+router.get('/export', (req: Request, res: Response): void => {
+  const personId = typeof req.query.personId === 'string' && req.query.personId ? req.query.personId : undefined;
+  const id = typeof req.query.id === 'string' && req.query.id ? req.query.id : undefined;
+  let list = getReviews();
+  if (id) list = list.filter(r => r.id === id);
+  if (personId) list = list.filter(r => r.personId === personId);
+
+  const payload = {
+    kind: 'guanlan-reviews',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    count: list.length,
+    reviews: list,
+  };
+  const stamp = new Date().toISOString().slice(0, 10);
+  const name = id ? `review-${id.slice(0, 8)}-${stamp}.json` : `guanlan-reviews-${stamp}.json`;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+/**
+ * POST /api/review/import —— 导入复盘（支持本系统导出的 JSON，或单条 ReviewResult）
+ * body: 导出的 payload { kind:'guanlan-reviews', reviews:[...] } 或数组 [ReviewResult...] 或单条
+ * 规则：
+ *   - 按 id 去重：已存在则跳过（幂等，重复导入不会变多）
+ *   - 导入的记录归属当前用户；personId 保留（若该人物不存在则清空，退为匿名复盘）
+ *   - 校验必要字段（id/insight/decision/stats），不合法整批拒绝
+ */
+router.post('/import', (req: Request, res: Response): void => {
+  try {
+    const body = req.body;
+    const raw: unknown[] = Array.isArray(body)
+      ? body
+      : Array.isArray((body as { reviews?: unknown[] })?.reviews)
+        ? ((body as { reviews: unknown[] }).reviews)
+        : body && typeof body === 'object' && (body as { id?: string }).id
+          ? [body]
+          : [];
+    if (raw.length === 0) {
+      res.status(400).json({ success: false, error: '没有可导入的复盘（需为导出的 JSON 文件）' });
+      return;
+    }
+    const uid = (req as { user?: { uid: string } }).user?.uid;
+    const existing = new Set(getReviews().map(r => r.id));
+    let added = 0;
+    let skipped = 0;
+    const invalid: string[] = [];
+    for (const item of raw) {
+      const r = item as Partial<ReviewResult>;
+      if (!r || typeof r.id !== 'string' || !r.insight || !r.decision || !r.stats || !r.source) {
+        invalid.push(typeof r?.id === 'string' ? r.id : '(无 id)');
+        continue;
+      }
+      if (existing.has(r.id)) { skipped++; continue; }
+      const next: ReviewResult = {
+        ...(r as ReviewResult),
+        createdAt: r.createdAt ? new Date(r.createdAt) : new Date(),
+        userId: uid,
+      };
+      addReview(next);
+      existing.add(r.id);
+      added++;
+    }
+    res.json({ success: true, data: { added, skipped, invalid } });
+  } catch (error) {
+    res.status(400).json({ success: false, error: errorMessage(error, '导入失败：文件格式不正确') });
+  }
 });
 
 router.get('/:id', (req: Request, res: Response): void => {

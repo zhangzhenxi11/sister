@@ -12,10 +12,13 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Send, Plus, Trash2, User, Image as ImageIcon, X,
   Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown, ClipboardList, Brain,
+  RotateCcw, ArrowRight, Lightbulb,
 } from 'lucide-react';
 import { useAgentStore, type AgentMessage, type StepProgress } from '@/stores/agentStore';
+import { useReviewStore } from '@/stores/reviewStore';
+import type { ReviewResult } from '../../api/services/review/types';
 import { usePersonStore, avatarClass, stageProgress, STAGE_ORDER, type Person } from '@/stores/personStore';
-import { useAuthStore } from '@/stores/authStore';
+import { useAuthStore, authFetch } from '@/stores/authStore';
 import { useSelfStore } from '@/stores/selfStore';
 import { useLearnStore, type Persona } from '@/stores/learnStore';
 import { compressImage, blobToBase64 } from '@/lib/imageCompress';
@@ -490,6 +493,8 @@ export default function Chat() {
   const { personas, loadPersonas } = useLearnStore();
   const [showProfile, setShowProfile] = useState(false);
   const [showNewPerson, setShowNewPerson] = useState(false);
+  /** 当前人物最近一次复盘（用于输入框联动：九术走到哪一步） */
+  const [lastReview, setLastReview] = useState<ReviewResult | null>(null);
   const [showPersonPicker, setShowPersonPicker] = useState(false);
   const [newName, setNewName] = useState('');
   const [newNote, setNewNote] = useState('');
@@ -505,6 +510,21 @@ export default function Chat() {
   const activePerson = persons.find(p => p.id === activePersonId) ?? null;
   const activeTutor = TUTORS.find(t => t.id === tutorId) ?? TUTORS[0];
   const activePersona = personaId ? personas.find(p => p.id === personaId) ?? null : null;
+
+  /**
+   * 输入框联动的「思路指引」：
+   *   - 用户选了人格（personaId）→ 取最近复盘里按该人格生成的指引（source=persona 且名字对得上）
+   *   - 没选人格（默认九术）→ 取最近复盘的九术指引（source=jiushu）
+   * 两者对不上时不硬展示（说明上次复盘用的不是当前思路），给出「切回默认/换人格重复盘」的提示。
+   */
+  const reviewGuide = lastReview?.decision?.tacticGuide ?? null;
+  const guideMatchesCurrent = (() => {
+    if (!reviewGuide) return false;
+    if (personaId) {
+      return reviewGuide.source === 'persona' && reviewGuide.sourceName === activePersona?.name;
+    }
+    return reviewGuide.source !== 'persona';
+  })();
 
   // 首次加载人物
   useEffect(() => {
@@ -528,6 +548,29 @@ export default function Chat() {
       void loadList(activePersonId);
     }
   }, [activePersonId, loadList, startNew]);
+
+  // 拉取当前人物最近一次复盘（输入框联动的「九术指引」来源）
+  const reviewResult = useReviewStore(s => s.result);
+  useEffect(() => {
+    if (!activePersonId) { setLastReview(null); return; }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await authFetch(`/api/review?personId=${activePersonId}`);
+        const j = await res.json();
+        if (!j?.success || !Array.isArray(j.data) || j.data.length === 0) {
+          if (!cancelled) setLastReview(null);
+          return;
+        }
+        // 取最近一条的完整详情
+        const latest = j.data[0];
+        const r2 = await authFetch(`/api/review/${latest.id}`);
+        const j2 = await r2.json();
+        if (!cancelled && j2?.success) setLastReview(j2.data as ReviewResult);
+      } catch { /* 忽略：没有复盘就不显示指引 */ }
+    })();
+    return () => { cancelled = true; };
+  }, [activePersonId, reviewResult]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1025,6 +1068,54 @@ export default function Chat() {
 
               {/* 输入区 */}
               <div className="bg-white border-t p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] flex-shrink-0 chat-input-fix">
+                {/* 复盘联动：按当前所选思路（人格 / 默认九术）给出的指引条，点击可带进本轮思路 */}
+                {reviewGuide && guideMatchesCurrent && (
+                  <button
+                    onClick={() => {
+                      const g = reviewGuide;
+                      const srcLabel = g.source === 'persona' ? `按人格「${g.sourceName}」` : '九术';
+                      const line = `【最近复盘 · ${srcLabel}思路】` +
+                        (g.source === 'persona'
+                          ? `${g.headline}${g.problemPoints?.length ? '；问题点：' + g.problemPoints.map(p => `${p.point} → ${p.fix}`).join('；') : ''}`
+                          : `当前在「${g.currentLevel}」；` +
+                            (g.retreatTo ? `建议回退到「${g.retreatTo}」：${g.retreatHint || g.nextStep}` : `下一步：${g.nextStep}`) +
+                            (g.tactics.length ? `（依据：${g.tactics.join('、')}）` : ''));
+                      setThought(line);
+                      setShowThought(true);
+                    }}
+                    className="mb-2 w-full text-left bg-indigo-50/70 rounded-xl p-2.5 border border-indigo-100 flex items-start gap-2"
+                    title="点击把这条指引带进「补充思路」"
+                  >
+                    <Lightbulb className="w-4 h-4 text-indigo-500 flex-shrink-0 mt-0.5" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] text-indigo-700 font-medium">
+                        最近复盘 · {reviewGuide.source === 'persona' ? `人格「${reviewGuide.sourceName}」思路` : '九术思路'}
+                      </span>
+                      <span className="block text-[11px] text-indigo-600 leading-relaxed">
+                        {reviewGuide.headline}
+                      </span>
+                      {reviewGuide.retreatTo && (
+                        <span className="inline-flex items-center gap-1 mt-1 text-[10px] text-rose-600">
+                          <RotateCcw className="w-3 h-3" /> 建议回退到「{reviewGuide.retreatTo}」
+                        </span>
+                      )}
+                      {reviewGuide.problemPoints && reviewGuide.problemPoints.length > 0 && (
+                        <span className="block mt-1 text-[10px] text-indigo-500 leading-relaxed">
+                          问题点：{reviewGuide.problemPoints.map(p => p.point).join('；')}
+                        </span>
+                      )}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5 text-indigo-400 flex-shrink-0 mt-0.5" />
+                  </button>
+                )}
+                {/* 上次复盘用的思路 ≠ 当前所选思路：提示去看或重跑 */}
+                {reviewGuide && !guideMatchesCurrent && (
+                  <p className="mb-2 text-[10px] text-gray-400 leading-relaxed">
+                    上次复盘用的是「{reviewGuide.source === 'persona' ? reviewGuide.sourceName : '九术'}」思路，
+                    当前选的是「{personaId ? activePersona?.name : '默认九术'}」；去「详情」里用当前思路重新复盘即可看到对应指引。
+                  </p>
+                )}
+
                 {/* P1-1「添加思路」：可选的前提输入，折叠在输入区上方 */}
                 {showThought ? (
                   <div className="mb-2 bg-violet-50/70 rounded-xl p-2.5 border border-violet-100">

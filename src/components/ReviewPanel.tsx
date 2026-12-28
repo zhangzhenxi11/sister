@@ -6,9 +6,11 @@ import { useRef, useState, useEffect, useCallback } from 'react';
 import {
   FileText, X, Loader2, Check, Trash2,
   Users, CalendarDays, MessageSquare, Clock, MoonStar, UserPlus,
+  Download, Upload, UserRound, ArrowRight, RotateCcw,
 } from 'lucide-react';
 import { useReviewStore, REVIEW_ACCEPT } from '@/stores/reviewStore';
 import { usePersonStore } from '@/stores/personStore';
+import { useLearnStore } from '@/stores/learnStore';
 import { authFetch } from '@/stores/authStore';
 import type { ReviewResult } from '../../api/services/review/types';
 
@@ -70,6 +72,68 @@ function ReviewResultView({ result }: { result: ReviewResult }) {
           <p className="text-[11px] text-gray-500 mt-2">{result.decision.reason.join('；')}</p>
         )}
       </div>
+
+      {/* 思路指引：按所选思路（默认九术 / 人格）给出的「走到哪一步 / 问题点定位」 */}
+      {result.decision.tacticGuide && (
+        <div className="bg-white rounded-2xl shadow-lg p-4">
+          {result.decision.tacticGuide.source === 'persona' ? (
+            <>
+              <h3 className="font-semibold text-gray-800 text-sm mb-2 flex items-center gap-1.5">
+                <ArrowRight className="w-4 h-4 text-indigo-500" />
+                按人格「{result.decision.tacticGuide.sourceName}」的思路定位问题点
+              </h3>
+              <p className="text-xs text-gray-700 leading-relaxed">{result.decision.tacticGuide.headline}</p>
+              {result.decision.tacticGuide.problemPoints && result.decision.tacticGuide.problemPoints.length > 0 ? (
+                <ul className="mt-3 space-y-2.5">
+                  {result.decision.tacticGuide.problemPoints.map((p, i) => (
+                    <li key={i} className="bg-gray-50 rounded-xl p-3">
+                      <p className="text-xs font-medium text-gray-800 leading-relaxed">{i + 1}. {p.point}</p>
+                      {p.basis && (
+                        <p className="text-[11px] text-indigo-600 mt-1 leading-relaxed">依据：{p.basis}</p>
+                      )}
+                      {p.fix && (
+                        <p className="text-[11px] text-emerald-700 mt-1 leading-relaxed">怎么改：{p.fix}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-[11px] text-gray-400 mt-2">按这套思路没发现需要修正的问题点。</p>
+              )}
+            </>
+          ) : (
+            <>
+              <h3 className="font-semibold text-gray-800 text-sm mb-2 flex items-center gap-1.5">
+                <ArrowRight className="w-4 h-4 text-indigo-500" /> 九术走到了哪一步
+                <span className="text-[10px] text-gray-400 font-normal">（默认思路）</span>
+              </h3>
+              <p className="text-xs text-gray-700 leading-relaxed">{result.decision.tacticGuide.headline}</p>
+              <div className="mt-3 flex items-center gap-2 flex-wrap text-[11px]">
+                <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+                  当前：{result.decision.tacticGuide.currentLevel}
+                </span>
+                {result.decision.tacticGuide.retreatTo ? (
+                  <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 flex items-center gap-1">
+                    <RotateCcw className="w-3 h-3" /> 回退到：{result.decision.tacticGuide.retreatTo}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                    下一步：{result.decision.tacticGuide.nextStep.replace(/^推进到/, '').replace(/^「|」$/g, '')}
+                  </span>
+                )}
+              </div>
+              {result.decision.tacticGuide.retreatHint && (
+                <p className="text-[11px] text-rose-600 mt-2 leading-relaxed">{result.decision.tacticGuide.retreatHint}</p>
+              )}
+              {result.decision.tacticGuide.tactics.length > 0 && (
+                <p className="text-[10px] text-gray-400 mt-2">
+                  依据操作：{result.decision.tacticGuide.tactics.join('、')}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* 全量统计 */}
       <div className="bg-white rounded-2xl shadow-lg p-4">
@@ -158,15 +222,24 @@ function ReviewResultView({ result }: { result: ReviewResult }) {
 
 /* ---------------- 主面板 ---------------- */
 export default function ReviewPanel({ fixedPersonId }: { fixedPersonId?: string }) {
-  const { file, steps, running, result, error, setFile, clearFile, runReview, setResult } = useReviewStore();
+  const { file, steps, running, result, portraitLink, error, setFile, clearFile, runReview, setResult } = useReviewStore();
   const { persons, activePersonId, load: loadPersons } = usePersonStore();
+  const { personas, loadPersonas } = useLearnStore();
+  /** 复盘按哪套思路定位问题点：'' = 默认九术；否则是人格 id */
+  const [personaId, setPersonaId] = useState<string>('');
   const [personId, setPersonId] = useState<string>(fixedPersonId ?? '');
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [importMsg, setImportMsg] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const importRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void loadPersons();
   }, [loadPersons]);
+
+  useEffect(() => {
+    void loadPersonas();
+  }, [loadPersonas]);
 
   useEffect(() => {
     if (fixedPersonId) {
@@ -206,6 +279,50 @@ export default function ReviewPanel({ fixedPersonId }: { fixedPersonId?: string 
       await authFetch(`/api/review/${id}`, { method: 'DELETE' });
       loadHistory();
     } catch { /* 忽略 */ }
+  };
+
+  /** 导出复盘 JSON（当前人物范围；无人物则导出全部） */
+  const handleExport = async () => {
+    try {
+      const q = fixedPersonId ? `?personId=${fixedPersonId}` : '';
+      const res = await authFetch(`/api/review/export${q}`);
+      if (!res.ok) throw new Error('导出失败');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const cd = res.headers.get('Content-Disposition') || '';
+      const m = /filename="([^"]+)"/.exec(cd);
+      a.download = m ? m[1] : `guanlan-reviews-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setImportMsg('导出失败，请稍后重试');
+    }
+  };
+
+  /** 导入复盘 JSON（幂等：已存在的 id 跳过） */
+  const handleImport = async (f: File) => {
+    setImportMsg('');
+    try {
+      const text = await f.text();
+      let body: unknown;
+      try { body = JSON.parse(text); } catch { throw new Error('文件不是合法 JSON'); }
+      const res = await authFetch('/api/review/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const j = await res.json();
+      if (!j.success) throw new Error(j.error || '导入失败');
+      const { added, skipped, invalid } = j.data as { added: number; skipped: number; invalid: string[] };
+      setImportMsg(`已导入 ${added} 条${skipped ? `，跳过 ${skipped} 条（已存在）` : ''}${invalid?.length ? `，${invalid.length} 条格式不对` : ''}`);
+      loadHistory();
+    } catch (e) {
+      setImportMsg(e instanceof Error ? e.message : '导入失败');
+    }
   };
 
   return (
@@ -281,8 +398,23 @@ export default function ReviewPanel({ fixedPersonId }: { fixedPersonId?: string 
           </div>
         )}
 
+        {/* 按哪套思路复盘：默认九术流水线，或选一个人格（按它的观点定位问题点） */}
+        <div className="mt-3 flex items-center gap-2">
+          <span className="text-[11px] text-gray-500 whitespace-nowrap">按思路</span>
+          <select
+            value={personaId}
+            onChange={e => setPersonaId(e.target.value)}
+            className="flex-1 bg-gray-100 rounded-lg px-2.5 py-1.5 text-xs text-gray-700 focus:outline-none"
+          >
+            <option value="">默认 · 九术流水线</option>
+            {personas.map(p => (
+              <option key={p.id} value={p.id}>人格：{p.name}</option>
+            ))}
+          </select>
+        </div>
+
         <button
-          onClick={() => runReview(personId || undefined)}
+          onClick={() => runReview(personId || undefined, personaId || null)}
           disabled={!file || running}
           className="mt-4 w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
         >
@@ -290,6 +422,56 @@ export default function ReviewPanel({ fixedPersonId }: { fixedPersonId?: string 
           开始复盘
         </button>
       </div>
+
+      {/* 导入 / 导出复盘（JSON 备份、换机迁移） */}
+      <div className="flex items-center gap-2">
+        <input
+          ref={importRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={e => {
+            const f = e.target.files?.[0];
+            if (f) void handleImport(f);
+            e.target.value = '';
+          }}
+        />
+        <button
+          onClick={() => importRef.current?.click()}
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white shadow-sm text-[11px] text-gray-600"
+        >
+          <Upload className="w-3.5 h-3.5" /> 导入复盘
+        </button>
+        <button
+          onClick={() => void handleExport()}
+          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white shadow-sm text-[11px] text-gray-600"
+        >
+          <Download className="w-3.5 h-3.5" /> 导出复盘
+        </button>
+        {importMsg && <span className="text-[11px] text-gray-500">{importMsg}</span>}
+      </div>
+
+      {/* 复盘完成后的画像联动结果 */}
+      {result && portraitLink && (
+        <div className={`rounded-2xl border p-4 ${
+          portraitLink.error
+            ? 'border-amber-200 bg-amber-50'
+            : 'border-emerald-200 bg-emerald-50'
+        }`}>
+          <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-800">
+            <UserRound className="w-4 h-4" />
+            已同步刻画 TA 的画像
+          </p>
+          {portraitLink.error ? (
+            <p className="text-[11px] text-amber-700 mt-1">画像刻画没成功（{portraitLink.error}），复盘结果不受影响。可在「画像」里手动重新生成。</p>
+          ) : (
+            <p className="text-[11px] text-emerald-700 mt-1 leading-relaxed">
+              从本次聊天记录提取到对方 {portraitLink.rivalTurnCount} 条发言，生成了 {portraitLink.items} 条画像候选
+              {portraitLink.mock ? '（降级数据）' : ''}。去人物详情的「TA 的画像」里逐条确认后生效。
+            </p>
+          )}
+        </div>
+      )}
 
       {/* 结果 */}
       {result && <ReviewResultView result={result} />}

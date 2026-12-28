@@ -365,6 +365,56 @@ export async function generatePortrait(
   originalName: string,
 ): Promise<GenerateResult> {
   const turns = await extractRivalTurns(filePath, originalName, personName);
+  return generatePortraitCore(personId, userId, personName, turns);
+}
+
+/**
+ * 基于「已解析出的对方发言」生成画像（复盘联动用）。
+ *
+ * 复盘流水线已经解析过整份聊天记录（turns 里含全部发言），
+ * 这里直接按「对方」筛出发言再走同一套五维度采样 + LLM 推断，
+ * **不重复解析文件**（也避免复盘后原始文件已被删掉的问题）。
+ *
+ * @param turns 复盘解析出的全部发言（含双方）；内部按 speaker 过滤出对方
+ * @param rivalName 对方名字（来自人物档案；用于从 speaker 里挑）
+ */
+export async function generatePortraitFromTurns(
+  personId: string,
+  userId: string,
+  personName: string,
+  turns: Array<{ speaker: string; text: string; time?: string }>,
+): Promise<GenerateResult> {
+  const rival = pickRivalTurns(turns, personName);
+  if (rival.length < 5) {
+    throw new Error(`提取到对方的有效发言过少（${rival.length} 条）。请确认这份记录是与「${personName}」的对话。`);
+  }
+  return generatePortraitCore(personId, userId, personName, rival);
+}
+
+/** 从复盘 turns 里挑出「对方」的发言（复用 pickRivalName 的判定：先按名字匹配，否则双人排除） */
+function pickRivalTurns(
+  turns: Array<{ speaker: string; text: string; time?: string }>,
+  personName: string,
+): RivalTurn[] {
+  const textTurns = turns
+    .map(t => ({ speaker: String(t.speaker || '').trim(), text: String(t.text || '').trim(), time: t.time || '' }))
+    .filter(t => t.text && isContentText(t.text));
+  if (textTurns.length === 0) return [];
+  const speakers = Array.from(new Set(textTurns.map(t => t.speaker).filter(Boolean)));
+  const rival = pickRivalName(speakers, personName, '');
+  if (!rival) return [];
+  return textTurns
+    .filter(t => sameName(t.speaker, rival))
+    .map(t => ({ time: t.time, text: t.text }));
+}
+
+/** 五维度采样 + LLM 推断 + 写入 portraits.json（generatePortrait 与复盘联动共用） */
+async function generatePortraitCore(
+  personId: string,
+  userId: string,
+  personName: string,
+  turns: RivalTurn[],
+): Promise<GenerateResult> {
   if (turns.length < 5) {
     throw new Error(`提取到对方的有效发言过少（${turns.length} 条）。请确认文件是与「${personName}」的对话，且文件名或人物名与对方昵称一致。`);
   }

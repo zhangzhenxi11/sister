@@ -14,6 +14,7 @@ import { decideStrategy } from '../analysis/strategy.js';
 import { normalizeText } from '../chunking.js';
 import { parseTranscript, computeStats } from './stats.js';
 import { sampleTurns, sampleToText } from './sampler.js';
+import { buildTacticGuide, buildPersonaGuide, locateProblemsByPersona, type PersonaLike } from './tacticGuide.js';
 import type { ReviewInsight, ReviewResult, ReviewTurn } from './types.js';
 
 export * from './types.js';
@@ -75,11 +76,28 @@ function statsToText(stats: ReturnType<typeof computeStats>): string {
   return lines.join('\n');
 }
 
+/**
+ * runReview 的返回值：复盘结果 + 本次解析出的全部发言（turns）。
+ * turns 只在内存里给调用方用（复盘联动刻画画像），**不写入 ReviewResult**，
+ * 避免把聊天原文冗余存进 reviews.json。
+ */
+export interface RunReviewOutput {
+  result: ReviewResult;
+  /** 本次解析出的全部发言（含双方），仅内存使用 */
+  turns: ReviewTurn[];
+}
+
+export interface RunReviewOptions {
+  /** 所选人格（思路来源）：传了就按它定位问题点；不传 = 默认九术 */
+  persona?: PersonaLike | null;
+}
+
 export async function runReview(
   filePath: string,
   originalName: string,
   onStep?: OnStep,
-): Promise<ReviewResult> {
+  options: RunReviewOptions = {},
+): Promise<RunReviewOutput> {
   const start = Date.now();
   const degradedSteps: string[] = [];
   let usedMock = false;
@@ -158,7 +176,19 @@ export async function runReview(
   step(4, 'done', decision.strategyLabel);
   console.log(`[review] decision: ${decision.strategyLabel} via ${decision.ruleId}`);
 
-  return {
+  // 4b. 按「所选人格」的思路定位问题点（传了人格时；默认九术走 strategy 的 tacticGuide）
+  let tacticGuide = buildTacticGuide({
+    strategy: decision.strategy,
+    tactics: decision.tactics,
+    stage: insight.stage,
+  }) ?? undefined;
+  if (options.persona) {
+    const problems = await locateProblemsByPersona(options.persona, sampledText, statsToText(stats));
+    const personaGuide = buildPersonaGuide(options.persona, problems);
+    if (personaGuide) tacticGuide = personaGuide;
+  }
+
+  const result: ReviewResult = {
     id: uuidv4(),
     createdAt: new Date(),
     source: {
@@ -175,6 +205,8 @@ export async function runReview(
       action: decision.action,
       ruleId: decision.ruleId,
       reason: decision.reason,
+      // 思路指引：默认九术层级；传了人格则是该人格版（含问题点定位）
+      tacticGuide,
     },
     metadata: {
       model: getModel(),
@@ -183,4 +215,5 @@ export async function runReview(
       durationMs: Date.now() - start,
     },
   };
+  return { result, turns };
 }

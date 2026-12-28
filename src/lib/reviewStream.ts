@@ -3,7 +3,12 @@
  * （POST /api/review/stream），逐步回调四步进度，最终 resolve ReviewResult。
  */
 import { authFetch } from '@/stores/authStore';
-import type { ReviewResult } from '../../api/services/review/types';
+import type { ReviewResult, ReviewPortraitLink } from '../../api/services/review/types';
+
+/** 复盘完成后的返回：复盘结果 + 画像联动结果（personId 归档时才有） */
+export interface ReviewStreamResult extends ReviewResult {
+  portrait?: ReviewPortraitLink;
+}
 
 export interface ReviewStepEvent {
   step: number;
@@ -16,11 +21,16 @@ export async function reviewWithStream(
   file: File,
   onStep: (e: ReviewStepEvent) => void,
   personId?: string,
-): Promise<ReviewResult> {
+  personaId?: string | null,
+): Promise<ReviewStreamResult> {
   const fd = new FormData();
   fd.append('file', file);
   if (personId) {
     fd.append('personId', personId);
+  }
+  // 所选人格（思路来源）：有值 → 复盘按此人格定位问题点；不传 = 默认九术
+  if (personaId) {
+    fd.append('personaId', personaId);
   }
 
   // authFetch 自动携带登录态与设置页配置的 LLM 覆盖头；
@@ -45,7 +55,7 @@ export async function reviewWithStream(
   const decoder = new TextDecoder();
   let buffer = '';
 
-  return new Promise<ReviewResult>((resolve, reject) => {
+  return new Promise<ReviewStreamResult>((resolve, reject) => {
     const pump = async (): Promise<void> => {
       while (true) {
         const { done, value } = await reader.read();
@@ -69,7 +79,7 @@ export async function reviewWithStream(
           if (event === 'step') {
             onStep(data as ReviewStepEvent);
           } else if (event === 'done') {
-            resolve(data as ReviewResult);
+            resolve(data as ReviewStreamResult);
             return;
           } else if (event === 'error') {
             reject(new Error((data as { message?: string })?.message || '复盘失败'));
