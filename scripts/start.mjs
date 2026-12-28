@@ -17,6 +17,8 @@
  */
 import { spawn, execSync } from 'node:child_process';
 import net from 'node:net';
+import path from 'node:path';
+import { existsSync } from 'node:fs';
 
 const PORT = Number(process.env.PORT) || 3001;
 
@@ -47,10 +49,10 @@ async function waitFree(port, ms) {
 }
 
 /** 同步执行一个初始化脚本；失败只告警不阻断（宁可服务起来、功能降级） */
-function runInit(label, cmd, args) {
+function runInit(label, cmd, args, cwd) {
   console.log(`[start] ${label} ...`);
   try {
-    execSync(`"${cmd}" ${args}`, { stdio: 'inherit', timeout: 180_000, env: process.env });
+    execSync(`"${cmd}" ${args}`, { stdio: 'inherit', timeout: 300_000, env: process.env, cwd: cwd || process.cwd() });
     console.log(`[start] ${label} 完成`);
   } catch (e) {
     console.warn(`[start] ${label} 失败（不阻断启动）：`, e?.message || e);
@@ -64,6 +66,17 @@ if (process.platform !== 'win32') {
     const ok = await waitFree(PORT, 15000);
     if (!ok) console.warn(`[start] 端口 ${PORT} 仍未释放，继续尝试启动（可能 EADDRINUSE）`);
   }
+}
+
+// ---- 前端构建产物 ----
+// 发布沙箱上传源码时已排除 dist/（构建产物），server.ts 又依赖 dist/ 托管前端，
+// 因此这里必须确保 dist 存在，否则线上前端会缺失或停留在旧版。
+// 判定：dist/index.html 不存在 → 执行 npm run build（一次约 20-30 秒）。
+if (!existsSync(path.join(process.cwd(), 'dist', 'index.html'))) {
+  console.log('[start] 前端产物 dist/ 不存在，开始构建（npm run build）...');
+  runInit('前端构建', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build']);
+} else {
+  console.log('[start] 前端产物 dist/ 已存在，跳过构建');
 }
 
 // ---- 初始化数据（幂等，可重复执行）----
