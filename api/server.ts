@@ -6,6 +6,7 @@
 import 'dotenv/config';
 import app from './app.js';
 import { initSecrets, describeSecrets } from './services/secretStore.js';
+import { cloudSummary } from './data/cloudStore.js';
 
 // 启动即加载「加密存储的默认大模型配置」（data/secrets.json）并回填环境变量：
 // 必须在 app 处理第一个请求之前完成，保证各调用点读取 process.env.OPENAI_* 时已是有效值。
@@ -53,6 +54,14 @@ const HOST = process.env.HOST || '0.0.0.0';
     }
   } else {
     console.warn('[release-check] 未配置默认大模型 Key：群友将无法使用 AI 功能（请通过 /api/dev/llm-config 写入）');
+  }
+
+  // 数据源：本地 or 云端（两台机器共享同一份数据的前提）
+  const cloud = cloudSummary();
+  if (cloud.enabled) {
+    console.log(`[release-check] 数据源=云端（${cloud.backend} ${cloud.host}）：两台机器共享同一份数据`);
+  } else {
+    console.log('[release-check] 数据源=本地 data/（各机器独立；如需两台共享请配置 DATABASE_URL，见 docs/CLOUD-DATA.md）');
   }
 })();
 
