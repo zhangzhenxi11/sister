@@ -508,7 +508,7 @@ export default function Self() {
                     <input
                       value={rivalNickname}
                       onChange={e => setRivalNickname(e.target.value)}
-                      placeholder="对方的昵称（如：杨艳琴）"
+                      placeholder="对方的昵称（如：李xx）"
                       maxLength={24}
                       className="flex-1 bg-gray-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
                     />
