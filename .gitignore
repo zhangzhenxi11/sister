@@ -17,17 +17,35 @@ dist-ssr
 .env.*
 !.env.example
 
-# 用户运行时数据（JSON 存储）
-data/*.json
+# ============================================================
+# 数据层（2026-12-28 架构决策：数据与代码分离）
+# ------------------------------------------------------------
+# JSON = 文本，可合并 → 进 Git，实现「两台机器共享同一份数据」
+# .db  = 二进制，Git 合并必坏 → 永不进 Git
+#        知识库(db) 由 docs/L4 seed 重建，无需同步
+#        业务库(db) 运营期改用云数据库（见 docs/CLOUD-DATA.md）
+# ============================================================
+
+# 临时文件与备份不进 Git
 data/*.tmp
 data/backups/
-!data/.gitkeep
+data/.data-stash
 
-# 知识库 SQLite（运行期数据，可由 docs/L4 种子重建；含 WAL/SHM 临时文件）
-# 注意：库文件不提交——内容以 docs/L4 为唯一事实源，避免用户数据混入版本库
+# 机器本地状态：不进 Git（同步会导致计数错乱）
+# usage.json      按 IP/uid 的用量计数
+# trial-first-seen.json  按 IP 的首次访问时间
+data/usage.json
+data/trial-first-seen.json
+
+# SQLite：二进制，不提交（合并必坏）
 data/*.db
 data/*.db-shm
 data/*.db-wal
+
+# 发布安全助手的临时目录
+.data-stash
+.data-stash-active
+
 !data/.gitkeep
 # 用户上传文件
 uploads/*
