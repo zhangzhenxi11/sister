@@ -69,6 +69,35 @@ function ask(q, { allowEmpty = true } = {}) {
   return new Promise((r) => rl.question(q, (a) => { rl.close(); r(a.trim()); }));
 }
 
+/**
+ * 带超时的提问。超时返回 null。
+ *
+ * ## 为什么需要
+ * 实测事故：用户在 [5/8] 等待提示处没按回车就去干别的了，
+ * 脚本一直挂着，data/ 长时间停在 .data-stash 里（数据虽在但不在原位，服务会读不到）。
+ * 超时后由调用方自动恢复数据，避免这种悬空状态。
+ */
+function askWithTimeout(q, timeoutMs) {
+  if (!isTTY()) die('当前非交互式终端，无法确认发布状态。请在真实终端里运行', false);
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      rl.close();
+      resolve(null);
+    }, timeoutMs);
+    rl.question(q, (a) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      rl.close();
+      resolve(a.trim());
+    });
+  });
+}
+
 /** 致命错误：打印恢复指引后退出 */
 function die(msg, withRestoreHint = true) {
   log('');
@@ -373,21 +402,40 @@ async function main() {
 
   /* ---------- 5. 人工发布 ---------- */
   step(5, '执行发布（这一步必须你来做）');
-  hr();
-  log(`  ${C.bold}请在 WorkBuddy 里执行「发布到沙箱」${C.reset}`);
-  log(`  ${C.dim}发布完先别急，用浏览器确认线上能打开${C.reset}`);
   log('');
+  log(`  ${C.yellow}${C.bold}╔════════════════════════════════════════════════╗${C.reset}`);
+  log(`  ${C.yellow}${C.bold}║  脚本已停在这里，正在等你手动发布             ║${C.reset}`);
+  log(`  ${C.yellow}${C.bold}║                                                ║${C.reset}`);
+  log(`  ${C.yellow}${C.bold}║  1. 打开 WorkBuddy，点「发布到沙箱」           ║${C.reset}`);
+  log(`  ${C.yellow}${C.bold}║  2. 等它发布完成                               ║${C.reset}`);
+  log(`  ${C.yellow}${C.bold}║  3. 回到这个窗口，按【回车】继续               ║${C.reset}`);
+  log(`  ${C.yellow}${C.bold}╚════════════════════════════════════════════════╝${C.reset}`);
+  log('');
+  log(`  ${C.bold}⚠ 你的 data/ 现在被暂存在 .data-stash，发布不会覆盖线上数据${C.reset}`);
   log(`  ${C.dim}线上入口：https://guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM${C.reset}`);
-  log(`  ${C.dim}线上后台：https://guanlan-app.app.workbuddy.host/admin${C.reset}`);
+  log(`  ${C.dim}线上后台：https://guanlan-app.app.workbuddy.host/admin?sharecode=PC6JWP7PZM${C.reset}`);
   hr();
 
   if (!YES) {
     // 这一问是「发布完成了吗」：静默跳过会导致没发布就恢复数据，必须真人在场
     if (!isTTY()) die('非交互式终端无法确认发布状态，请到真实终端重跑');
-    const a = await ask('\n  发布完成、线上已确认可打开？按回车继续恢复数据（输入 n 中止）: ', { allowEmpty: true });
+
+    // 超时保护：30 分钟内没操作就自动恢复数据，绝不让 data 长期停在 stash
+    const TIMEOUT_MS = 30 * 60 * 1000;
+    const a = await askWithTimeout(
+      `\n  ${C.bold}发布完成后按【回车】继续${C.reset}（输入 n 中止）: `,
+      TIMEOUT_MS
+    );
+    if (a === null) {
+      warn('等待超时（30 分钟未操作）→ 自动恢复 data/');
+      runNode('scripts/deploy-publish.mjs', ['--restore']);
+      die('已恢复数据。若你之后发布了，请重新跑一次上线流程', false);
+    }
     if (/^n(o)?$/i.test(a)) {
       log('');
-      warn('已中止。data/ 仍在 .data-stash 里，务必执行：npm run deploy:restore');
+      warn('已中止。正在自动恢复 data/…');
+      runNode('scripts/deploy-publish.mjs', ['--restore']);
+      warn('数据已恢复。下次继续时重新跑上线流程即可。');
       process.exit(1);
     }
   } else {
