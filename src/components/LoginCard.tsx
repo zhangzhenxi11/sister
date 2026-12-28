@@ -18,6 +18,8 @@ export default function LoginCard() {
   const [nickname, setNickname] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
+  /** 申请已提交、等待审核的提示（非错误态） */
+  const [pendingMsg, setPendingMsg] = useState('');
   const [busy, setBusy] = useState<'send' | 'login' | 'dev' | null>(null);
 
   useEffect(() => {
@@ -77,6 +79,7 @@ export default function LoginCard() {
 
   const handlePasscodeLogin = async () => {
     setError('');
+    setPendingMsg('');
     setBusy('login');
     try {
       const res = await fetch('/api/auth/passcode-login', {
@@ -87,6 +90,11 @@ export default function LoginCard() {
       const json = await res.json();
       if (!json?.success) {
         throw new Error(json?.error || '登录失败');
+      }
+      // 申请制：口令正确但需管理员审核 → 不发 token，只提示等待
+      if (json.data?.pending) {
+        setPendingMsg(json.data.message || '申请已提交，等待管理员审核。');
+        return;
       }
       setAuth(json.data.token, json.data.user);
     } catch (e) {
@@ -122,6 +130,15 @@ export default function LoginCard() {
           className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
         />
         {error && <p className="text-xs text-red-500">{error}</p>}
+        {pendingMsg && (
+          <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">
+            <p className="text-xs text-amber-800 font-medium mb-1">已提交申请，等待审核</p>
+            <p className="text-xs text-amber-700 leading-relaxed">{pendingMsg}</p>
+            <p className="text-[11px] text-amber-600 mt-1.5">
+              管理员批准后，用同样的口令与昵称即可进入。
+            </p>
+          </div>
+        )}
         <button
           onClick={handlePasscodeLogin}
           disabled={busy === 'login' || !nickname.trim() || !passcode}

@@ -43,6 +43,9 @@ interface AdminUser {
   membershipActive: boolean;
   /** 特色功能（帮我规划）试用额度 */
   planning: { used: number; limit: number; unlimited: boolean };
+  /** 审核状态（口令申请制） */
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  appliedAt?: string | null;
 }
 
 interface Overview {
@@ -61,6 +64,15 @@ interface SettingItem {
   label: string;
 }
 type SettingsMap = Record<'trialDays' | 'dailyLimit' | 'planningQuota', SettingItem>;
+
+/** 待审核申请 */
+interface PendingUser {
+  id: string;
+  nickname: string;
+  account: string;
+  appliedAt: string;
+  createdAt: string;
+}
 
 const SOURCE_LABEL: Record<SettingItem['source'], string> = {
   admin: '后台设置',
@@ -110,6 +122,8 @@ export default function Admin() {
   const [settings, setSettings] = useState<SettingsMap | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
+  /** 待审核申请列表 */
+  const [pending, setPending] = useState<PendingUser[]>([]);
 
   const load = useCallback(async () => {
     if (!getToken()) return;
@@ -136,6 +150,13 @@ export default function Admin() {
         const sRes = await adminFetch('/settings');
         const s = await sRes.json();
         if (s.success) setSettings(s.data as SettingsMap);
+      } catch { /* 忽略 */ }
+
+      // 待审核申请
+      try {
+        const pRes = await adminFetch('/pending');
+        const p = await pRes.json();
+        if (p.success) setPending(p.data as PendingUser[]);
       } catch { /* 忽略 */ }
     } catch {
       setError('加载失败，请检查网络');
@@ -225,6 +246,27 @@ export default function Admin() {
       const j = await res.json();
       if (j.success) {
         setActionMsg(`已解禁「${u.nickname}」`);
+        void load();
+      } else {
+        setError(j.error || '操作失败');
+      }
+    } catch {
+      setError('操作失败，请检查网络');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /* ---------- 审核（口令申请制） ---------- */
+  const handleReview = async (u: PendingUser, action: 'approve' | 'reject') => {
+    setBusy(true);
+    setActionMsg('');
+    setError('');
+    try {
+      const res = await adminFetch(`/users/${u.id}/${action}`, { method: 'POST' });
+      const j = await res.json();
+      if (j.success) {
+        setActionMsg(action === 'approve' ? `已批准「${u.nickname}」，对方现在可以登录` : `已拒绝「${u.nickname}」`);
         void load();
       } else {
         setError(j.error || '操作失败');
@@ -459,6 +501,50 @@ export default function Admin() {
           </div>
         )}
 
+        {/* 待审核申请（口令申请制：新用户必须在此批准才能进入） */}
+        {pending.length > 0 && (
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+            <h2 className="text-sm font-semibold text-amber-800 flex items-center gap-1.5 mb-2">
+              <Users className="w-4 h-4" />
+              待审核申请（{pending.length}）
+            </h2>
+            <p className="text-[11px] text-amber-700 mb-2.5">
+              口令正确但尚未批准的用户。批准后对方才能进入；拒绝后不可登录。
+            </p>
+            <div className="space-y-2">
+              {pending.map(u => (
+                <div key={u.id} className="bg-white rounded-xl p-3 flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center flex-shrink-0">
+                    <Users className="w-4 h-4" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-medium text-gray-800 text-sm truncate">{u.nickname}</p>
+                    <p className="text-[11px] text-gray-400">
+                      {u.account} · 申请于 {new Date(u.appliedAt).toLocaleString('zh-CN')}
+                    </p>
+                  </div>
+                  <div className="flex gap-1.5 flex-shrink-0">
+                    <button
+                      onClick={() => void handleReview(u, 'approve')}
+                      disabled={busy}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium disabled:opacity-40"
+                    >
+                      批准
+                    </button>
+                    <button
+                      onClick={() => void handleReview(u, 'reject')}
+                      disabled={busy}
+                      className="px-2.5 py-1.5 rounded-lg bg-gray-100 text-gray-600 text-xs font-medium disabled:opacity-40"
+                    >
+                      拒绝
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* 搜索 */}
         <div className="relative">
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -494,6 +580,12 @@ export default function Admin() {
                   <h2 className="font-semibold text-gray-800 truncate">{u.nickname}</h2>
                   {u.status === 'disabled' && (
                     <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-100 text-red-600">已禁用</span>
+                  )}
+                  {u.approvalStatus === 'pending' && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">待审核</span>
+                  )}
+                  {u.approvalStatus === 'rejected' && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">已拒绝</span>
                   )}
                 </div>
                 <p className="text-xs text-gray-400 mt-0.5">{u.account}</p>

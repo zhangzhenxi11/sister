@@ -428,6 +428,22 @@ export interface User {
   membership?: 'free' | 'member' | 'super';
   /** 会员到期时间；super（永久）时为 undefined */
   membershipExpiresAt?: Date;
+  /**
+   * 审核状态（口令申请制）。
+   *
+   *   pending    —— 已提交申请，等管理员批准；**不签发 token、不可使用**
+   *   approved   —— 已批准，可正常登录使用
+   *   rejected   —— 已拒绝，不可登录
+   *   undefined  —— 老账号（审核机制上线前注册）：**视为已批准**，不做迁移
+   *
+   * 设计理由：口令一旦扩散就不可控。加审核后，即使口令外泄，
+   * 陌生人提交的申请也进不来，管理员掌握最终决定权。
+   */
+  approvalStatus?: 'pending' | 'approved' | 'rejected';
+  /** 申请时间（待审核列表排序用） */
+  appliedAt?: Date;
+  /** 审核时间 */
+  reviewedAt?: Date;
 }
 
 /**
@@ -573,6 +589,44 @@ export function touchUserLogin(id: string): void {
     user.lastLoginAt = new Date();
     saveUsers();
   }
+}
+
+/**
+ * 账号是否已通过审核。
+ *
+ * 兼容老数据：`approvalStatus` 未设置（审核机制上线前注册的账号）→ 视为已批准，
+ * 避免上线瞬间把所有存量用户锁在门外。
+ */
+export function isApproved(user: User | undefined): boolean {
+  if (!user) return false;
+  return user.approvalStatus === undefined || user.approvalStatus === 'approved';
+}
+
+/**
+ * 设置审核状态（运营后台批准/拒绝）。
+ * @returns 更新后的用户；不存在返回 undefined
+ */
+export function setUserApproval(
+  id: string,
+  status: 'pending' | 'approved' | 'rejected',
+): User | undefined {
+  const user = findUserById(id);
+  if (!user) return undefined;
+  user.approvalStatus = status;
+  user.reviewedAt = new Date();
+  saveUsers();
+  return user;
+}
+
+/** 待审核列表（按申请时间正序，先到先审） */
+export function listPendingUsers(): User[] {
+  return getUsers()
+    .filter((u) => u.approvalStatus === 'pending')
+    .sort((a, b) => {
+      const ta = a.appliedAt ? new Date(a.appliedAt).getTime() : 0;
+      const tb = b.appliedAt ? new Date(b.appliedAt).getTime() : 0;
+      return ta - tb;
+    });
 }
 
 /**

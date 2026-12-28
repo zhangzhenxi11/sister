@@ -21,6 +21,8 @@ import {
   getUsers,
   setUserDisabled,
   setUserMembership,
+  setUserApproval,
+  listPendingUsers,
   isMembershipActive,
   deleteUserCascade,
   findUserById,
@@ -319,6 +321,51 @@ router.put('/settings', (req: Request, res: Response): void => {
 
   console.log(`[admin] 参数配置已更新：${JSON.stringify(patch)}`);
   res.json({ success: true, data: viewSettings() });
+});
+
+/* ---------------- 审核（口令申请制） ---------------- */
+
+/**
+ * GET /api/admin/pending —— 待审核申请列表（按申请时间正序）。
+ *
+ * 口令一旦被转发就不可控，因此新用户提交申请后处于 pending，
+ * 必须在此批准后才能真正进入系统。
+ */
+router.get('/pending', (_req: Request, res: Response): void => {
+  const pending = listPendingUsers();
+  res.json({
+    success: true,
+    data: pending.map((u) => ({
+      id: u.id,
+      nickname: u.nickname,
+      account: maskAccount(u.phone),
+      appliedAt: u.appliedAt || u.createdAt,
+      createdAt: u.createdAt,
+    })),
+    total: pending.length,
+  });
+});
+
+/** POST /api/admin/users/:id/approve —— 批准申请 */
+router.post('/users/:id/approve', (req: Request, res: Response): void => {
+  const user = setUserApproval(req.params.id, 'approved');
+  if (!user) {
+    res.status(404).json({ success: false, error: '用户不存在' });
+    return;
+  }
+  console.log(`[admin] 批准申请 ${user.nickname}（${maskAccount(user.phone)}）`);
+  res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/** POST /api/admin/users/:id/reject —— 拒绝申请 */
+router.post('/users/:id/reject', (req: Request, res: Response): void => {
+  const user = setUserApproval(req.params.id, 'rejected');
+  if (!user) {
+    res.status(404).json({ success: false, error: '用户不存在' });
+    return;
+  }
+  console.log(`[admin] 拒绝申请 ${user.nickname}（${maskAccount(user.phone)}）`);
+  res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
 });
 
 export default router;

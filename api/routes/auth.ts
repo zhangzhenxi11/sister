@@ -13,7 +13,7 @@ import { sendCode, verifyCode } from '../services/auth/sms.js';
 import { signToken } from '../services/auth/token.js';
 import { requireAuth } from '../middleware/auth.js';
 import { errorMessage } from '../services/errors.js';
-import { addUser, findUserByPhone, findUserById, touchUserLogin, updateUser, type User } from '../data/store.js';
+import { addUser, findUserByPhone, findUserById, touchUserLogin, updateUser, isApproved, type User } from '../data/store.js';
 
 const router = Router();
 
@@ -62,10 +62,20 @@ router.get('/mode', (_req: Request, res: Response): void => {
 });
 
 /**
- * POST /api/auth/passcode-login —— 群口令登录（内测发布模式）
+ * POST /api/auth/passcode-login —— 群口令登录 / 申请（内测发布模式）
  * body: { passcode, nickname }
- * 口令正确即可进入；昵称为账号唯一标识（首次自动注册），
- * 数据（偏好/人物/语料）按昵称账号隔离持久化。
+ *
+ * 口令 + 昵称 = 一个身份。**但口令正确不等于能进 —— 必须通过管理员审核**。
+ *
+ * 三种结果：
+ *   ① 新昵称 → 创建 pending 账号，返回 { pending: true }，**不发 token**
+ *   ② 已有账号但 pending → 返回 { pending: true }
+ *   ③ 已有账号且 approved → 发 token，正常进入
+ *   ④ 已被拒绝 → 403
+ *
+ * 为什么要审核（用户 2026-12-28 提出）：
+ *   口令一旦被转发就不可控。加一层人工审核后，即使口令外泄，
+ *   陌生人提交的申请也进不来 —— 管理员掌握最终准入权。
  */
 router.post('/passcode-login', (req: Request, res: Response): void => {
   if (AUTH_MODE !== 'passcode' || !GROUP_PASSCODE) {
@@ -86,29 +96,62 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
   // 口令用户以 pc:昵称 为账号标识（与手机号账号隔离，互不串数据）
   const accountKey = `pc:${name}`;
   let user = findUserByPhone(accountKey);
-  let isNewUser = false;
-  // 已被管理员禁用的账号：直接拒绝登录
+
+  // 已被管理员禁用：优先于审核判断（禁用是更强的手段）
   if (user && user.status === 'disabled') {
     res.status(403).json({ success: false, error: '账号已被禁用，请联系管理员' });
     return;
   }
+
+  // ① 新昵称 → 建 pending 申请
   if (!user) {
-    isNewUser = true;
     user = {
       id: uuidv4(),
       phone: accountKey,
       nickname: name,
       createdAt: new Date(),
       lastLoginAt: new Date(),
+      approvalStatus: 'pending',
+      appliedAt: new Date(),
     };
     addUser(user);
-  } else {
-    touchUserLogin(user.id);
+    console.log(`[auth] 新申请（待审核）: ${name}`);
+    res.json({
+      success: true,
+      data: {
+        pending: true,
+        isNewUser: true,
+        message: '申请已提交，等待管理员审核。通过后用同样的口令与昵称即可进入。',
+      },
+    });
+    return;
   }
 
+  // ④ 已拒绝
+  if (user.approvalStatus === 'rejected') {
+    res.status(403).json({ success: false, error: '申请未通过审核，如有疑问请联系管理员' });
+    return;
+  }
+
+  // ② 待审核：不重复建号，只提示
+  if (!isApproved(user)) {
+    console.log(`[auth] 重复申请（仍待审核）: ${name}`);
+    res.json({
+      success: true,
+      data: {
+        pending: true,
+        isNewUser: false,
+        message: '申请正在审核中，请耐心等待管理员批准。',
+      },
+    });
+    return;
+  }
+
+  // ③ 已批准 → 正常登录
+  touchUserLogin(user.id);
   const token = signToken(user.id, user.phone);
-  console.log(`[auth] 口令${isNewUser ? '注册' : '登录'}: ${name}`);
-  res.json({ success: true, data: { token, isNewUser, user: sanitizeUser(user) } });
+  console.log(`[auth] 口令登录: ${name}`);
+  res.json({ success: true, data: { token, isNewUser: false, user: sanitizeUser(user) } });
 });
 
 router.post('/sms/send', (req: Request, res: Response): void => {
