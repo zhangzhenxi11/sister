@@ -17,6 +17,8 @@
  */
 import { spawn, execSync } from 'node:child_process';
 import net from 'node:net';
+import path from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const PORT = Number(process.env.PORT) || 3001;
 
@@ -46,14 +48,24 @@ async function waitFree(port, ms) {
   return false;
 }
 
-/** 同步执行一个初始化脚本；失败只告警不阻断（宁可服务起来、功能降级） */
-function runInit(label, cmd, args, cwd) {
+/**
+ * 同步执行一个步骤。
+ *
+ * @param fatal 为 true 时失败即抛出（中断启动）——
+ *   用于**前端构建**：静默失败会直接上线旧版前端（2026-12-28 踩坑），
+ *   宁可发布失败暴露问题，也不要"看起来成功但内容是旧的"。
+ *   数据初始化类步骤用 fatal=false（服务能起、功能降级优于宕机）。
+ */
+function runInit(label, cmd, args, fatal = false) {
   console.log(`[start] ${label} ...`);
   try {
-    execSync(`"${cmd}" ${args}`, { stdio: 'inherit', timeout: 300_000, env: process.env, cwd: cwd || process.cwd() });
+    execSync(`"${cmd}" ${args}`, { stdio: 'inherit', timeout: 300_000, env: process.env });
     console.log(`[start] ${label} 完成`);
   } catch (e) {
-    console.warn(`[start] ${label} 失败（不阻断启动）：`, e?.message || e);
+    const msg = e?.message || String(e);
+    console.error(`[start] ${label} 失败：${msg}`);
+    if (fatal) throw new Error(`${label} 失败，中止启动：${msg}`);
+    console.warn(`[start] ${label} 失败（不阻断启动）`);
   }
 }
 
@@ -76,9 +88,21 @@ if (process.platform !== 'win32') {
 //   代价：每次发布多约 20-30 秒构建时间，但能确保线上前端与源码一致。
 if (process.env.SKIP_WEB_BUILD !== 'true') {
   console.log('[start] 构建前端产物（npm run build）...');
-  runInit('前端构建', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build']);
+  // fatal=true：构建失败必须暴露，否则会静默上线旧版前端
+  runInit('前端构建', process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], true);
 } else {
   console.log('[start] SKIP_WEB_BUILD=true，跳过前端构建');
+}
+
+// ---- 构建后自检：打印 dist 实际内容，便于确认线上用的是哪一版 ----
+try {
+  const distDir = path.join(process.cwd(), 'dist');
+  const html = readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+  const assets = readdirSync(path.join(distDir, 'assets')).filter((f) => f.startsWith('index-'));
+  const entry = (html.match(/assets\/index-[A-Za-z0-9_-]+\.js/) || ['(未找到)'])[0];
+  console.log(`[start] dist 自检：入口 ${entry}；assets=[${assets.join(', ')}]`);
+} catch (e) {
+  console.warn('[start] dist 自检失败：', e?.message || e);
 }
 
 // ---- 初始化数据（幂等，可重复执行）----
