@@ -72,9 +72,53 @@ function backupBeforeWrite(file: string): void {
   }
 }
 
+/**
+ * 云同步钩子（2026-12-28 接入 Turso）。
+ *
+ * 设计：`writeJsonAtomic` 是全项目唯一的写盘入口（11 处写点都经过它），
+ * 所以在这里挂一个「写本地 + 异步推云」的钩子，就能全覆盖，
+ * **store.ts 的 36 个函数与 69 处调用完全不用改**。
+ *
+ * 为什么不 await：调用方全是同步函数（`saveUsers(): void`）。
+ * 异步推送失败时只记录日志，不影响请求；下次启动会从云库拉最新。
+ * 若云端写入持续失败，本地文件仍是权威副本，不会丢数据。
+ */
+type CloudPush = (collection: string, rows: unknown[]) => void;
+let cloudPush: CloudPush | null = null;
+
+/** 注册云同步回调（由 server 启动时注入；未注册则纯本地） */
+export function setCloudPush(fn: CloudPush | null): void {
+  cloudPush = fn;
+}
+
+/** 从文件路径推导集合名：data/users.json → users */
+function collectionOf(file: string): string | null {
+  const base = path.basename(file);
+  if (!base.endsWith('.json')) return null;
+  const name = base.slice(0, -'.json'.length);
+  // 排除备份/临时/机器状态文件
+  if (name.endsWith('.bak') || name.includes('.tmp')) return null;
+  if (name === 'usage' || name === 'trial-first-seen') return null;
+  // 排除分片文件里的时间戳快照（形如 users.2026-12-28）
+  if (/\.\d{4}-\d{2}-\d{2}$/.test(name)) return null;
+  return name;
+}
+
 export function writeJsonAtomic(file: string, value: unknown): void {
   const serialized = JSON.stringify(value, null, 2);
   if (serialized === undefined) throw new Error(`无法序列化 JSON 数据: ${file}`);
   backupBeforeWrite(file);
   atomicReplace(file, serialized);
+
+  // 本地写成功后，异步推送到云库（不阻塞调用方）
+  if (cloudPush && Array.isArray(value)) {
+    const name = collectionOf(file);
+    if (name) {
+      try {
+        cloudPush(name, value);
+      } catch (e) {
+        console.error(`[cloud] 推送集合 ${name} 失败：`, (e as Error).message);
+      }
+    }
+  }
 }

@@ -39,6 +39,7 @@
     "@capacitor/core": "^8.6.0",
     "@capacitor/ios": "^8.6.0",
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@libsql/client": "^0.18.0",
     "@qdrant/js-client-rest": "^1.16.0",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.15.30",

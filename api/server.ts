@@ -6,7 +6,8 @@
 import 'dotenv/config';
 import app from './app.js';
 import { initSecrets, describeSecrets } from './services/secretStore.js';
-import { cloudSummary } from './data/cloudStore.js';
+import { bootstrapCloud } from './data/cloudBootstrap.js';
+import path from 'node:path';
 
 // 启动即加载「加密存储的默认大模型配置」（data/secrets.json）并回填环境变量：
 // 必须在 app 处理第一个请求之前完成，保证各调用点读取 process.env.OPENAI_* 时已是有效值。
@@ -57,35 +58,46 @@ const HOST = process.env.HOST || '0.0.0.0';
   }
 
   // 数据源：本地 or 云端（两台机器共享同一份数据的前提）
-  const cloud = cloudSummary();
-  if (cloud.enabled) {
-    console.log(`[release-check] 数据源=云端（${cloud.backend} ${cloud.host}）：两台机器共享同一份数据`);
-  } else {
-    console.log('[release-check] 数据源=本地 data/（各机器独立；如需两台共享请配置 DATABASE_URL，见 docs/CLOUD-DATA.md）');
-  }
+  // 详细结果由下方 bootstrapCloud 输出
 })();
 
-const server = app.listen(PORT, HOST, () => {
-  console.log(`Server ready on port ${PORT} (host ${HOST})`);
-});
-
 /**
- * close server
+ * 启动：先做云库引导（拉数据 + 注册写回钩子），再监听端口。
+ *
+ * 顺序很重要：必须在处理第一个请求前完成云数据落地，
+ * 否则 store.ts 的懒加载缓存会先读到本地旧数据。
  */
-process.on('SIGTERM', () => {
-  console.log('SIGTERM signal received');
-  server.close(() => {
-    console.log('Server closed');
-    process.exit(0);
-  });
-});
+void (async () => {
+  try {
+    const result = await bootstrapCloud(path.join(process.cwd(), 'data'));
+    if (!result.enabled) {
+      console.log('[release-check] 数据源=本地 data/（各机器独立；配置 DATABASE_URL 可跨机器共享，见 docs/CLOUD-DATA.md）');
+    } else if (!result.ok) {
+      console.warn(`[release-check] ⚠️ 云库配置存在但连接失败（已退回本地）：${result.message}`);
+    }
+  } catch (e) {
+    console.error('[cloud] 引导异常（已退回本地）：', (e as Error).message);
+  }
 
-process.on('SIGINT', () => {
-  console.log('SIGINT signal received');
-  server.close(() => {
-    console.log('Server closed');
-    process.exit(0);
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`Server ready on port ${PORT} (host ${HOST})`);
   });
-});
+
+  process.on('SIGTERM', () => {
+    console.log('SIGTERM signal received');
+    server.close(() => {
+      console.log('Server closed');
+      process.exit(0);
+    });
+  });
+
+  process.on('SIGINT', () => {
+    console.log('SIGINT signal received');
+    server.close(() => {
+      console.log('Server closed');
+      process.exit(0);
+    });
+  });
+})();
 
 export default app;
