@@ -28,7 +28,9 @@ import path from 'node:path';
 
 /** 生产环境 app（群友数据所在）——只有更新它才叫"真发布" */
 export const PRODUCTION_APP_ID = 'wbapp_rg6JAIT4WgjlNWU0EbbTTX';
-/** 生产发布的固定目录（两台机器统一到此路径，护栏才认） */
+/** 生产环境地址（2026-12-30 用户定：判定以「地址」为准，不看机器/目录/名字） */
+export const PRODUCTION_URL = 'https://guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM';
+/** 生产发布的固定目录（护栏提示用；允许家里 E 盘以生产 app 的 genie 放行） */
 export const PRODUCTION_DIR = 'D:\\MyCode\\sisterPrj';
 
 /** 路径归一化：统一分隔符、合并连续分隔符、大小写（Windows 不区分）、去尾斜杠 */
@@ -97,7 +99,9 @@ export function checkDeployTarget({ allowAnyApp = false } = {}) {
       ok: true,
       blocked: false,
       bound,
-      message: `本次发布将更新「${bound.appName}」＝ guanlan-app（生产环境 · 群友数据所在）`,
+      message:
+        `本次发布将更新「${bound.appName}」＝ guanlan-app（生产环境 · 群友数据所在）` +
+        `\n       目标地址：${PRODUCTION_URL}`,
     };
   }
 
@@ -107,7 +111,7 @@ export function checkDeployTarget({ allowAnyApp = false } = {}) {
     bound,
     message:
       `此目录发布将更新「${bound.appName}」（${bound.appId}）——不是生产环境！` +
-      `生产发布固定目录：${PRODUCTION_DIR}` +
+      `\n       生产地址：${PRODUCTION_URL}` +
       (allowAnyApp ? '（--allow-any-app 已指定，强制继续，自担风险）' : ''),
   };
 }
