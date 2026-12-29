@@ -23,6 +23,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { checkDeployTarget } from './deploy-guard.mjs';
 
 const root = process.cwd();
 const dataDir = path.join(root, 'data');
@@ -133,13 +134,24 @@ function stash(autoStop = true) {
 const args = process.argv.slice(2);
 
 if (args.includes('--restore')) { restore(); process.exit(0); }
-if (args.includes('--stash')) { process.exit(stash(true) ? 0 : 1); }
+if (args.includes('--stash')) {
+  // 发布目标护栏（2026-12-29）：非生产目录的发布直接拦截，不进入 stash 流程
+  const target = checkDeployTarget({ allowAnyApp: args.includes('--allow-any-app') });
+  log(target.message);
+  if (!target.ok) {
+    log('❌ 发布目标护栏拦截：此目录不是生产发布目录，已阻止');
+    process.exit(1);
+  }
+  process.exit(stash(true) ? 0 : 1);
+}
 
 // 默认：状态
 const hasData = fs.existsSync(dataDir);
 const stashed = fs.existsSync(stashDir);
+const target = checkDeployTarget({ allowAnyApp: true });
 
 log('发布安全助手 — 当前状态：');
+log(`  发布目标      ${target.bound ? `${target.bound.appName}（${target.bound.appId}）` : '无绑定（发布会新建应用！）'}`);
 log(`  data/          ${hasData ? '存在（发布会覆盖线上数据！）' : '不存在'}`);
 log(`  .data-stash    ${stashed ? '存在（data 已移走，可安全发布）' : '不存在'}`);
 log('');

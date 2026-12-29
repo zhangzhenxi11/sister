@@ -21,6 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execSync, spawnSync } from 'node:child_process';
 import readline from 'node:readline';
+import { checkDeployTarget } from './deploy-guard.mjs';
 
 const root = process.cwd();
 const dataDir = path.join(root, 'data');
@@ -71,6 +72,17 @@ async function main() {
   line();
   log('一键发布：备份 → 移走 data → 发布 → 恢复');
   line();
+
+  // ---- 0. 发布目标护栏（2026-12-29 双机域名分叉后立）----
+  // 非生产目录（如家里 E 盘）的发布会落到空沙箱——在这里就拦住。
+  {
+    const target = checkDeployTarget({ allowAnyApp: args.includes('--allow-any-app') });
+    log(target.message);
+    if (!target.ok) {
+      log('❌ 护栏拦截：此目录不是生产发布目录，已退出');
+      process.exit(1);
+    }
+  }
 
   // ---- 0. 前置检查 ----
   if (!fs.existsSync(dataDir)) {

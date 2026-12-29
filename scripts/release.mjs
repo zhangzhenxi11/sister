@@ -27,6 +27,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execSync, spawnSync } from 'node:child_process';
 import readline from 'node:readline';
+import { checkDeployTarget } from './deploy-guard.mjs';
 
 const root = process.cwd();
 const dataDir = path.join(root, 'data');
@@ -246,6 +247,19 @@ async function main() {
 
   if (!fs.existsSync(path.join(root, 'package.json'))) {
     die('当前目录不是项目根目录（找不到 package.json）', false);
+  }
+
+  // ---- 发布目标护栏（2026-12-29 双机域名分叉后立）----
+  // 部署工具按「发起目录」解析目标应用：非生产目录发布会落到空沙箱或新建应用。
+  // 护栏强制确认落点；要更新非生产应用需显式 --allow-any-app。
+  {
+    const target = checkDeployTarget({ allowAnyApp: has('--allow-any-app') });
+    if (target.ok) ok(target.message);
+    else {
+      bad(target.message);
+      bad('已阻止本次上线（发布目标不是生产环境）');
+      process.exit(1);
+    }
   }
 
   // ---- 并发锁 ----
