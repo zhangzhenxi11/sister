@@ -126,6 +126,13 @@ export interface Persona {
   updatedAt: Date;
   stats: PersonaStats;
   materialIds?: string[];
+  /**
+   * 共享人格的来源用户（2026-12-29 共享机制）。
+   * 仅当该人格是「用户推送到共享库」产生的副本时存在；用于展示来源与撤回归属。
+   */
+  sourceUserId?: string;
+  /** 推送到共享库的时间 */
+  publishedAt?: Date;
 }
 
 let personasCache: Persona[] = [];

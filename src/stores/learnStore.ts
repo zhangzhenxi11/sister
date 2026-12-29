@@ -25,6 +25,8 @@ export interface Persona {
   style: string;
   isActive: boolean;
   materialIds: string[];
+  /** 是否共享人格（userId 为空，所有人可见）——后端 /learn/personas 已返回 */
+  shared?: boolean;
 }
 
 interface LearnState {
@@ -88,6 +90,8 @@ export const useLearnStore = create<LearnState>()(
                 style: String(p.style ?? 'custom'),
                 isActive: Boolean(p.isActive),
                 materialIds: Array.isArray(p.materialIds) ? (p.materialIds as string[]) : [],
+                // 共享人格 = userId 为空（所有人可见）
+                shared: !p.userId,
               })),
             });
           }

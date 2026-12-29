@@ -40,6 +40,7 @@ import {
 import { usageSnapshot, planningUsed, planningQuota, resetPlanningUsage, dailyLimit } from '../services/usage.js';
 import { viewSettings, updateSettings } from '../services/runtimeConfig.js';
 import { keyPoolStatus } from '../services/keyPool.js';
+import { pushPersonaToShared, unpublishPersona } from '../services/personaShare.js';
 
 const router = express.Router();
 
@@ -353,10 +354,19 @@ function personaSummary(p: ReturnType<typeof getPersonas>[number]) {
     /** 共享 = 无 userId（所有人可见） */
     shared: !p.userId,
     userId: p.userId || null,
+    /** 共享副本的来源用户（用户推送的共享人格才有） */
+    sourceUserId: p.sourceUserId || null,
+    /** 用户可读名（展示归属；共享人格显示来源人） */
+    ownerNickname: (() => {
+      const uid = p.userId || p.sourceUserId;
+      if (!uid) return null;
+      return findUserById(uid)?.nickname || uid.slice(0, 8);
+    })(),
     nodeCount: Array.isArray(p.knowledgeGraph) ? p.knowledgeGraph.length : 0,
     ruleCount: Array.isArray(p.rules) ? p.rules.length : 0,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
+    publishedAt: p.publishedAt || null,
   };
 }
 
@@ -563,7 +573,11 @@ router.post('/personas/import', (req: Request, res: Response): void => {
 });
 
 /**
- * DELETE /api/admin/personas/:id —— 删除人格（仅允许删共享人格，保护用户私有数据）。
+ * DELETE /api/admin/personas/:id —— 删除共享人格（下架）。
+ *
+ * ⚠️ 2026-12-29 起后台拥有**绝对权限**（可上架/下架任意用户的人格），
+ * 旧的"只能删共享"限制已解除——见下方 /personas/:id/unpublish 与 /personas/:id/publish。
+ * 本接口保留为「删除」语义（共享人格直接删；私有需显式 !force 保护按旧行为）。
  */
 router.delete('/personas/:id', (req: Request, res: Response): void => {
   const target = getPersonaById(req.params.id);
@@ -571,13 +585,89 @@ router.delete('/personas/:id', (req: Request, res: Response): void => {
     res.status(404).json({ success: false, error: '人格不存在' });
     return;
   }
-  if (target.userId) {
-    res.status(403).json({ success: false, error: '该人格属于某个用户，不可被管理员删除' });
+  // 2026-12-29：后台绝对权限——强制可删私有（?force=1）；不带 force 仍保留保护旧行为
+  const force = req.query.force === '1' || req.query.force === 'true';
+  if (target.userId && !force) {
+    res.status(403).json({
+      success: false,
+      error: '该人格属于某个用户，不可被管理员删除（确需删除请加 ?force=1）',
+    });
     return;
   }
   const ok = deletePersona(req.params.id);
-  console.log(`[admin] 删除共享人格「${target.name}」：${ok ? '成功' : '失败'}`);
+  console.log(`[admin] 删除人格「${target.name}」（${target.userId ? '用户私有·强制' : '共享'}）：${ok ? '成功' : '失败'}`);
   res.json({ success: ok, data: { id: req.params.id, name: target.name } });
+});
+
+/**
+ * POST /api/admin/personas/:id/publish —— 后台「上架 / 推送」：把任意人格复制为共享人格。
+ *
+ * 绝对权限：可推任意人格（含别人的私有）→ 复制一份 `shared-xxx` 到共享库，
+ * 所有用户刷新可见；原私有不动。幂等（同源同名已存在则返回已存在那份）。
+ */
+router.post('/personas/:id/publish', (req: Request, res: Response): void => {
+  const source = getPersonaById(req.params.id);
+  if (!source) {
+    res.status(404).json({ success: false, error: '人格不存在' });
+    return;
+  }
+  // 若它本身已经是共享人格：直接返回（避免给共享版再复制一份）
+  if (!source.userId) {
+    res.json({
+      success: true,
+      data: { ...personaSummary(source), alreadyShared: true },
+      message: `「${source.name}」已是共享人格（所有用户可见）`,
+    });
+    return;
+  }
+  const { persona: shared, alreadyShared } = pushPersonaToShared(source);
+  console.log(`[admin] 上架人格「${source.name}」私有(${source.userId}) → 共享 ${shared.id}${alreadyShared ? '（已存在，幂等）' : ''}`);
+  res.json({
+    success: true,
+    data: { ...personaSummary(shared), alreadyShared },
+    message: alreadyShared
+      ? `「${source.name}」已在共享库中`
+      : `已上架「${source.name}」→ 共享人格，所有用户刷新可见`,
+  });
+});
+
+/**
+ * DELETE /api/admin/personas/:id/unpublish —— 后台「下架」：下架任意共享人格。
+ *
+ * 绝对权限：任何共享人格都能下架；私有数据不受影响（只删共享副本）。
+ * 私有 id 会被拒绝（提示它不是共享人格，无法下架——下架另一路是直接删私有，走 DELETE force）。
+ */
+router.delete('/personas/:id/unpublish', (req: Request, res: Response): void => {
+  const target = getPersonaById(req.params.id);
+  if (!target) {
+    res.status(404).json({ success: false, error: '人格不存在' });
+    return;
+  }
+  if (target.userId) {
+    res.status(400).json({
+      success: false,
+      error: '该人格是用户私有，不是共享人格，无法下架（如需删除私有请用 DELETE ?force=1）',
+    });
+    return;
+  }
+  const r = unpublishPersona(req.params.id);
+  console.log(`[admin] 下架共享人格「${target.name}」：${r.ok ? '成功' : r.error}`);
+  res.json({ success: r.ok, data: { id: target.id, name: target.name }, error: r.error });
+});
+
+/**
+ * GET /api/admin/personas/:id —— 后台「拉取」：取单个人格的完整 JSON（含 knowledgeGraph）。
+ *
+ * 列表接口只回摘要（不含图），要"拉取"到本地/存档就走这个。
+ * 绝对权限：任意人格（含用户私有）都可拉。
+ */
+router.get('/personas/:id', (req: Request, res: Response): void => {
+  const p = getPersonaById(req.params.id);
+  if (!p) {
+    res.status(404).json({ success: false, error: '人格不存在' });
+    return;
+  }
+  res.json({ success: true, data: p, summary: personaSummary(p) });
 });
 
 /* ---------------- 审核（口令申请制） ---------------- */

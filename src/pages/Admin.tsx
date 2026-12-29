@@ -15,6 +15,7 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft, ShieldCheck, ShieldAlert, Users, Activity, Search,
   Ban, CheckCircle2, RefreshCw, LogOut, KeyRound, Loader2, Trash2, Crown, Brain, Download,
+  Upload, EyeOff,
 } from 'lucide-react';
 
 const ADMIN_TOKEN_KEY = 'guanlan-admin-token';
@@ -82,10 +83,15 @@ interface PersonaItem {
   /** 共享 = 无 userId（所有人可见） */
   shared: boolean;
   userId: string | null;
+  /** 共享副本来源用户（用户推送的共享人格才有） */
+  sourceUserId?: string | null;
+  /** 归属人昵称（私有=本人；共享=来源人） */
+  ownerNickname?: string | null;
   nodeCount: number;
   ruleCount: number;
   createdAt: string;
   updatedAt: string;
+  publishedAt?: string | null;
 }
 
 const SOURCE_LABEL: Record<SettingItem['source'], string> = {
@@ -369,10 +375,14 @@ export default function Admin() {
   };
 
   const handleDeletePersona = async (p: PersonaItem) => {
+    if (!p.shared) {
+      if (!window.confirm(`确定删除用户私有的人格「${p.name}」？此操作不可恢复！`)) return;
+    }
     setPersonaMsg('');
     setError('');
     try {
-      const res = await adminFetch(`/personas/${p.id}`, { method: 'DELETE' });
+      // 私有需显式 force=1（后台绝对权限）
+      const res = await adminFetch(`/personas/${p.id}${p.shared ? '' : '?force=1'}`, { method: 'DELETE' });
       const j = await res.json();
       if (j.success) {
         setPersonaMsg(`已删除人格「${p.name}」`);
@@ -382,6 +392,70 @@ export default function Admin() {
       }
     } catch {
       setError('删除失败，请检查网络');
+    }
+  };
+
+  /**
+   * 后台「上架 / 推送」：把任意人格（含用户私有）复制为共享人格（所有用户可见）。
+   * 绝对权限，无需审核。
+   */
+  const handlePublishPersona = async (p: PersonaItem) => {
+    setPersonaMsg('');
+    setError('');
+    try {
+      const res = await adminFetch(`/personas/${p.id}/publish`, { method: 'POST' });
+      const j = await res.json();
+      if (j.success) {
+        setPersonaMsg(j.message || `已上架「${p.name}」，所有用户刷新可见`);
+        void load();
+      } else {
+        setError(j.error || '上架失败');
+      }
+    } catch {
+      setError('上架失败，请检查网络');
+    }
+  };
+
+  /** 后台「下架」：下架任意共享人格（原私有不受影响，只删共享副本）。 */
+  const handleUnpublishPersona = async (p: PersonaItem) => {
+    if (!window.confirm(`下架共享人格「${p.name}」？下架后群友将不再看到它（原私有数据不变）。`)) return;
+    setPersonaMsg('');
+    setError('');
+    try {
+      const res = await adminFetch(`/personas/${p.id}/unpublish`, { method: 'DELETE' });
+      const j = await res.json();
+      if (j.success) {
+        setPersonaMsg(`已下架共享人格「${p.name}」`);
+        void load();
+      } else {
+        setError(j.error || '下架失败');
+      }
+    } catch {
+      setError('下架失败，请检查网络');
+    }
+  };
+
+  /** 后台「拉取」：下载该人格完整 JSON（含 knowledgeGraph），可用于本地存档/编辑后再导入。 */
+  const handlePullPersona = async (p: PersonaItem) => {
+    setPersonaMsg('');
+    setError('');
+    try {
+      const res = await adminFetch(`/personas/${p.id}`);
+      const j = await res.json();
+      if (!j.success) {
+        setError(j.error || '拉取失败');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(j.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `persona-${p.name}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setPersonaMsg(`已拉取人格「${p.name}」（${p.nodeCount} 节点）`);
+    } catch {
+      setError('拉取失败，请检查网络');
     }
   };
 
@@ -645,36 +719,69 @@ export default function Admin() {
             </button>
           </div>
 
-          {/* 已有人格列表 */}
+          {/* 已有人格列表 —— 后台绝对权限：上架/下架/推送/拉取/删除 任意人格 */}
           {personas.length > 0 && (
             <div className="mt-2.5 space-y-1.5">
               {personas.map(p => (
-                <div key={p.id} className="flex items-center gap-2 bg-slate-50 rounded-xl px-3 py-2">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-gray-800 truncate flex items-center gap-1.5">
-                      {p.name}
-                      {p.shared
-                        ? <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-600">共享</span>
-                        : <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-500">私有</span>}
-                    </p>
-                    <p className="text-[11px] text-gray-400 truncate">
-                      {p.nodeCount} 节点 · {p.ruleCount} 规则{p.description ? ` · ${p.description}` : ''}
-                    </p>
-                  </div>
-                  {p.shared ? (
+                <div key={p.id} className="bg-slate-50 rounded-xl px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-gray-800 truncate flex items-center gap-1.5">
+                        {p.name}
+                        {p.shared
+                          ? <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-600">共享</span>
+                          : <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-500">私有</span>}
+                        {p.ownerNickname && (
+                          <span className="text-[10px] text-gray-400 font-normal">@{p.ownerNickname}</span>
+                        )}
+                      </p>
+                      <p className="text-[11px] text-gray-400 truncate">
+                        {p.nodeCount} 节点 · {p.ruleCount} 规则{p.description ? ` · ${p.description}` : ''}
+                      </p>
+                    </div>
+                    {/* 拉取：下载完整 JSON（任意人格） */}
+                    <button
+                      onClick={() => void handlePullPersona(p)}
+                      className="p-1.5 text-gray-400 hover:text-indigo-600"
+                      title="拉取（下载完整 JSON）"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                    {/* 上架/推送：任意人格 → 共享（已是共享则显示已上架） */}
+                    {!p.shared && (
+                      <button
+                        onClick={() => void handlePublishPersona(p)}
+                        className="p-1.5 text-gray-400 hover:text-indigo-600"
+                        title="上架 / 推送为共享人格（所有用户可见）"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {/* 下架：共享人格可下架 */}
+                    {p.shared && (
+                      <button
+                        onClick={() => void handleUnpublishPersona(p)}
+                        className="p-1.5 text-gray-400 hover:text-amber-500"
+                        title="下架共享人格（群友不再看到）"
+                      >
+                        <EyeOff className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {/* 删除：共享直接删；私有强制删（?force=1） */}
                     <button
                       onClick={() => void handleDeletePersona(p)}
                       className="p-1.5 text-gray-400 hover:text-red-500"
-                      title="删除共享人格"
+                      title={p.shared ? '删除共享人格' : '删除用户私有（强制）'}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  ) : (
-                    <span className="text-[10px] text-gray-300 px-1" title="用户私有，不可后台删除">用户所有</span>
-                  )}
+                  </div>
                 </div>
               ))}
             </div>
+          )}
+          {personas.length === 0 && (
+            <p className="mt-2.5 text-[11px] text-gray-400 text-center py-2">暂无人格（导入一个或让用户推送后在此管理）</p>
           )}
 
           {/* 导入区 */}

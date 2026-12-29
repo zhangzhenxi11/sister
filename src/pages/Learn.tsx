@@ -160,7 +160,7 @@ function findSimilarMaterial(
 }
 
 export default function Learn() {
-  const { materials, personas, setMaterials, addMaterial, updateMaterial, removeMaterial, addPersona, removePersona, setActivePersona } = useLearnStore();
+  const { materials, personas, setMaterials, addMaterial, updateMaterial, removeMaterial, addPersona, removePersona, setActivePersona, loadPersonas } = useLearnStore();
   const [uploading, setUploading] = useState(false);
   const [uploadingName, setUploadingName] = useState('');
   const [showCreatePersona, setShowCreatePersona] = useState(false);
@@ -193,6 +193,8 @@ export default function Learn() {
   /** 增量学习：当前正在「追加学习到」的人格 id */
   const [learnToPersonaId, setLearnToPersonaId] = useState<string | null>(null);
   const [learning, setLearning] = useState(false);
+  /** 正在推送共享的人格 id（防重复点击） */
+  const [publishingId, setPublishingId] = useState<string | null>(null);
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
@@ -553,6 +555,31 @@ export default function Learn() {
     setActivePersona(persona.isActive ? null : persona.id);
   };
 
+  /**
+   * 推送人格到共享库（所有用户可见，无需审核）。
+   * 后端 POST /api/learn/persona/:id/publish —— 仅本人可推自己的私有/已有共享人格。
+   */
+  const handlePublishPersona = async (persona: Persona) => {
+    if (publishingId) return;
+    setPublishingId(persona.id);
+    try {
+      const res = await authFetch(`/api/learn/persona/${persona.id}/publish`, { method: 'POST' });
+      const data = await res.json();
+      if (data.success) {
+        showNotice(data.message || `已推送人格「${persona.name}」，所有用户刷新后可见`);
+        // 刷新人格列表（共享副本会出现在列表里，标记 shared）
+        void loadPersonas();
+      } else {
+        showNotice(data.error || '推送失败');
+      }
+    } catch (error) {
+      console.error('Publish persona error:', error);
+      showNotice('推送失败，请检查网络');
+    } finally {
+      setPublishingId(null);
+    }
+  };
+
   const handleReflection = async (personaId: string) => {
     try {
       const response = await authFetch(`/api/learn/persona/${personaId}/reflect`, {
@@ -907,7 +934,14 @@ export default function Learn() {
                         <Brain className={`w-5 h-5 ${persona.isActive ? 'text-white' : 'text-indigo-700'}`} />
                       </div>
                       <div>
-                        <h3 className="font-semibold">{persona.name}</h3>
+                        <h3 className="font-semibold flex items-center gap-1.5">
+                          {persona.name}
+                          {persona.shared && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-normal">
+                              共享
+                            </span>
+                          )}
+                        </h3>
                         <p className={`text-xs mt-1 ${persona.isActive ? 'text-indigo-100' : 'text-gray-500'}`}>
                           {persona.description?.slice(0, 50) || '暂无描述'}...
                         </p>
@@ -950,6 +984,22 @@ export default function Learn() {
                     >
                       <RefreshCw className="w-3 h-3" />
                       反思优化
+                    </button>
+                    {/* 推送共享：所有用户可见（无需审核）。已共享的显示「已共享」 */}
+                    <button
+                      onClick={() => handlePublishPersona(persona)}
+                      disabled={publishingId === persona.id || persona.shared}
+                      className={`flex-1 py-2 rounded-lg text-xs flex items-center justify-center gap-1 disabled:opacity-60 ${
+                        persona.shared
+                          ? 'bg-emerald-500/20 text-emerald-700'
+                          : persona.isActive
+                            ? 'bg-white/20 hover:bg-white/30'
+                            : 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100'
+                      }`}
+                      title={persona.shared ? '已共享给所有用户' : '推送到共享库，所有用户可见'}
+                    >
+                      <Upload className="w-3 h-3" />
+                      {persona.shared ? '已共享' : publishingId === persona.id ? '推送中…' : '推送共享'}
                     </button>
                     <button
                       onClick={() => setShowPersonaDetail(persona.id)}

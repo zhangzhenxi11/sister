@@ -6,8 +6,9 @@ import {
   adjustKnowledgeWeights,
 } from '../services/personaAgent.js';
 import type { Persona } from '../data/store.js';
-import { getMaterials, getPersonas, addPersona, savePersonas, loadMaterials, loadPersonas } from '../data/store.js';
+import { getMaterials, getPersonas, addPersona, savePersonas, loadMaterials, loadPersonas, getPersonaById, deletePersona } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
+import { pushPersonaToShared } from '../services/personaShare.js';
 import { trialGuard, planningGuard } from '../services/usage.js';
 import { distillPersonaMaterials } from '../services/personaDistill.js';
 
@@ -388,6 +389,76 @@ router.delete('/persona/:id', (req: Request, res: Response): void => {
   const next = personas.filter(p => p.id !== id);
   savePersonas(next);
   res.json({ success: true });
+});
+
+/**
+ * POST /persona/:id/publish —— 用户把自己的私有（或已有共享）人格**推送到共享库**。
+ *
+ * 共享规则（2026-12-29 用户定稿）：
+ *   - 公开到所有人可见（共享人格 userId 留空，`/chat/thoughts` 已按 `!p.userId` 过滤）
+ *   - 不需要审核
+ *   - 权限：必须登录，且只能推自己的（persona.userId === 当前 uid）
+ *   - 复制一份 `shared-xxx`（原私有不动）→ 下架不影响原数据，用户仍可改自己的那份
+ *
+ * 幂等：同一个人的同一个名字重复推送返回已存在的那份共享副本，不重复创建。
+ */
+router.post('/persona/:id/publish', (req: Request, res: Response): void => {
+  const uid = req.user?.uid;
+  if (!uid) {
+    res.status(401).json({ success: false, error: '请先登录' });
+    return;
+  }
+  const persona = getPersonaById(req.params.id);
+  if (!persona) {
+    res.status(404).json({ success: false, error: 'Persona not found' });
+    return;
+  }
+  // 只能推自己的私有（或自己已共享的那份）；别人的私有 / 历史共享不可越权推
+  if (persona.userId !== uid) {
+    res.status(403).json({ success: false, error: '只能推送自己的人格' });
+    return;
+  }
+  const { persona: shared, alreadyShared } = pushPersonaToShared(persona);
+  console.log(
+    `[persona] 用户 ${uid} ${alreadyShared ? '再次' : ''}推送人格「${persona.name}」→ 共享 ${shared.id}`,
+  );
+  res.json({
+    success: true,
+    data: { ...shared, alreadyShared },
+    message: alreadyShared
+      ? `人格「${persona.name}」已在共享库中（所有用户可见）`
+      : `已推送人格「${persona.name}」，所有用户刷新后可见`,
+  });
+});
+
+/**
+ * DELETE /persona/:id/unpublish —— 用户撤回自己推送的共享人格（下架）。
+ *
+ * 只能撤自己推送的那份（共享副本的 sourceUserId === 当前 uid）；不影响私有原数据。
+ * 后台有更彻底的下架能力（admin /personas/:id/unpublish 可下架任意共享人格）。
+ */
+router.delete('/persona/:id/unpublish', (req: Request, res: Response): void => {
+  const uid = req.user?.uid;
+  if (!uid) {
+    res.status(401).json({ success: false, error: '请先登录' });
+    return;
+  }
+  const target = getPersonaById(req.params.id);
+  if (!target) {
+    res.status(404).json({ success: false, error: '人格不存在' });
+    return;
+  }
+  if (target.userId) {
+    res.status(400).json({ success: false, error: '该人格不是共享人格，无需撤回' });
+    return;
+  }
+  if (target.sourceUserId !== uid) {
+    res.status(403).json({ success: false, error: '只能撤回自己推送的共享人格' });
+    return;
+  }
+  const ok = deletePersona(target.id);
+  console.log(`[persona] 用户 ${uid} 撤回共享人格「${target.name}」（${target.id}）：${ok ? '成功' : '失败'}`);
+  res.json({ success: ok, data: { id: target.id, name: target.name } });
 });
 
 /**
