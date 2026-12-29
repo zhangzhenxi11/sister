@@ -366,8 +366,14 @@ Neon / Supabase 更慢 → **大陆部署必须用国内云库**。
   家里 `E:\MyCodeprj\sister` → 57818。**更新 guanlan-app 必须从公司 D 盘发起**
 - **★沙箱是覆盖式同步**：本地已删除的文件会**残留在沙箱**（删文件不生效）——
   改动以"覆盖"生效；残留文件可能引用已删类型，故 start.mjs 类型检查已改非致命（`30e37fe`）
-- **成功发布配方（勿改回）**：stash → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）
+- **★发布目标护栏（2026-12-29 立，commit 0829047）**：`scripts/deploy-guard.mjs`
+  已接入全部发布入口（release / deploy:stash / deploy:go；`npm run deploy:guard` 独立查）。
+  当前目录绑定=生产（rg6J/guanlan-app）才放行；非生产绑定或无绑定一律拦截
+  （`--allow-any-app` 强过）。**从任何机器、任何目录发起发布都先过这道闸**。
+- **★成功发布配方（勿改回）**：stash → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）
   → restore；⚠️ 勿用 `npm run build && npm start`（双份构建超时 + 残留文件误伤 tsc）
+- **治理待办**：①家里机器路径统一到 `D:\MyCode\sisterPrj`（无 D 盘报告盘符再定）；
+  ②面板删除 guanlan-57818 空应用（防再分叉）
 - **发布前必做**：`npm run deploy:stash` 移走 `data/` → 发布 → `npm run deploy:restore`
 - 线上本尊账号：`POST /api/auth/passcode-login {passcode, nickname:"本尊"}` → 自定义头 **`x-auth-token`**
   （**不是** `Authorization`，会被网关覆盖）；admin 登录响应的 token 在**顶层 `token` 字段**
