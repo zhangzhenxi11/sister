@@ -20,7 +20,17 @@ import net from 'node:net';
 import path from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
 
-const PORT = Number(process.env.PORT) || 3001;
+/**
+ * 端口：优先 process.env.PORT；
+ * 未设时 —— Linux（发布沙箱）默认 **3000**（平台探测的端口），Windows 本地默认 3001。
+ *
+ * ⚠️ 2026-12-30 实测踩坑：沙箱**没有给 PORT 环境变量**（detail 里 `PORT=3001`），
+ *    start.mjs 落到 3001 → 平台等 3000 → 60s 超时「port 3000 NOT listening」。
+ *    根因就是这里。沙箱必须用 3000。
+ */
+const PORT = Number(process.env.PORT) || (process.platform === 'win32' ? 3001 : 3000);
+// 把选定的端口注入环境变量，供子进程（server.ts）使用（server.ts 也是 process.env.PORT 优先）
+if (!process.env.PORT) process.env.PORT = String(PORT);
 // 启动横幅（stderr）：发布失败时 detail 里能看到「到底有没有走到 start.mjs」
 console.error(
   `[start] === 启动 ${new Date().toISOString()} | PORT=${PORT} | cwd=${process.cwd()} | node=${process.version} | SKIP_WEB_BUILD=${process.env.SKIP_WEB_BUILD || '(未设)'} ===`,
