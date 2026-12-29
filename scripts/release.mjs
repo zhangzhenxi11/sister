@@ -29,11 +29,52 @@ import { execSync, spawnSync } from 'node:child_process';
 import readline from 'node:readline';
 import { checkDeployTarget } from './deploy-guard.mjs';
 
+/**
+ * ★ 发布必须在 D 盘目录（D:\MyCode\sisterPrj）发起 —— 2026-12-30 用户定
+ *
+ * 发布工具的目标应用按「发起机器上的目录」查表（客户端隔离）：
+ *   - 家里 E:\MyCodeprj\sister → 无生产映射（会新建 app / 落到已删的 57818）
+ *   - 公司 D:\MyCode\sisterPrj → guanlan-app（生产，群友数据所在）
+ * 所以在 E 盘跑 release 时：先 `npm run sync:d` 把改动同步到 D 盘，再 chdir 切过去，
+ * 后续所有步骤（护栏 / 提交 / stash / 发布 / 恢复）都在 D 盘执行。
+ * 已在 D 盘则什么都不做（零开销）。
+ */
+const args = process.argv.slice(2);
+const hasArg = (f) => args.includes(f);
+function isUnderDir(cwd, dir) {
+  const a = String(cwd || '').replace(/[\\/]+/g, '\\').replace(/\\+$/, '').toLowerCase();
+  const b = String(dir || '').replace(/[\\/]+/g, '\\').replace(/\\+$/, '').toLowerCase();
+  return a === b || a.startsWith(b + '\\');
+}
+const D_RELEASE_DIR = process.env.RELEASE_DIR || 'D:\\MyCode\\sisterPrj';
+// --dry-run（体检）不动任何东西 → 不触发同步
+if (!hasArg('--dry-run') && !hasArg('--no-sync-d') && !isUnderDir(process.cwd(), D_RELEASE_DIR)) {
+  if (fs.existsSync(D_RELEASE_DIR)) {
+    console.log('[release] 当前目录不是 D 盘发布目录 → 先同步（sync:d）…');
+    const r = spawnSync(process.execPath, [path.join(process.cwd(), 'scripts', 'sync-to-d.mjs')], {
+      stdio: 'inherit',
+    });
+    if (r.status === 0) {
+      process.chdir(D_RELEASE_DIR);
+      console.log(`[release] ✓ 已同步并切换到发布目录：${D_RELEASE_DIR}`);
+    } else {
+      console.error('[release] ❌ 同步到 D 盘失败，中止（未改动任何东西）');
+      process.exit(1);
+    }
+  } else {
+    console.error(`[release] ❌ 找不到发布目录 ${D_RELEASE_DIR}（先跑一次脚本或手动建好后重试）`);
+    process.exit(1);
+  }
+} else if (hasArg('--no-sync-d')) {
+  console.log('[release] --no-sync-d：跳过同步，在当前目录继续');
+} else if (hasArg('--dry-run') && !isUnderDir(process.cwd(), D_RELEASE_DIR)) {
+  console.log('[release] --dry-run：体检模式不触发同步（仍在当前目录检查）');
+}
+
 const root = process.cwd();
 const dataDir = path.join(root, 'data');
 const stashDir = path.join(root, '.data-stash');
-const args = process.argv.slice(2);
-const has = (f) => args.includes(f);
+const has = hasArg;
 const DRY = has('--dry-run');
 const YES = has('--yes');
 const SKIP_TEST = has('--no-test');

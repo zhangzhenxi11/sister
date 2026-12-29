@@ -64,8 +64,13 @@ async function waitFree(port, ms) {
  *   宁可发布失败暴露问题，也不要"看起来成功但内容是旧的"。
  *   数据初始化类用 fatal=false（服务能起、功能降级优于宕机）。
  */
+/** 带时间戳的启动日志（2026-12-30 加）：发布超时 60s 时能看出卡在哪一步 */
+const T0 = Date.now();
+function ts() { return `+${((Date.now() - T0) / 1000).toFixed(1)}s`; }
+const slog = (m) => console.log(`[start ${ts()}] ${m}`);
+
 function runStep(label, command, fatal = false) {
-  console.log(`[start] ${label} ...`);
+  slog(`${label} ...`);
   try {
     // 捕获输出而非 inherit：沙箱里 inherit 的输出会丢，失败时看不到真实报错。
     const r = execSync(command, {
@@ -76,7 +81,7 @@ function runStep(label, command, fatal = false) {
     });
     const out = String(r || '').trim();
     if (out) console.log(out);
-    console.log(`[start] ${label} 完成`);
+    slog(`${label} 完成`);
   } catch (e) {
     const msg = e?.message || String(e);
     const detail = [e?.stdout, e?.stderr]
@@ -99,7 +104,7 @@ function runStep(label, command, fatal = false) {
 
 if (process.platform !== 'win32') {
   if (!(await portFree(PORT))) {
-    console.log(`[start] 端口 ${PORT} 被占用，清理旧 dev 进程...`);
+    slog(`端口 ${PORT} 被占用，清理旧 dev 进程...`);
     freePort(PORT);
     const ok = await waitFree(PORT, 15000);
     if (!ok) console.warn(`[start] 端口 ${PORT} 仍未释放，继续尝试启动（可能 EADDRINUSE）`);
@@ -115,7 +120,7 @@ if (process.platform !== 'win32') {
 //   审核逻辑，线上 JS 仍是旧文件名、无新代码）。
 //   代价：每次发布多约 20-30 秒构建时间，但能确保线上前端与源码一致。
 if (process.env.SKIP_WEB_BUILD !== 'true') {
-  console.log('[start] 构建前端产物（tsc + vite build）...');
+  slog('构建前端产物（tsc + vite build）...');
   // 不经过 npm 包装层，直接执行本地 node_modules 里的可执行文件 ——
   // 避免 "npm run" 在某些环境下解析奇怪（历史上遇到过 npm 命令拼接/路径问题）。
   // fatal=true：构建失败必须暴露，否则会静默上线旧版前端。
@@ -136,7 +141,7 @@ if (process.env.SKIP_WEB_BUILD !== 'true') {
   runStep('类型检查', `"${tsc}" --noEmit`, false);
   runStep('前端构建', `"${vite}" build`, true);
 } else {
-  console.log('[start] SKIP_WEB_BUILD=true，跳过前端构建');
+  slog('SKIP_WEB_BUILD=true，跳过前端构建');
 }
 
 // ---- 构建后自检：打印 dist 实际内容，便于确认线上用的是哪一版 ----
@@ -145,7 +150,7 @@ try {
   const html = readFileSync(path.join(distDir, 'index.html'), 'utf-8');
   const assets = readdirSync(path.join(distDir, 'assets')).filter((f) => f.startsWith('index-'));
   const entry = (html.match(/assets\/index-[A-Za-z0-9_-]+\.js/) || ['(未找到)'])[0];
-  console.log(`[start] dist 自检：入口 ${entry}；assets=[${assets.join(', ')}]`);
+  slog(`dist 自检：入口 ${entry}；assets=[${assets.join(', ')}]`);
 } catch (e) {
   console.warn('[start] dist 自检失败：', e?.message || e);
 }

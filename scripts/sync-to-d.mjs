@@ -61,7 +61,21 @@ function main() {
   const files = listFiles(SRC);
   let copied = 0, deleted = 0, unchanged = 0;
 
-  // 1) 复制（按 mtime+size 跳过未改动的）
+  // 0) git 先对齐（必须在复制之前——否则 reset --hard 会把刚复制过去的
+  //    「源里未提交的改动」还原成 HEAD 版本，等于同步白做。2026-12-30 踩坑）
+  let gitMsg = '';
+  if (!dry) {
+    try {
+      const srcHead = execFileSync('git', ['-C', SRC, 'rev-parse', 'HEAD'], { encoding: 'utf-8' }).trim();
+      try { execFileSync('git', ['-C', DST, 'fetch', 'origin'], { stdio: 'pipe', timeout: 60000 }); } catch { /* 网络不可用也无妨 */ }
+      execFileSync('git', ['-C', DST, 'reset', '--hard', srcHead], { stdio: 'pipe', timeout: 60000 });
+      gitMsg = `git: D 盘 HEAD 已对齐到源 ${srcHead.slice(0, 7)}（未提交改动随下一步文件复制一起过去）`;
+    } catch (e) {
+      gitMsg = `git 未同步（不影响文件）；${String(e.message).split('\n')[0]}`;
+    }
+  }
+
+  // 1) 复制（按 mtime+size 跳过未改动的）—— reset 之后再做，未提交改动也会被带过去
   for (const rel of files) {
     const s = path.join(SRC, rel);
     const d = path.join(DST, rel);
@@ -91,22 +105,6 @@ function main() {
     if (dry) { console.log(`[sync] ✕ ${rel}`); deleted++; continue; }
     try { fs.unlinkSync(path.join(DST, rel)); deleted++; }
     catch (e) { console.error(`[sync] 删除失败 ${rel}: ${e.message}`); }
-  }
-
-  // 3) git 同步（让 D 盘 .git 的 HEAD 也跟上）
-  //    文件刚被上面的复制覆盖成与源一致，所以 reset --hard 到源 HEAD 是安全的。
-  //    （D 盘是「发布副本」，不在这里开发；改动都在源目录做）
-  let gitMsg = '';
-  if (!dry) {
-    try {
-      const srcHead = execFileSync('git', ['-C', SRC, 'rev-parse', 'HEAD'], { encoding: 'utf-8' }).trim();
-      // D 盘的 .git 可能是旧副本 → 先 fetch（把源的新提交取过来），再 reset
-      try { execFileSync('git', ['-C', DST, 'fetch', 'origin'], { stdio: 'pipe', timeout: 60000 }); } catch { /* 网络不可用也无妨，下面 reset 会报错 */ }
-      execFileSync('git', ['-C', DST, 'reset', '--hard', srcHead], { stdio: 'pipe', timeout: 60000 });
-      gitMsg = `git: D 盘 HEAD 已对齐到源 ${srcHead.slice(0, 7)}`;
-    } catch (e) {
-      gitMsg = `git 未同步（不影响文件）；${String(e.message).split('\n')[0]}`;
-    }
   }
 
   console.log(`[sync] ${dry ? '(dry-run) ' : ''}源 ${SRC}`);

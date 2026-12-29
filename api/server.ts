@@ -15,6 +15,8 @@ initSecrets();
 /**
  * start server with port
  */
+/** 进程启动时刻（用于启动耗时日志，排查发布 60s 超时） */
+const processStartMs = Date.now();
 const PORT = Number(process.env.PORT) || 3001;
 
 // 发布沙箱要求：监听 PORT 环境变量并绑定 0.0.0.0（否则反代访问不到）
@@ -97,8 +99,16 @@ void (async () => {
     console.log('[release-check] 数据源=本地 data/（未配置云库；需要跨机器共享时见 docs/云数据库说明.md）');
   }
 
+  // 2026-12-30：加时间戳日志 —— 发布超时 60s 时能看清是否走到 listen、报了啥错
+  console.log(`[boot] 即将 listen ${PORT} (host ${HOST}, 进程已运行 ${((Date.now() - processStartMs) / 1000).toFixed(1)}s)`);
   const server = app.listen(PORT, HOST, () => {
-    console.log(`Server ready on port ${PORT} (host ${HOST})`);
+    console.log(`Server ready on port ${PORT} (host ${HOST}, 启动总耗时 ${((Date.now() - processStartMs) / 1000).toFixed(1)}s)`);
+  });
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    console.error(`[boot] listen 失败：${err.code || ''} ${err.message}`);
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[boot] 端口 ${PORT} 被占用 → 可能是旧进程残留（start.mjs 的清理未生效）`);
+    }
   });
 
   process.on('SIGTERM', () => {
