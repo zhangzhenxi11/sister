@@ -38,6 +38,8 @@ function sanitizeUser(user: User) {
     lastLoginAt: user.lastLoginAt,
     preferences: user.preferences || null,
     status: user.status || 'active',
+    /** 角色（2026-12-30）：owner = 本尊超管（绝对权限）；前端据此显示超管入口 */
+    role: user.role || 'user',
     // llmConfig 只回掩码：Key 永不回传客户端（服务端直接使用）
     llmConfig: user.llmConfig
       ? {

@@ -22,6 +22,7 @@ import {
   getUsers,
   setUserDisabled,
   setUserMembership,
+  setUserRole,
   setUserApproval,
   listPendingUsers,
   isMembershipActive,
@@ -102,6 +103,8 @@ function summarize(user: User, usage: AgentUsage) {
       /** 会员不限次 */
       unlimited: isMembershipActive(user),
     },
+    /** 角色（2026-12-30）：owner=本尊超管（绝对权限） */
+    role: user.role || 'user',
   };
 }
 
@@ -265,6 +268,28 @@ router.post('/users/:id/membership', (req: Request, res: Response): void => {
     `[admin] 设置会员 ${user.nickname}（${maskAccount(user.phone)}）→ ${rawLevel}` +
     (expiresAt ? `，到期 ${expiresAt.slice(0, 10)}` : ''),
   );
+  res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/**
+ * POST /api/admin/users/:id/role —— 设置/取消「超管用户」（owner，2026-12-30）。
+ *
+ * 用途：给「本尊」账号授予绝对权限（用户端即可管所有人的人格：上架/下架/推送/拉取/删除）。
+ * body: { role: 'owner' | 'user' }
+ * 判据以 users.json 为准，改完立即生效（无需重新登录）。
+ */
+router.post('/users/:id/role', (req: Request, res: Response): void => {
+  const role = String(req.body?.role || '').trim();
+  if (role !== 'owner' && role !== 'user') {
+    res.status(400).json({ success: false, error: "role 必须是 'owner' 或 'user'" });
+    return;
+  }
+  const user = setUserRole(req.params.id, role);
+  if (!user) {
+    res.status(404).json({ success: false, error: '用户不存在' });
+    return;
+  }
+  console.log(`[admin] 设置超管角色 ${user.nickname}（${maskAccount(user.phone)}）→ ${role}`);
   res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
 });
 

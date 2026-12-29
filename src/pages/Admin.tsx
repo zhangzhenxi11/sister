@@ -47,6 +47,8 @@ interface AdminUser {
   /** 审核状态（口令申请制） */
   approvalStatus?: 'pending' | 'approved' | 'rejected';
   appliedAt?: string | null;
+  /** 角色（2026-12-30）：owner = 本尊超管（绝对权限） */
+  role?: 'owner' | 'user';
 }
 
 interface Overview {
@@ -305,6 +307,31 @@ export default function Admin() {
       const j = await res.json();
       if (j.success) {
         setActionMsg(`已解禁「${u.nickname}」`);
+        void load();
+      } else {
+        setError(j.error || '操作失败');
+      }
+    } catch {
+      setError('操作失败，请检查网络');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** 设置/取消超管角色（owner = 绝对权限，2026-12-30） */
+  const handleSetRole = async (u: AdminUser, role: 'owner' | 'user') => {
+    if (role === 'user' && !window.confirm(`取消「${u.nickname}」的超管权限？`)) return;
+    setBusy(true);
+    setActionMsg('');
+    setError('');
+    try {
+      const res = await adminFetch(`/users/${u.id}/role`, {
+        method: 'POST',
+        body: JSON.stringify({ role }),
+      });
+      const j = await res.json();
+      if (j.success) {
+        setActionMsg(role === 'owner' ? `已设「${u.nickname}」为超管（绝对权限）` : `已取消「${u.nickname}」的超管`);
         void load();
       } else {
         setError(j.error || '操作失败');
@@ -926,6 +953,11 @@ export default function Admin() {
 
                 {/* 会员状态 */}
                 <div className="flex items-center gap-1.5 mt-1.5">
+                  {u.role === 'owner' && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-fuchsia-100 text-fuchsia-700">
+                      超管 · 绝对权限
+                    </span>
+                  )}
                   {u.membershipActive ? (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
                       u.membership === 'super' ? 'bg-amber-100 text-amber-700' : 'bg-indigo-100 text-indigo-600'
@@ -954,6 +986,26 @@ export default function Admin() {
                 >
                   <Crown className="w-3.5 h-3.5" /> 会员
                 </button>
+                {/* 超管开关（2026-12-30）：本尊=绝对权限（用户端可管所有人的人格） */}
+                {u.role === 'owner' ? (
+                  <button
+                    onClick={() => void handleSetRole(u, 'user')}
+                    disabled={busy}
+                    title="取消超管（恢复普通用户）"
+                    className="px-3 py-1.5 rounded-lg bg-fuchsia-50 text-fuchsia-700 text-xs font-medium flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" /> 取消超管
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => void handleSetRole(u, 'owner')}
+                    disabled={busy}
+                    title="设为超管（绝对权限：可管所有人的人格）"
+                    className="px-3 py-1.5 rounded-lg bg-gray-50 text-gray-500 text-xs font-medium flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" /> 设为超管
+                  </button>
+                )}
                 {u.status === 'disabled' ? (
                   <button
                     onClick={() => void handleEnable(u)}

@@ -455,6 +455,13 @@ export interface User {
   appliedAt?: Date;
   /** 审核时间 */
   reviewedAt?: Date;
+  /**
+   * 角色（2026-12-30 加）：owner = 「本尊」超管用户，拥有绝对权限。
+   *   - 本尊在用户端操作时，可越权管理任意用户的人格（上架/下架/推送/拉取/删除）
+   *   - 与 admin token（后台口令）是两套：owner 是「用户账号里的超管」
+   * 不设 / 'user' = 普通用户
+   */
+  role?: 'owner' | 'user';
 }
 
 /**
@@ -663,6 +670,20 @@ export function setUserMembership(
     // super 永久 / free 无期限：都清掉到期时间
     delete user.membershipExpiresAt;
   }
+  saveUsers();
+  return user;
+}
+
+/**
+ * 设置/取消用户的超管角色（2026-12-30）。
+ *
+ * owner = 本尊（绝对权限：可管所有人的人格——上架/下架/推送/拉取/删除）。
+ * 判据以 users.json 的 role 字段为准（每次请求查表，改完立即生效，无需重新登录）。
+ */
+export function setUserRole(id: string, role: 'owner' | 'user'): User | undefined {
+  const user = findUserById(id);
+  if (!user) return undefined;
+  user.role = role;
   saveUsers();
   return user;
 }

@@ -9,6 +9,7 @@ import type { Persona } from '../data/store.js';
 import { getMaterials, getPersonas, addPersona, savePersonas, loadMaterials, loadPersonas, getPersonaById, deletePersona } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
 import { pushPersonaToShared } from '../services/personaShare.js';
+import { isOwnerUid } from '../services/ownerRole.js';
 import { trialGuard, planningGuard } from '../services/usage.js';
 import { distillPersonaMaterials } from '../services/personaDistill.js';
 
@@ -27,10 +28,12 @@ function currentUid(req: Request): string {
 
 /** 归属判断：自己的，或历史遗留的全局共享（无 userId） */
 function isOwnorShared(persona: Persona, uid: string): boolean {
+  // 本尊（owner）拥有绝对权限：可见/可操作所有人的人格（2026-12-30）
+  if (isOwnerUid(uid)) return true;
   return persona.userId === uid || !persona.userId;
 }
 
-/** 按用户过滤后的人格列表 */
+/** 按用户过滤后的人格列表（本尊=全部） */
 function personasFor(uid: string): Persona[] {
   return getPersonas().filter(p => isOwnorShared(p, uid));
 }
@@ -328,7 +331,7 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
    */
   let nextGraph = personas[index].knowledgeGraph;
   if (knowledgeGraph !== undefined) {
-    if (personas[index].userId !== uid) {
+    if (personas[index].userId !== uid && !isOwnerUid(uid)) {
       res.status(403).json({ success: false, error: '只能更新自己的人格知识树' });
       return;
     }
@@ -382,7 +385,8 @@ router.delete('/persona/:id', (req: Request, res: Response): void => {
     return;
   }
   // 只能删自己的；别人的人格 / 历史共享人格（无 userId）不可删
-  if (target.userId !== uid) {
+  // 例外：本尊（owner）拥有绝对权限，可删任意人格（含别人的私有）
+  if (target.userId !== uid && !isOwnerUid(uid)) {
     res.status(404).json({ success: false, error: '人格不存在' });
     return;
   }
@@ -414,7 +418,8 @@ router.post('/persona/:id/publish', (req: Request, res: Response): void => {
     return;
   }
   // 只能推自己的私有（或自己已共享的那份）；别人的私有 / 历史共享不可越权推
-  if (persona.userId !== uid) {
+  // 例外：本尊（owner，2026-12-30）拥有绝对权限，可推任意人格
+  if (persona.userId !== uid && !isOwnerUid(uid)) {
     res.status(403).json({ success: false, error: '只能推送自己的人格' });
     return;
   }
@@ -452,7 +457,8 @@ router.delete('/persona/:id/unpublish', (req: Request, res: Response): void => {
     res.status(400).json({ success: false, error: '该人格不是共享人格，无需撤回' });
     return;
   }
-  if (target.sourceUserId !== uid) {
+  // 本尊（owner）可撤回任意共享人格；普通用户只能撤自己推送的那份
+  if (target.sourceUserId !== uid && !isOwnerUid(uid)) {
     res.status(403).json({ success: false, error: '只能撤回自己推送的共享人格' });
     return;
   }

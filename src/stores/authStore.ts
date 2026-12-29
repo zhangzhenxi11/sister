@@ -24,6 +24,8 @@ export interface AuthUser {
   lastLoginAt: string;
   preferences: UserPreferences | null;
   llmConfig: LlmConfigMasked | null;
+  /** 角色（2026-12-30）：owner = 本尊超管（绝对权限） */
+  role?: 'owner' | 'user';
 }
 
 interface AuthState {

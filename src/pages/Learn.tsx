@@ -234,6 +234,11 @@ export default function Learn() {
   useEffect(() => {
     fetchMaterials();
     fetchGroups();
+    // 人格列表必须在这里拉（2026-12-30 修）：
+    // 之前 Learn 页只在「推送共享」成功后才调 loadPersonas，
+    // 首次进入页面时 zustand 的 personas 是空数组 → 「已创建的人格」区永远为空
+    // （Chat / ReviewPanel 都有各自的 useEffect 拉，唯独 Learn 漏了）
+    void loadPersonas();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
