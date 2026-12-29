@@ -355,25 +355,25 @@ Neon / Supabase 更慢 → **大陆部署必须用国内云库**。
 
 ---
 
-### ★线上发布环境（2026-12-29 查明 · 域名分叉，勿踩）
+### ★线上发布环境（2026-12-29 18:57 已收敛 · 域名分叉解决）
 
-| 环境 | URL / appId | 代码版本 | 数据 |
-|---|---|---|---|
-| **guanlan-app** | `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`<br>`wbapp_rg6JAIT4WgjlNWU0EbbTTX` | **旧代码**（无 `/api/chat/thoughts`，404） | ✅ **群友 + 本尊真实数据**（4 用户 / 3 把 key / 魅聊顾问 212 节点）|
-| **guanlan-57818** | `guanlan-57818.app.workbuddy.host/?sharecode=V7TS5NH3RQ`<br>`wbapp_idXhjHJwiwLk0tCbzfEpOd` | ✅ **新代码** | ❌ 空环境 |
+| 环境 | URL / appId | 状态 |
+|---|---|---|
+| **guanlan-app** | `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`<br>`wbapp_rg6JAIT4WgjlNWU0EbbTTX` | ✅ **新代码 + 632 人格已回写**；群友 4 账号存活 |
+| **guanlan-57818** | `guanlan-57818.app.workbuddy.host/?sharecode=V7TS5NH3RQ`<br>`wbapp_idXhjHJwiwLk0tCbzfEpOd` | 空环境备用（E 盘机器的发布落点） |
 
-- ⚠️ **★发布绑定勘误（2026-12-29 18:41）**：`workbuddy_sites_deploy` 按 `directory`
-  解析 app，**目录绑定是按机器路径各归各的**——
-  - 家里 `E:\MyCodeprj\sister` → `idXh`（→57818 空环境）——**回家发布到不了 guanlan-app！**
-  - 公司 `D:\MyCode\sisterPrj` → `rg6J`（→**guanlan-app，群友数据所在**），
-    与 rg6J genie 的 localDir 精确一致；本机两个 genie 文件随 git 同步但绑定只看目录匹配
-  - 显式传 `appId` 会被忽略；**要更新 guanlan-app 必须从公司 D 盘机器发起部署**（未实测，回家前先在本机试）
-- **发布前必做**：`npm run deploy:stash` 移走 `data/`（否则同步上传，覆盖线上群友数据）
-  → 发布 → `npm run deploy:restore`
+- **目录绑定（按发起机器路径各归各）**：公司 `D:\MyCode\sisterPrj` → guanlan-app；
+  家里 `E:\MyCodeprj\sister` → 57818。**更新 guanlan-app 必须从公司 D 盘发起**
+- **★沙箱是覆盖式同步**：本地已删除的文件会**残留在沙箱**（删文件不生效）——
+  改动以"覆盖"生效；残留文件可能引用已删类型，故 start.mjs 类型检查已改非致命（`30e37fe`）
+- **成功发布配方（勿改回）**：stash → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）
+  → restore；⚠️ 勿用 `npm run build && npm start`（双份构建超时 + 残留文件误伤 tsc）
+- **发布前必做**：`npm run deploy:stash` 移走 `data/` → 发布 → `npm run deploy:restore`
 - 线上本尊账号：`POST /api/auth/passcode-login {passcode, nickname:"本尊"}` → 自定义头 **`x-auth-token`**
-  （**不是** `Authorization`，会被网关覆盖）
-- 线上本尊人格：`9d927d21-dbbc-486b-bd34-59f90a282de7`（魅聊顾问，212 节点，2 份 PDF 蒸馏）
-- 合并版知识树：根目录 `meiliao_persona_merged.json`（632 节点 = 212 + 九术 420，3 root，0 重复 id）
+  （**不是** `Authorization`，会被网关覆盖）；admin 登录响应的 token 在**顶层 `token` 字段**
+- 线上本尊人格：`9d927d21-dbbc-486b-bd34-59f90a282de7`（魅聊顾问，**已 632 节点**，3 root，
+  私有）；群友若要共用需 admin import 共享版（待用户拍板）
+- 合并版知识树：根目录 `meiliao_persona_merged.json`（632 节点，0 重复 id）
 
 ---
 
