@@ -204,12 +204,16 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
 ### 情感顾问 · 单轮对话注入顺序（合并后）
 
 - **思路（选择器）**：`Chat.tsx` 一个选择器（`BUILTIN_THOUGHTS` + 学习资料人格）
-  - **2026-12-29 晚收敛：只剩 `jiushu` 默认 + 人格两类**——4 个风格预设
-    （温柔/理性/幽默/直给）已下架（手写 prompt 零数据支撑、与人格混淆，用户定稿）；
-    `resolveThought` 仍认旧 id 兼容，`listThoughts` 不再展示；前端 `HIDDEN_STYLE_PRESETS`
-    精确回落旧 localStorage
+  - **2026-12-29 晚收敛：只剩 `jiushu` 默认 + 人格两类**——4 个风格预设已
+    **前后端彻底删除**（手写 prompt 零数据支撑、与人格混淆，用户定稿）；
+    旧 id 请求一律回落默认；前端 `HIDDEN_STYLE_PRESETS` 兜 localStorage 残留
   - **边界口径**：默认九术 = 基础引擎（规则 + 九术知识库，无预设腔调）；
     人格 = 蒸馏数据（知识树 + 规则）——勿再造"有腔调无数据"的中间态选项
+  - **`aiStyle` 死配置已删**（Settings「AI 性格」）：全链路无 prompt 消费，
+    字段已从 UserPreferences/前后端 store 删除；旧 JSON 残留读取时忽略
+  - **偏好设置页已删**（2026-12-29）：并入个人中心（/settings 重定向 /profile），
+    大模型配置/恋爱状态/深色模式都在 Profile；**兴趣话题迁入 Self 页**
+    （数据仍走 preferences.interests，随账号同步）
   - 内置 `jiushu` → 无 systemPrompt、无人格注入（纯默认引擎行为）
   - 人格 → `personaContext`（知识树检索，按问题匹配，不改变说话风格）
   - 后端 `resolveThought(personaId, tutorId)` 兼容旧字段；`personaId` 可传内置 id 或 人格 id
@@ -358,8 +362,12 @@ Neon / Supabase 更慢 → **大陆部署必须用国内云库**。
 | **guanlan-app** | `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`<br>`wbapp_rg6JAIT4WgjlNWU0EbbTTX` | **旧代码**（无 `/api/chat/thoughts`，404） | ✅ **群友 + 本尊真实数据**（4 用户 / 3 把 key / 魅聊顾问 212 节点）|
 | **guanlan-57818** | `guanlan-57818.app.workbuddy.host/?sharecode=V7TS5NH3RQ`<br>`wbapp_idXhjHJwiwLk0tCbzfEpOd` | ✅ **新代码** | ❌ 空环境 |
 
-- ⚠️ **`workbuddy_sites_deploy` 按 `directory` 固定命中 `idXhjHJwiwLk0tCbzfEpOd`（→57818），
-  显式传 `appId` 会被忽略** → 无法用工具把新代码发到 guanlan-app
+- ⚠️ **★发布绑定勘误（2026-12-29 18:41）**：`workbuddy_sites_deploy` 按 `directory`
+  解析 app，**目录绑定是按机器路径各归各的**——
+  - 家里 `E:\MyCodeprj\sister` → `idXh`（→57818 空环境）——**回家发布到不了 guanlan-app！**
+  - 公司 `D:\MyCode\sisterPrj` → `rg6J`（→**guanlan-app，群友数据所在**），
+    与 rg6J genie 的 localDir 精确一致；本机两个 genie 文件随 git 同步但绑定只看目录匹配
+  - 显式传 `appId` 会被忽略；**要更新 guanlan-app 必须从公司 D 盘机器发起部署**（未实测，回家前先在本机试）
 - **发布前必做**：`npm run deploy:stash` 移走 `data/`（否则同步上传，覆盖线上群友数据）
   → 发布 → `npm run deploy:restore`
 - 线上本尊账号：`POST /api/auth/passcode-login {passcode, nickname:"本尊"}` → 自定义头 **`x-auth-token`**
