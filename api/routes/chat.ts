@@ -175,8 +175,14 @@ function buildSelfContext(profile: SelfProfile): string {
  * 一个选项 = 一种「顾问思路」，同时定下：怎么想（知识来源）+ 怎么说话（风格）。
  *
  * 两类选项：
- *   - 内置思路（id 固定，永远可选）：九术流水线 / 温柔倾听 / 理性分析 / 幽默犀利 / 直给答案
+ *   - 内置思路（id 固定）：默认（九术流水线）；
+ *     ※ 4 个风格预设 2026-12-29 晚已从列表隐藏（手写 prompt 零数据支撑，
+ *       见 listThoughts 注释），仅保留定义供 resolveThought 兼容旧 id
  *   - 学习资料人格（动态，id = personaId）：知识树提供依据 + 自己的说话风格
+ *
+ * 边界（用户定稿口径）：选择器收敛后就是两类——
+ *   默认九术 = 基础引擎（规则引擎 + 九术知识库，无预设腔调）；
+ *   人格 = 蒸馏数据（知识树 + 规则，有真实资料支撑）。
  *
  * 兼容：旧请求仍可能只传 tutorId（旧版前端/缓存）→ resolveId 优先用
  * personaId（若为内置 id）再退 tutorId，都不识别则走默认。
@@ -322,6 +328,11 @@ async function runChatSelfCheck(opts: {
  * 思路选项（前端渲染统一选择器用）。
  * 合并前叫 `/tutors`（只有 4 个导师风格）；现在返回「内置思路 + 学习资料人格」两类。
  * `/tutors` 保留为兼容别名（返回内置部分），新前端走 `/thoughts`。
+ *
+ * 2026-12-29（晚）：4 个风格预设（温柔/理性/幽默/直给）从列表**隐藏**——
+ * 手写 prompt、零数据支撑、与人格语义混淆（用户定稿"有选择人格已涵盖需求"）。
+ * 选择器收敛为：默认九术 + 人格。resolveThought 仍认这些 id（旧客户端/旧
+ * localStorage 兼容），只是不再出现在选项里。
  */
 function listThoughts(userId: string): Array<{
   id: string;
@@ -329,12 +340,14 @@ function listThoughts(userId: string): Array<{
   desc: string;
   kind: 'builtin' | 'persona';
 }> {
-  const builtins = Object.entries(BUILTIN_THOUGHTS).map(([id, v]) => ({
-    id,
-    name: v.name,
-    desc: v.desc,
-    kind: 'builtin' as const,
-  }));
+  const builtins = Object.entries(BUILTIN_THOUGHTS)
+    .filter(([id]) => id === 'jiushu')
+    .map(([id, v]) => ({
+      id,
+      name: v.name,
+      desc: v.desc,
+      kind: 'builtin' as const,
+    }));
   const personas = getPersonas()
     .filter(p => p.userId === userId || !p.userId)
     .map(p => ({

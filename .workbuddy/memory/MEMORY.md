@@ -232,6 +232,20 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
 - 待办排序（用户确认）：①回写线上 632 树 → ②checkSelfState 接入 Chat →
   ③树检索语义化（先实测 bigram 召回再定）
 
+### ★Chat 内核觉察（②已落地 · 2026-12-29，commit 680e0c4）
+
+- **机制**：Chat 文本轮在生成回复前跑 `checkSelfStateFromSelfReport`
+  （`selfState.ts`，输入=用户对导师的自述；与流水线版共用归一化，事实层只留自述条数，
+  **不伪造连发/冷淡计数**）；mode≠man 时经 `selfCheck` 注入「先照见再建议」段
+  （不贴标签、不用"小男孩"称呼使用者）。
+- **触发门槛（用量护栏非语义判断）**：自述 ≥8 字 或 历史 ≥2 条；截图轮走流水线第 8 步不经此。
+- **成长沉淀**：Chat 只在 mode=boy+关卡时落 SelfGrowthLog（防高频刷屏）；
+  流水线版任何症状命中都记。
+- **Chat 内核校验 = prompt 级约束**（自由文本无结构化 suggestions 可硬改写），
+  硬拦截 applySelfGate 仍只属流水线——勿混淆两层。
+- done 响应带 `stateCheck`（前端暂无 UI，经导师回复体现）；SSE step 2「内核觉察」。
+- 实测：连发自述 → boy / 三症状全中 / approval 关卡 / 导师先照见再建议 ✔
+
 ---
 
 ## 四、必须遵守的产品边界

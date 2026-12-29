@@ -37,13 +37,20 @@ const TAB_LIMIT = 5;
  *  - jiushu = 默认（九术流水线，无 systemPrompt）
  *  - gentle/rational/humorous/direct = 各有 systemPrompt 的说话风格
  */
+/**
+ * 内置思路（2026-12-29 收敛后仅剩默认）。
+ *
+ * 温柔倾听/理性分析/幽默犀利/直给答案 4 个风格预设已下架：
+ * 手写 prompt、零数据支撑，且与「人格」语义混淆（用户定稿）。
+ * 选择器收敛为两类：默认九术流水线 + 学习资料人格。
+ * 后端 resolveThought 仍认旧 id（兼容），但列表不再展示。
+ */
 const BUILTIN_THOUGHTS = [
   { id: 'jiushu', name: '默认（九术流水线）', desc: '按规则引擎 + 九术知识库走八步流水线' },
-  { id: 'gentle', name: '温柔倾听', desc: '先共情再建议' },
-  { id: 'rational', name: '理性分析', desc: '看清结构再行动' },
-  { id: 'humorous', name: '幽默犀利', desc: '笑着把话说透' },
-  { id: 'direct', name: '直给答案', desc: '少废话，怎么办' },
 ] as const;
+
+/** 已下架的风格预设 id：localStorage 残留时回落默认（避免后端按旧风格解析） */
+const HIDDEN_STYLE_PRESETS = ['gentle', 'rational', 'humorous', 'direct'];
 
 /** 记住上次选的「思路」（人格 or 内置思路），跨刷新/跨设备保留 */
 const THOUGHT_STORAGE_KEY = 'guanlan-chat-thought';
@@ -560,6 +567,15 @@ export default function Chat() {
   useEffect(() => {
     void loadPersonas();
   }, [loadPersonas]);
+
+  // 2026-12-29：风格预设下架后，localStorage 若残留旧 id（如 gentle）→ 回落默认。
+  // 只精确匹配已下架的 id，不依赖人格列表加载状态（避免误伤尚未加载的合法人格选择）。
+  useEffect(() => {
+    if (HIDDEN_STYLE_PRESETS.includes(thoughtId)) {
+      setThoughtId('jiushu');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thoughtId]);
 
   // P0-6：加载自我档案，用于判断是否展示建档引导
   useEffect(() => {
