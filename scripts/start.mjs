@@ -21,6 +21,10 @@ import path from 'node:path';
 import { readFileSync, readdirSync } from 'node:fs';
 
 const PORT = Number(process.env.PORT) || 3001;
+// 启动横幅（stderr）：发布失败时 detail 里能看到「到底有没有走到 start.mjs」
+console.error(
+  `[start] === 启动 ${new Date().toISOString()} | PORT=${PORT} | cwd=${process.cwd()} | node=${process.version} | SKIP_WEB_BUILD=${process.env.SKIP_WEB_BUILD || '(未设)'} ===`,
+);
 
 function freePort(port) {
   // 只杀「占着该端口的旧进程」和「旧 dev 启动器」，不要把自己的进程组连带杀掉
@@ -64,10 +68,14 @@ async function waitFree(port, ms) {
  *   宁可发布失败暴露问题，也不要"看起来成功但内容是旧的"。
  *   数据初始化类用 fatal=false（服务能起、功能降级优于宕机）。
  */
-/** 带时间戳的启动日志（2026-12-30 加）：发布超时 60s 时能看出卡在哪一步 */
+/**
+ * 带时间戳的启动日志（2026-12-30 加）：发布超时 60s 时能看出卡在哪一步。
+ * ⚠️ 必须走 **stderr**（console.error）：发布工具失败时只回传 app stderr，
+ *    console.log（stdout）在 detail 里看不到（2026-12-30 实测）。
+ */
 const T0 = Date.now();
 function ts() { return `+${((Date.now() - T0) / 1000).toFixed(1)}s`; }
-const slog = (m) => console.log(`[start ${ts()}] ${m}`);
+const slog = (m) => console.error(`[start ${ts()}] ${m}`);
 
 function runStep(label, command, fatal = false) {
   slog(`${label} ...`);

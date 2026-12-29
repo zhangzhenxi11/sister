@@ -83,6 +83,8 @@ void (async () => {
     process.env[['DATA', 'BASE', 'URL'].join('_')] ||
       process.env[['MY', 'SQL', 'HOST'].join('_')]
   );
+  // 诊断（stderr，2026-12-30 加）：区分「卡在云库引导」还是「卡在 listen」
+  console.error(`[boot] async 启动开始 cloudConfigured=${cloudConfigured} +${Date.now() - processStartMs}ms`);
   if (cloudConfigured) {
     try {
       const { bootstrapCloud } = await import('./data/cloudBootstrap.js');
@@ -99,10 +101,11 @@ void (async () => {
     console.log('[release-check] 数据源=本地 data/（未配置云库；需要跨机器共享时见 docs/云数据库说明.md）');
   }
 
-  // 2026-12-30：加时间戳日志 —— 发布超时 60s 时能看清是否走到 listen、报了啥错
-  console.log(`[boot] 即将 listen ${PORT} (host ${HOST}, 进程已运行 ${((Date.now() - processStartMs) / 1000).toFixed(1)}s)`);
+  // 2026-12-30：加时间戳日志 —— 发布超时 60s 时能看清是否走到 listen、报了啥错。
+  // 必须走 stderr（console.error）：发布工具失败时只回传 app stderr（stdout 在 detail 里看不到）
+  console.error(`[boot] 即将 listen ${PORT} (host ${HOST}, 进程已运行 ${((Date.now() - processStartMs) / 1000).toFixed(1)}s)`);
   const server = app.listen(PORT, HOST, () => {
-    console.log(`Server ready on port ${PORT} (host ${HOST}, 启动总耗时 ${((Date.now() - processStartMs) / 1000).toFixed(1)}s)`);
+    console.error(`[boot] Server ready on port ${PORT} (host ${HOST}, 启动总耗时 ${((Date.now() - processStartMs) / 1000).toFixed(1)}s)`);
   });
   server.on('error', (err: NodeJS.ErrnoException) => {
     console.error(`[boot] listen 失败：${err.code || ''} ${err.message}`);
