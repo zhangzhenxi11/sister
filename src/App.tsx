@@ -4,7 +4,6 @@ import Home from "@/pages/Home";
 import Chat from "@/pages/Chat";
 import Diary from "@/pages/Diary";
 import Learn from "@/pages/Learn";
-import Settings from "@/pages/Settings";
 import Profile from "@/pages/Profile";
 import RulesLab from "@/pages/RulesLab";
 import DevCrawl from "@/pages/DevCrawl";
@@ -47,7 +46,8 @@ export default function App() {
           <Route path="/rules" element={<RequireAuth><RulesLab /></RequireAuth>} />
           {/* 开发者专用：带 Cookie 抓网页入库（需 DEV_KEY） */}
           <Route path="/dev/crawl" element={<RequireAuth><DevCrawl /></RequireAuth>} />
-          <Route path="/settings" element={<RequireAuth><Settings /></RequireAuth>} />
+          {/* 偏好设置已并入个人中心（2026-12-29）：旧链接重定向 */}
+          <Route path="/settings" element={<RequireAuth><Navigate to="/profile" replace /></RequireAuth>} />
           <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
         </Routes>
       </div>

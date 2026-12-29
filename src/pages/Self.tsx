@@ -21,7 +21,8 @@ import {
   filterCatchphrases,
   type SelfValue, type SelfValueCategory,
 } from '@/stores/selfStore';
-import { useAuthStore, authFetch } from '@/stores/authStore';
+import { useAuthStore, authFetch, updateMe } from '@/stores/authStore';
+import { useSettingsStore } from '@/stores/settingsStore';
 import { compressImage, blobToBase64 } from '@/lib/imageCompress';
 
 /** 成长六关（对应 L4 资料的六道关卡） */
@@ -34,8 +35,19 @@ const GROWTH_THEMES: Record<string, string> = {
   definition: '定义权归还自己',
 };
 
+/** 兴趣话题选项（2026-12-29 从偏好设置迁入本页） */
+const INTEREST_OPTIONS = [
+  { value: 'dating_tips', label: '约会技巧' },
+  { value: 'communication', label: '沟通技巧' },
+  { value: 'emotion_control', label: '情绪管理' },
+  { value: 'relationship_maintenance', label: '关系维护' },
+  { value: 'self_growth', label: '自我成长' },
+];
+
 export default function Self() {
   const { token } = useAuthStore();
+  /** 兴趣话题（2026-12-29 从偏好设置迁入）：数据仍走 preferences，登录随账号同步 */
+  const { preferences } = useSettingsStore();
   const {
     profile, established, baseline, growthLogs,
     loading, saving, extracting, error,
@@ -792,6 +804,46 @@ export default function Self() {
             maxLength={100}
             className="w-full bg-gray-100 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
           />
+        </section>
+
+        {/* ==================== 三·五、兴趣话题（2026-12-29 从偏好设置迁入） ==================== */}
+        <section className="bg-white rounded-2xl shadow-lg p-4">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center">
+              <Compass className="w-5 h-5 text-indigo-600" />
+            </div>
+            <h2 className="font-semibold text-gray-800">兴趣话题</h2>
+          </div>
+          <p className="text-[11px] text-gray-400 mb-3">你关注的方向（可多选）——帮我更贴合你的需要</p>
+          <div className="flex flex-wrap gap-2">
+            {INTEREST_OPTIONS.map(option => {
+              const isSelected = preferences.interests.includes(option.value);
+              return (
+                <button
+                  key={option.value}
+                  onClick={() => {
+                    const next = isSelected
+                      ? preferences.interests.filter(i => i !== option.value)
+                      : [...preferences.interests, option.value];
+                    useSettingsStore.getState().setPreferences({ interests: next });
+                    if (token) {
+                      const s = useSettingsStore.getState();
+                      void updateMe({
+                        preferences: { ...s.preferences, theme: s.theme, interests: next },
+                      }).catch(() => {});
+                    }
+                  }}
+                  className={`py-2 px-3 rounded-xl text-sm font-medium transition-colors ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </section>
 
         {/* ==================== 四、成长轨迹 ==================== */}

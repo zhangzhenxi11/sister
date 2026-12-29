@@ -204,7 +204,13 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
 ### 情感顾问 · 单轮对话注入顺序（合并后）
 
 - **思路（选择器）**：`Chat.tsx` 一个选择器（`BUILTIN_THOUGHTS` + 学习资料人格）
-  - 内置思路 `jiushu/gentle/rational/humorous/direct` → `systemPrompt`（说话风格）
+  - **2026-12-29 晚收敛：只剩 `jiushu` 默认 + 人格两类**——4 个风格预设
+    （温柔/理性/幽默/直给）已下架（手写 prompt 零数据支撑、与人格混淆，用户定稿）；
+    `resolveThought` 仍认旧 id 兼容，`listThoughts` 不再展示；前端 `HIDDEN_STYLE_PRESETS`
+    精确回落旧 localStorage
+  - **边界口径**：默认九术 = 基础引擎（规则 + 九术知识库，无预设腔调）；
+    人格 = 蒸馏数据（知识树 + 规则）——勿再造"有腔调无数据"的中间态选项
+  - 内置 `jiushu` → 无 systemPrompt、无人格注入（纯默认引擎行为）
   - 人格 → `personaContext`（知识树检索，按问题匹配，不改变说话风格）
   - 后端 `resolveThought(personaId, tutorId)` 兼容旧字段；`personaId` 可传内置 id 或 人格 id
   - 存 localStorage `guanlan-chat-thought`（跨刷新保留）；**用户反馈"每次进来要重选很烦"**（2026-12-29）

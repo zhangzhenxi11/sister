@@ -4,7 +4,6 @@ import { persist } from 'zustand/middleware';
 interface UserPreference {
   relationshipStatus: string;
   interests: string[];
-  aiStyle: 'gentle' | 'rational' | 'humorous';
 }
 
 interface SettingsState {
@@ -34,7 +33,6 @@ export const useSettingsStore = create<SettingsState>()(
       preferences: {
         relationshipStatus: 'single',
         interests: [],
-        aiStyle: 'gentle',
       },
       theme: 'light',
 

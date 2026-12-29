@@ -5,7 +5,7 @@ import { useSettingsStore } from './settingsStore';
 export interface UserPreferences {
   relationshipStatus?: string;
   interests?: string[];
-  aiStyle?: 'gentle' | 'rational' | 'humorous';
+  /** aiStyle 已删除（2026-12-29）：死配置，全链路无消费，人格已涵盖 */
   theme?: 'light' | 'dark';
 }
 
@@ -140,7 +140,6 @@ function applyServerPreferences(prefs: UserPreferences | null): void {
   const patch: Record<string, unknown> = {};
   if (prefs.relationshipStatus) patch.relationshipStatus = prefs.relationshipStatus;
   if (prefs.interests) patch.interests = prefs.interests;
-  if (prefs.aiStyle) patch.aiStyle = prefs.aiStyle;
   if (Object.keys(patch).length > 0) s.setPreferences(patch);
   if (prefs.theme && prefs.theme !== s.theme) s.setTheme(prefs.theme);
 }

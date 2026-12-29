@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { MessageCircle, BookOpen, Heart, Settings, User, Brain, FlaskConical, Layers } from 'lucide-react';
+import { MessageCircle, BookOpen, Heart, User, Brain, FlaskConical, Layers } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuthStore, authFetch } from '@/stores/authStore';
 
@@ -141,21 +141,6 @@ export default function Home() {
           )}
 
           <Link
-            to="/settings"
-            className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
-          >
-            <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 to-indigo-700 rounded-2xl flex items-center justify-center">
-                <Settings className="w-7 h-7 text-white" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-gray-800">偏好设置</h3>
-                <p className="text-sm text-gray-500">定制AI回复风格</p>
-              </div>
-            </div>
-          </Link>
-
-          <Link
             to="/profile"
             className="block bg-white rounded-2xl p-6 shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-[1.02]"
           >
@@ -165,7 +150,7 @@ export default function Home() {
               </div>
               <div>
                 <h3 className="font-semibold text-gray-800">个人中心</h3>
-                <p className="text-sm text-gray-500">账户和API设置</p>
+                <p className="text-sm text-gray-500">账户、恋爱状态与大模型配置</p>
               </div>
             </div>
           </Link>

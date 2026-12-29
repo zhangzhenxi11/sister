@@ -385,7 +385,11 @@ export function persistConversations(): void {
 export interface UserPreferences {
   relationshipStatus?: string;
   interests?: string[];
-  aiStyle?: 'gentle' | 'rational' | 'humorous';
+  /**
+   * aiStyle 已删除（2026-12-29）：死配置——全链路无任何 prompt 注入消费，
+   * 且与「人格」职责重叠（用户定稿"有人格已涵盖需求"）。
+   * 旧 users.json 里残留的 aiStyle 字段读取时自然忽略（JSON 方案不严格校验）。
+   */
   theme?: 'light' | 'dark';
 }
 
