@@ -168,6 +168,54 @@ function buildAllChaptersReference(): string {
 }
 
 /**
+ * LLM 输出 → SelfStateCheck 归一化（流水线版 / Chat 自述版共用）。
+ *
+ * 防脏数据：mode 落在枚举内、symptoms 过滤合法值、theme 优先 LLM 结论
+ * 否则按主症状兜底映射；observation/reminder 缺省时有各自的退路。
+ */
+function normalizeSelfCheck(
+  data: {
+    mode?: string;
+    symptoms?: string[];
+    theme?: string;
+    observation?: string;
+    reminder?: string;
+  },
+  factsBriefText: string,
+): SelfStateCheck {
+  const modeRaw = (data.mode || '').trim();
+  const mode: SelfMode = modeRaw === 'boy' || modeRaw === 'transition' || modeRaw === 'man'
+    ? modeRaw
+    : 'man';
+
+  const symptoms: SelfSymptom[] = Array.isArray(data.symptoms)
+    ? data.symptoms.filter((s): s is SelfSymptom => VALID_SYMPTOMS.includes(s as SelfSymptom))
+    : [];
+
+  // theme：优先取 LLM 给出的合法关卡；否则按主症状兜底映射
+  const themeRaw = (data.theme || '').trim();
+  const theme: SelfStateCheck['theme'] =
+    themeRaw && THEME_LABEL[themeRaw]
+      ? (themeRaw as SelfStateCheck['theme'])
+      : symptoms.length > 0
+        ? (SYMPTOM_TO_THEME[symptoms[0]] as SelfStateCheck['theme'])
+        : undefined;
+
+  const observation = (data.observation || '').trim() ||
+    (mode === 'man'
+      ? '你在这段对话里保持了稳定的节奏，没有被对方的反应带跑'
+      : factsBriefText);
+
+  const reminder = (data.reminder || '').trim() ||
+    (theme ? (getChapterTheory(theme)?.keyPoints.split('\n')[0] ?? '') : '') ||
+    '继续按自己的节奏走：该推进时推进，该停时停';
+
+  const result: SelfStateCheck = { mode, symptoms, observation, reminder };
+  if (theme) result.theme = theme;
+  return result;
+}
+
+/**
  * 状态觉察（LLM 主判 · 内化核心）。
  *
  * 职责分层（与旧版确定性检测的根本区别）：
@@ -238,37 +286,7 @@ export async function checkSelfState(
     return fallbackFromFacts(facts, summary);
   }
 
-  // ---- 归一化 LLM 输出（防脏数据）----
-  const modeRaw = (data.mode || '').trim();
-  const mode: SelfMode = modeRaw === 'boy' || modeRaw === 'transition' || modeRaw === 'man'
-    ? modeRaw
-    : 'man';
-
-  const symptoms: SelfSymptom[] = Array.isArray(data.symptoms)
-    ? data.symptoms.filter((s): s is SelfSymptom => VALID_SYMPTOMS.includes(s as SelfSymptom))
-    : [];
-
-  // theme：优先取 LLM 给出的合法关卡；否则按主症状兜底映射
-  const themeRaw = (data.theme || '').trim();
-  const theme: SelfStateCheck['theme'] =
-    themeRaw && THEME_LABEL[themeRaw]
-      ? (themeRaw as SelfStateCheck['theme'])
-      : symptoms.length > 0
-        ? (SYMPTOM_TO_THEME[symptoms[0]] as SelfStateCheck['theme'])
-        : undefined;
-
-  const observation = (data.observation || '').trim() ||
-    (mode === 'man'
-      ? '你在这段对话里保持了稳定的节奏，没有被对方的反应带跑'
-      : brief);
-
-  const reminder = (data.reminder || '').trim() ||
-    (theme ? (getChapterTheory(theme)?.keyPoints.split('\n')[0] ?? '') : '') ||
-    '继续按自己的节奏走：该推进时推进，该停时停';
-
-  const result: SelfStateCheck = { mode, symptoms, observation, reminder };
-  if (theme) result.theme = theme;
-  return result;
+  return normalizeSelfCheck(data, brief);
 }
 
 /**
@@ -308,6 +326,92 @@ function fallbackFromFacts(facts: ObjectiveFacts, summary: SignalSummary): SelfS
     reminder: reminderForSymptom(primary),
     theme: SYMPTOM_TO_THEME[primary] as SelfStateCheck['theme'],
   };
+}
+
+/* ==================== Chat 链路 · 自述版状态觉察 ==================== */
+
+/**
+ * 状态觉察 · Chat 自述版（2026-12-29 · 第 8 步延伸到 Chat 链路）。
+ *
+ * 背景：主命题「脱离 L4 谈 L1/L2 = 教会小男孩更熟练地讨好」。
+ * Chat 里导师拿九术帮回复，若不先照见使用者状态，正好落进这个陷阱——
+ * 所以文本对话轮在生成回复前先过本函数（截图轮走流水线第 8 步，不经这里）。
+ *
+ * 与 checkSelfState（流水线版）的区别：
+ *   - 流水线版输入是**双方对话**（截图识别的 我方↔对方 轮次），
+ *     事实层可计数（我方连发/长度对比/对方连续冷淡）；
+ *   - Chat 版输入是**用户对导师的自述**（含对双方互动的转述），
+ *     没有对方原始消息——事实层只保留「自述条数」这一诚实计数，
+ *     **不伪造连发/冷淡计数**（否则会把"对导师多说话"误判成"对对方连发"）。
+ *
+ * 判断原则不变：LLM 参照 L4 六关；宁可放过，不可错判；只中性陈述。
+ * 降级：LLM 不可用时保守返回 man（Chat 每轮都经过这里，不可用不能阻塞对话，
+ * 也绝不无依据地给用户判偏离）。
+ */
+export async function checkSelfStateFromSelfReport(selfTexts: string[]): Promise<SelfStateCheck> {
+  const texts = selfTexts
+    .map(t => String(t || '').trim())
+    .filter(Boolean);
+
+  if (texts.length === 0) {
+    return { mode: 'man', symptoms: [], observation: '', reminder: '' };
+  }
+
+  const brief = `用户近期向导师发出 ${texts.length} 条自述`;
+  const tail = texts
+    .slice(-12)
+    .map(t => `[自述] ${t}`)
+    .join('\n');
+  const reference = buildAllChaptersReference();
+
+  const { data, mock } = await chatJSON<{
+    mode?: string;
+    symptoms?: string[];
+    theme?: string;
+    observation?: string;
+    reminder?: string;
+  }>({
+    label: 'chat/self-state',
+    system:
+      '你是「内核觉察器」。你的职责不是评判用户，而是像一面镜子，' +
+      '参照给定的 L4 内核标准，照见用户此刻在互动中的状态。只输出 JSON。\n' +
+      '判断原则：\n' +
+      '1. 只依据用户自述中可观察到的表达与节奏，不臆测、不脑补；\n' +
+      '2. 不贴负面标签，观察用中性陈述（如「你多次确认对方态度」而非「你很卑微」）；\n' +
+      '3. 若自述中没有明显偏离内核的证据，mode 应为 man（宁可放过，不可错判）；\n' +
+      '4. theme 从给定的六关中选择最贴近的一关；无明显偏离时 theme 留空。',
+    user:
+      `【材料说明】以下是用户对导师的自述（含其对与对方互动的转述），不是双方对话原文；\n` +
+      `其中转述的真实性无法核实，仅作判断参考。\n\n` +
+      `【客观事实（已计数，供你参考，不代表判断）】\n${brief}\n\n` +
+      `【用户近况自述】\n${tail}\n\n` +
+      (reference
+        ? `【我的 L4 内核参考（据此判断我是否偏离）】\n${reference}\n\n`
+        : '') +
+      `请判断用户此刻在与对方关系中的状态，输出 JSON：\n` +
+      `{\n` +
+      `  "mode": "boy | transition | man",\n` +
+      `  "symptoms": ["seeking_approval" | "fear_of_disconnect" | "over_explaining"],\n` +
+      `  "theme": "approval | disconnect | self_proof | rhythm | loss | definition | \"\"",\n` +
+      `  "observation": "中性事实观察（1-2 句，只说看到了什么）",\n` +
+      `  "reminder": "一句贴合对应关卡内核的提醒"\n` +
+      `}\n` +
+      `mode 判定：无偏离=man；轻度偏离=transition；明显偏离=boy。symptoms 可为空数组。只输出 JSON。`,
+    temperature: 0.3,
+    mock: { mode: '', symptoms: [], theme: '', observation: '', reminder: '' },
+  });
+
+  if (mock) {
+    console.warn('[self-state] Chat 自述版：LLM 不可用，保守跳过本轮判断');
+    return {
+      mode: 'man',
+      symptoms: [],
+      observation: '本轮未做内核判断',
+      reminder: '继续按自己的节奏走：该推进时推进，该停时停',
+    };
+  }
+
+  return normalizeSelfCheck(data, brief);
 }
 
 /* ==================== 硬约束改写 ==================== */

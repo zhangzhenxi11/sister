@@ -3,6 +3,7 @@ import { getMaterials } from '../data/store.js';
 import { createOpenAI } from './llmClient.js';
 import { analyzeImage } from './multimodal.js';
 import { getModel } from './analysis/llm.js';
+import type { SelfStateCheck } from './selfTypes.js';
 
 /**
  * 把检索命中格式化为带溯源的上下文片段。
@@ -153,6 +154,16 @@ export interface AgentReplyOptions {
    * （导师风格严格归导师，见本节分层规则）。
    */
   personaContext?: string;
+  /**
+   * 本轮内核觉察结果（第 8 步在 Chat 的延伸 · 2026-12-29）。
+   *
+   * 依据主命题：脱离 L4 谈 L1/L2 = 教会小男孩更熟练地讨好——
+   * 导师拿知识库帮回复前，先照见使用者此刻的状态。
+   * 仅 mode !== 'man' 时注入 system（要求：先中性照见，再给符合内核节奏的建议）。
+   * 注意：这是 prompt 级约束（对话自由文本没有结构化 suggestions 可供硬改写，
+   * 硬拦截仅存在于分析流水线的 applySelfGate）。
+   */
+  selfCheck?: SelfStateCheck;
   /** 本轮图片对应的文本描述（P3-4 多模态检索用；不传时若有 image 会尝试自动识图提取） */
   imageQuery?: string;
 }
@@ -188,9 +199,10 @@ export async function generateAgentReply(opts: AgentReplyOptions): Promise<strin
    *
    *   ① 导师（上层锚定）：思路、视角、语气、措辞 → 全部归导师，严格遵循，不与用户风格混缠。
    *   ② selfContext（使用者自我档案）：只取「价值排序 / 底线」；不提供说话风格。
-   *   ③ styleContext（使用者说话风格）：只用于「使用者本人可发出去的话术候选」，
+   *   ③ selfCheck（本轮内核觉察）：照见使用者此刻状态（只在中性事实层，不贴标签）。
+   *   ④ styleContext（使用者说话风格）：只用于「使用者本人可发出去的话术候选」，
    *      不用于决定导师的腔调。
-   *   ④ personContext：对话对象画像。
+   *   ⑤ personContext：对话对象画像。
    *
    * 导师是完整的外部参谋：它怎么想、怎么说，都属于它自己。
    */
@@ -202,6 +214,19 @@ export async function generateAgentReply(opts: AgentReplyOptions): Promise<strin
   }
   if (selfContext) {
     system += `\n\n# 关于「我」（使用者的自我档案）\n${selfContext}\n\n注意：以上是使用者本人的内核与价值排序。给建议时必须与之保持一致——若某条建议会违背其中「底线」项，则不要给出该建议。`;
+  }
+  if (opts.selfCheck && opts.selfCheck.mode !== 'man') {
+    const sc = opts.selfCheck;
+    const modeLabel = sc.mode === 'boy' ? '明显偏离内核' : '轻度偏离内核';
+    system +=
+      `\n\n# 内核觉察（本轮检出，先照见，再建议）\n` +
+      `状态：${modeLabel}\n` +
+      `事实观察：${sc.observation}\n` +
+      `提醒：${sc.reminder}\n\n` +
+      `回复要求（必须遵守）：\n` +
+      `1. 先用一两句中性陈述照见这个状态（只引用事实观察；不评判、不贴标签、不使用「小男孩」等字眼称呼使用者）；\n` +
+      `2. 随后给的建议与「可直接发送的话术候选」必须符合内核节奏——不讨好、不求确认、不自证、不逼问；不要教使用者用更熟练的方式讨好；\n` +
+      `3. 若某条建议与此刻状态冲突，先调整该建议再给出。`;
   }
   if (styleContext) {
     system += `\n\n# 「我」的说话风格（仅用于可直接发送的话术）\n${styleContext}\n\n此风格只用于生成「使用者本人要发出去的话术候选」（格式如：可以这样回）；不用于决定你（导师）回复的语气腔调。`;

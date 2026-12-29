@@ -23,7 +23,8 @@ import { analyzeScreenshots } from '../services/analysis/index.js';
 import { collectFromAnalysis, collectSelfCorpus } from '../services/self/collect.js';
 import { selfRepo } from '../services/selfRepo.js';
 import { buildStyleContext } from '../services/self/styleExtract.js';
-import { NEUTRAL_SELF_BASELINE, type SelfProfile } from '../services/selfTypes.js';
+import { NEUTRAL_SELF_BASELINE, type SelfProfile, type SelfStateCheck } from '../services/selfTypes.js';
+import { checkSelfStateFromSelfReport } from '../services/analysis/selfState.js';
 import type { AnalysisResult } from '../services/analysis/types.js';
 import { searchSimilar } from '../services/vectorStore.js';
 import { conversationRepo } from '../services/chatRepo.js';
@@ -266,6 +267,55 @@ function buildPersonaContext(
     if (tree) parts.push(`知识（按问题从树中检索）：\n${tree}`);
   }
   return parts.join('\n');
+}
+
+/**
+ * ★第 8 步延伸：内核觉察接入 Chat 文本轮（P0 · 2026-12-29）。
+ *
+ * 主命题「脱离 L4 谈 L1/L2 = 教会小男孩更熟练地讨好」——
+ * 导师拿九术/人格帮回复前，先照见使用者此刻的状态。
+ * 截图轮走流水线第 8 步（checkSelfState），不经这里。
+ *
+ * 触发门槛（用量护栏，非语义判断；症状识别全部交 LLM）：
+ *   本轮自述有实质内容（≥8 字），或对话已形成模式（≥2 条历史自述）。
+ * 成长沉淀：明显偏离（boy）且命中关卡时落一条 SelfGrowthLog——
+ * Chat 频率高，只记 boy（流水线版任何症状命中都记），防同一晚刷出十几条。
+ * 失败/降级一律静默跳过，绝不阻塞对话。
+ */
+async function runChatSelfCheck(opts: {
+  userId: string;
+  person?: Pick<Person, 'id'> | null;
+  priorSelfTexts: string[];
+  text: string;
+  onPhase?: (status: 'running' | 'done', detail?: string) => void;
+}): Promise<SelfStateCheck | undefined> {
+  const { userId, person, priorSelfTexts, text, onPhase } = opts;
+  if (!text || (text.length < 8 && priorSelfTexts.length < 2)) return undefined;
+
+  onPhase?.('running');
+  let selfCheck: SelfStateCheck | undefined;
+  try {
+    selfCheck = await checkSelfStateFromSelfReport([...priorSelfTexts.slice(-6), text]);
+  } catch (e) {
+    console.warn('内核觉察失败（不影响对话）:', errorMessage(e));
+    onPhase?.('done', '本轮跳过');
+    return undefined;
+  }
+  onPhase?.('done', selfCheck.mode !== 'man' ? '已检出偏离，导师将先照见' : undefined);
+
+  if (
+    selfCheck.mode === 'boy' &&
+    selfCheck.theme &&
+    userId && userId !== 'anonymous'
+  ) {
+    void selfRepo.addGrowthLog(userId, {
+      personId: person?.id,
+      theme: selfCheck.theme,
+      insight: selfCheck.observation,
+      adjustment: selfCheck.reminder,
+    }).catch(e => console.error('成长沉淀失败（不影响对话）:', errorMessage(e)));
+  }
+  return selfCheck;
 }
 
 /**
@@ -757,6 +807,19 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId) ? personaOnly : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
+    // ★第 8 步延伸：内核觉察（门槛与沉淀逻辑见 runChatSelfCheck 注释）
+    const priorSelfTexts = history
+      .filter(m => m.role === 'user')
+      .map(m => m.content)
+      .filter(Boolean);
+    const selfCheck = await runChatSelfCheck({
+      userId,
+      person,
+      priorSelfTexts,
+      text,
+      onPhase: (status, detail) => send('step', { step: 2, name: '内核觉察', status, detail }),
+    });
+
     const reply = await generateAgentReply({
       history,
       userMessage: text,
@@ -764,6 +827,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
       selfContext: selfContext || undefined,
       styleContext: styleContext || undefined,
       personaContext,
+      selfCheck,
       systemPrompt: thought.prompt,
       useRag: Boolean(useRag),
     });
@@ -804,6 +868,8 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
       title: updated?.title ?? conv.title,
       message: userMsg,
       reply,
+      /** 本轮内核觉察结果（第 8 步延伸；未触发/降级时为 undefined） */
+      stateCheck: selfCheck,
     });
     res.end();
   } catch (error) {
@@ -962,6 +1028,13 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
     const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId) ? personaOnly : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
+    // ★第 8 步延伸：内核觉察（门槛与沉淀逻辑见 runChatSelfCheck 注释）
+    const priorSelfTexts = history
+      .filter(m => m.role === 'user')
+      .map(m => m.content)
+      .filter(Boolean);
+    const selfCheck = await runChatSelfCheck({ userId, person, priorSelfTexts, text });
+
     // P0-4：注入「我」的内核与说话风格
     const self = await selfRepo.getOrEmpty(userId);
     const selfContext = buildSelfContext(self);
@@ -976,6 +1049,7 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
         selfContext: selfContext || undefined,
         styleContext: styleContext || undefined,
         personaContext,
+        selfCheck,
         systemPrompt: thought.prompt,
         useRag: Boolean(useRag),
       });
@@ -1013,6 +1087,8 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
         title: updated?.title ?? conv.title,
         message: userMsg,
         reply,
+        /** 本轮内核觉察结果（第 8 步延伸；未触发/降级时为 undefined） */
+        stateCheck: selfCheck,
       },
     });
   } catch (error) {
