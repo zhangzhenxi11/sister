@@ -127,7 +127,13 @@ if (process.env.SKIP_WEB_BUILD !== 'true') {
   // ⚠️ 用 `tsc --noEmit` 而不是 `tsc -b`：
   //   本项目 tsconfig 是 noEmit:true 且没有 composite，`tsc -b` 依赖 .tsbuildinfo
   //   增量缓存，在发布沙箱这种干净环境里会报错导致整个启动中断（2026-12-28 实测）。
-  runStep('类型检查', `"${tsc}" --noEmit`, true);
+  // ⚠️ 类型检查 fatal=false（2026-12-29 踩坑改定）：
+  //   发布沙箱是**覆盖式同步**——本地已删除的文件（如 Settings.tsx）会残留在沙箱，
+  //   残留文件引用已删除的类型 → tsc 全项目检查报错；但 vite 只打包被引用的文件，
+  //   残留文件不影响产物。生产启动不应被这个开发闸门卡死（服务能起优于宕机，
+  //   与本文件"数据初始化类 fatal=false"的既有约定一致）。
+  //   真正的构建门是下面的 vite build（fatal=true）。
+  runStep('类型检查', `"${tsc}" --noEmit`, false);
   runStep('前端构建', `"${vite}" build`, true);
 } else {
   console.log('[start] SKIP_WEB_BUILD=true，跳过前端构建');
