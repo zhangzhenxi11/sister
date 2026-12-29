@@ -36,10 +36,20 @@ function normPath(p) {
   return String(p || '').replace(/[\\/]+/g, '\\').replace(/\\+$/, '').toLowerCase();
 }
 
-/** 解析当前目录绑定的应用（读项目根的 .wbapp_*.genie 标记） */
+/**
+ * 解析当前目录绑定的应用（读项目根的 .wbapp_*.genie 标记）。
+ *
+ * 匹配规则（2026-12-30 放宽，用户定「机器不同、目录不同，但只要 app 名字一样就行」）：
+ *   - ① 精确匹配：genie 的 `localDir` === 当前目录（原有规则）
+ *   - ② 放宽匹配：目录下**存在** genie、且 appId 是**生产 app**（rg6J）→ 视为绑定生产。
+ *     因为 genie 随 git 同步，两台机器路径不同（公司 D:\MyCode\sisterPrj / 家里 E:\MyCodeprj\sister）
+ *     但 app 是同一个；只要它指向的是生产 app，就认。
+ *   - 非生产 app 的 genie 仍要求 localDir 精确匹配（防止旧 57818 标记在别的目录里滥认）。
+ */
 export function resolveBoundApp(root = process.cwd()) {
   const cwd = normPath(root);
-  const matches = [];
+  const exact = [];
+  const prodLoose = [];
   try {
     for (const name of fs.readdirSync(root)) {
       if (!/^\.wbapp_.+\.genie$/.test(name)) continue;
@@ -48,12 +58,17 @@ export function resolveBoundApp(root = process.cwd()) {
       const appId = pick('appId');
       const appName = pick('name');
       const localDir = pick('localDir');
-      if (appId && localDir && normPath(localDir) === cwd) {
-        matches.push({ appId, appName, localDir, genieFile: name });
-      }
+      if (!appId) continue;
+      const hit = { appId, appName, localDir, genieFile: name };
+      if (localDir && normPath(localDir) === cwd) exact.push(hit);
+      // 放宽：生产 app 的 genie 不看 localDir（机器/目录不同但 app 同一个）
+      else if (appId === PRODUCTION_APP_ID) prodLoose.push(hit);
     }
   } catch { /* ignore */ }
-  return matches;
+  // 精确匹配优先；没有精确匹配时，生产 app 的宽松匹配也算绑定
+  // 但若存在「非生产且精确匹配」的 genie（旧分叉标记），以它为准（不放过误绑非生产的情况）
+  if (exact.length) return exact;
+  return prodLoose;
 }
 
 /**
