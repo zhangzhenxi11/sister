@@ -100,6 +100,8 @@ function main() {
   if (!dry) {
     try {
       const srcHead = execFileSync('git', ['-C', SRC, 'rev-parse', 'HEAD'], { encoding: 'utf-8' }).trim();
+      // D 盘的 .git 可能是旧副本 → 先 fetch（把源的新提交取过来），再 reset
+      try { execFileSync('git', ['-C', DST, 'fetch', 'origin'], { stdio: 'pipe', timeout: 60000 }); } catch { /* 网络不可用也无妨，下面 reset 会报错 */ }
       execFileSync('git', ['-C', DST, 'reset', '--hard', srcHead], { stdio: 'pipe', timeout: 60000 });
       gitMsg = `git: D 盘 HEAD 已对齐到源 ${srcHead.slice(0, 7)}`;
     } catch (e) {
