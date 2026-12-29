@@ -14,9 +14,9 @@
 了解自己（采集）→ 模仿自己（生成）→ 成长自己（沉淀）
 ```
 
-**核心判据**：`TA` 是变量，`我` 是常量。关系会结束，"我"要带到下一段关系里。
+**核心判据**：`TA` 是变量，`我` 是常量。关系会结束，"我"要带到下一段。
 - `Person`（对方）数据**可清空/可丢弃**；`Self`（自己）数据**必须累积、跨关系保留**
-- 任何"数据挂哪"的疑问：关系结束后它还有价值吗？
+- 数据挂哪的疑问：关系结束后它还有价值吗？
 
 ### 主命题：道-术投射
 
@@ -44,18 +44,16 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 | `docs/自我模型设计.md` | 中心设计思想、Self 数据模型、采集机制、成长体系、八步流水线 |
 | `docs/自我提升规划.md` | 改造清单 P0-P3（含勾选进度） |
 | `docs/L4/README.md` | L4 内核资料索引 + 六道关卡表 + 落地边界 |
-| `docs/L4/九术资料库/` | 九术资料库（2026-12-29 新建）：xmind + 魅男笔记/底层逻辑/网聊速成班 PDF，九术人格蒸馏原料 |
+| `docs/L4/九术资料库/` | xmind + 魅男笔记/底层逻辑/网聊速成班 PDF（九术人格蒸馏原料） |
 | `CODE_WIKI.md` | 代码级架构说明（部分已过时，见 P3-6） |
 
 ### 腾讯文档（云端，编辑即保存）
-
 | 文档 | 链接 / file_id | 用途 |
 |---|---|---|
-| 观澜·需求进度表（表格） | `docs.qq.com/sheet/DRkh2Y2F1SkRyU2xN` · `FHvcauJDrSlM`（sheet `BB08J2`） | 需求总表 46 条 |
-| 观澜·功能全景与优化路线（智能文档） | `docs.qq.com/aio/DRkxzUkhFTnZpWHpp` · `FLsRHENviXzi` | 功能分区总览 / 待办 / 已知问题 / 口径 |
+| 观澜·需求进度表（表格） | `docs.qq.com/sheet/DRkh2Y2F1SkRyU2xN` · FHvcauJDrSlM（sheet BB08J2） | 需求总表 46 条 |
+| 观澜·功能全景与优化路线 | `docs.qq.com/aio/DRkxzUkhFTnZpWHpp` · FLsRHENviXzi | 功能总览/待办/已知问题/口径 |
 
-- 维护走 `tencent-docs` skill；⚠️ 云端文档不在 git
-- ⚠️ 建 smartcanvas 用 `markdown` 偶发带模板内容（「智能文档是什么」）
+- 维护走 `tencent-docs` skill；⚠️ 云端文档不在 git；建 smartcanvas 用 `markdown` 偶发带模板内容
 
 ---
 
@@ -74,11 +72,10 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 **体系层级（勿混淆）**：真九术（xmind 一级分支，第一术 女性解码 … 第九术 心性融合）= 主体；
 具体细节操作（rules.yaml 术名：冷冻/冷读/升级术/卸防/反筛选/推拉/故事植入/框架控制/稀缺展示）= 附属。
 
-- 存储：`data/knowledge.db`（better-sqlite3，WAL），仅承载九术这一层；其余走 `api/data/store.ts` JSON 方案
+- 存储：`data/knowledge.db`（better-sqlite3，WAL）仅九术层；其余走 `store.ts` JSON 方案
 - **四表**：`system_knowledge`（真术+操作细节，共享只读）/ `user_knowledge`（按 uid 隔离）/
   `tactic_alias`（操作词→所属真术）/ `l4_chapter`（L4 六关卡）
-- 第 6 步检索链：操作词 →(tactic_alias)→ 真术 →(system_knowledge)→ 完整条目 →(user_knowledge)→ 用户语料；
-  均未命中才提示"暂无"，禁止编造出处
+- 第 6 步检索链：操作词→tactic_alias→真术→system_knowledge→user_knowledge；均未命中才提示"暂无"，禁止编造出处
 - 种子源唯一编辑入口：`docs/L4/`（增删后跑 `npm run seed:knowledge`，hash 幂等）
 - ⚠️ `tactic_alias` 9 条中仅 `推拉` 精确命中 xmind，其余为语义推测；按"数据库不存逻辑"原则本该交给 AI 关联
 
@@ -95,8 +92,7 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 **数据库存「数据」（名词），不存「逻辑」（动词）。**
 - ❌ 正则、阈值、if-then 规则 = 逻辑 → 属代码或 AI 判断，不入库
 - ✅ 九术条目、L4 章节、用户语料、成长记录 = 数据 → 才进库
-- **数据库是「AI 的数据供给源」，不是「规则存放处」**
-- 遇到"要不要入库/写死"先问：**这是数据还是逻辑？**
+- 数据库是"AI 的数据供给源"，不是"规则存放处"；遇到"要不要入库/写死"先问：**这是数据还是逻辑？**
 
 ### 双库架构（SQLite）
 
@@ -105,8 +101,8 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 | **知识库** | `data/knowledge.db` | 知识数据 | system_knowledge/l4_chapter/tactic_alias/user_knowledge |
 | **业务库** | `data/business.db` | 业务数据 | users/persons/self_*/analyses/reviews/conversations/materials/personas |
 
-- 拆表：价值条目/语料/成长记录/实体主表；存 JSON：dialog/signals/decision/tactics/suggestions/messages/styleCard/portrait/preferences/llmConfig
-- 核心：跨表关联（成长记录↔分析↔关系对象）
+- 拆表：价值条目/语料/成长/实体主表；存 JSON：dialog/signals/decision/tactics/suggestions/messages/styleCard/portrait/preferences/llmConfig
+- 核心：跨表关联（成长↔分析↔关系对象）
 - `selfRepo.ts` 默认 SQLite；`SELF_STORE=json` 回退；迁移 `npm run migrate:business`
 - 迁移坑：残留"已删用户"分片（`[]`）外键失败 → 补占位用户+空数组跳过
 
@@ -244,9 +240,8 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 | **固定 IP** | 短期不需要；接微信支付时需要 |
 
 - **为什么暂不上云库**：18 个后台接口已实现且只用本地 JSON；云库只解决"数据在哪"不解决"有没有功能"
-- **三个痛点解法**：看群友数据→后台导出 CSV；双机同步→Git；发布丢数据→`deploy:go`
-- **云库代码已就绪勿删**：`mysqlStore.ts` / `cloudBootstrap.ts` / `jsonFile.ts`（唯一写盘入口）/ `server.ts`
-  启用填 `MYSQL_*` 5 变量即切（见 `docs/云数据库说明.md`）
+- 痛点解法：看群友数据→后台导出 CSV；双机同步→Git；发布丢数据→`deploy:go`
+- 云库代码已就绪勿删：`mysqlStore.ts`/`cloudBootstrap.ts`/`jsonFile.ts`/`server.ts`；填 `MYSQL_*` 5 变量即切
 
 **数据分层与同步策略**：
 
@@ -277,21 +272,28 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 
 | 环境 | URL / appId | 状态 |
 |---|---|---|
-| **guanlan-app** | `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`<br>`wbapp_rg6JAIT4WgjlNWU0EbbTTX` | ✅ 新代码 + 632 人格已回写；群友 4 账号存活；**唯一活跃应用** |
-| ~~guanlan-57818~~ | ~~`guanlan-57818.app.workbuddy.host/?sharecode=V7TS5NH3RQ`~~ | ❌ 19:25 用户已手动删除 |
+| **guanlan-app** | `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`<br>`wbapp_rg6JAIT4WgjlNWU0EbbTTX` | ✅ 新代码+632人格；群友 4 账号；**唯一活跃** |
+| ~~guanlan-57818~~ | ~~`guanlan-57818.app.workbuddy.host/?sharecode=V7TS5NH3RQ`~~ | ❌ 已删 |
 
 - **单一生产应用**：唯一活跃=guanlan-app；仓库只留生产 genie 标记（rg6J）
-- **目录绑定**：公司 `D://MyCode//sisterPrj` → guanlan-app；家里 `E://MyCodeprj//sister` → 护栏拦截（无绑定）。
-  **更新 guanlan-app 必须从 `D://MyCode//sisterPrj` 发起**（家里建该目录 = 路径统一）
-- **★发布目标护栏**（`scripts/deploy-guard.mjs`，接入全部入口；`npm run deploy:guard` 独立查）：绑定=生产才放行，非生产/无绑定拦截（`--allow-any-app` 强过）
-- **沙箱覆盖式同步**：本地已删文件会残留 → `start.mjs` 类型检查改非致命（vite 构建仍致命门）
-- **★成功发布配方（勿改回）**：`deploy:stash` → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）→ `deploy:restore`；⚠️ 勿用 `npm run build && npm start`
+- **目录绑定**：公司 `D://MyCode//sisterPrj` → guanlan-app；家里 `E://MyCodeprj//sister` → 护栏拦截。
+  **更新 guanlan-app 必须从 `D://MyCode//sisterPrj` 发起**
+- **发布护栏** `scripts/deploy-guard.mjs`（全入口）：绑定=生产才放行，非生产/无绑定拦截（`--allow-any-app` 强过）
+- 沙箱覆盖式同步：本地已删文件会残留 → `start.mjs` 类型检查改非致命（vite 构建仍致命门）
+- **成功发布配方（勿改回）**：`deploy:stash` → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）→ `deploy:restore`
 - 线上本尊：`POST /api/auth/passcode-login {passcode, nickname:"本尊"}` → 头 `x-auth-token`；admin token 在顶层 `token` 字段
 - 线上本尊人格 `9d927d21-…`（魅聊顾问 632 节点 私有）；群友共用走共享版（见「人格共享机制」）
 - 合并版知识树 `meiliao_persona_merged.json`（632 节点）；本尊本地 uid `42ecb980-…`
 - **unpublish 只能由发布它的机器客户端执行**
 
 ---
+
+### ★工作空间 / 分组是两套存储（2026-12-30 查证）
+
+- `~/.workbuddy/workbuddy.db`：`spaces.primary_folder_path` = 分组文件夹；`sessions.cwd` = 会话工作空间
+- **改分组文件夹只改 spaces，历史会话 cwd 不会跟着变** → 界面仍显示 E 盘（正常现象，不是 bug）
+- 要换工作空间：**在 D 盘目录新开会话**（新会话 cwd=D://MyCode//sisterPrj），旧会话留在 E 盘
+- `workspaces` 表只登记过 E://MyCodeprj//sister；D 盘是 robocopy 新建的
 
 ## 五、技术基线（构建与验证）
 
