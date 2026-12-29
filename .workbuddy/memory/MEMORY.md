@@ -208,7 +208,29 @@ L4 资料库：`docs/L4/`，首份为 `01-泡妞的本质.md`。
   - 人格 → `personaContext`（知识树检索，按问题匹配，不改变说话风格）
   - 后端 `resolveThought(personaId, tutorId)` 兼容旧字段；`personaId` 可传内置 id 或 人格 id
   - 存 localStorage `guanlan-chat-thought`（跨刷新保留）；**用户反馈"每次进来要重选很烦"**（2026-12-29）
-- 注入：`TUTOR_PROMPTS` → 边界声明 → `selfContext` → `styleContext`（仅话术）→ `personContext` → 人格、九术
+- 注入（现行代码序，`services/chat.ts`）：`systemPrompt`（内置思路时，含边界声明）→
+  `personaContext`（人格知识树）→ `selfContext` → `styleContext`（仅候选）→ `personContext`；
+  默认导师用 `DEFAULT_SYSTEM_PROMPT`（`TUTOR_PROMPTS` 已在合并时删除）
+
+### ★九术双形态定案 + 导师式帮回复（2026-12-29 用户确认 · 勿再反复）
+
+**按消费方定形态，不是二选一**：
+
+| 形态 | 消费端 | 检索方式 | 特点 |
+|---|---|---|---|
+| 条目（knowledge.db `jiu-1..9`） | 流水线第 6 步 `matchTactics` | 操作词→tactic_alias→真术→user_knowledge | 窄入口（仅 rules.yaml ~10 战术名）；强制 citation；可回归 |
+| 树（persona `knowledgeGraph`） | Chat 思路 `retrievePersonaContext` | 问题 bigram→branch 命中整支展开→叶子打分 | 宽入口（任意自然语言）；最多 4 分支+8 叶子；无 citation/uid 语料层 |
+
+- **导师式帮回复 = Chat 主线**（已实现）：腔调归导师 → 九术只作知识依据 →
+  底线硬约束（selfContext）→ `styleContext` 仅染「可直接发的话术候选」
+- **P0 缺口：`checkSelfState`（第 8 步内核觉察）只在 `analysis/index.ts` 调用，
+  Chat 链路未接入** → 脱离内核的九术话术 = 教小男孩更熟练讨好。
+  待办：chat 路由把对话历史送 checkSelfState，命中小男孩模式时注入提醒 + 话术候选过内核校验
+- **投影管线（待固化）**：xmind → seed → knowledge.db → 转换脚本 → persona 树九术片段。
+  632 树里的 420 九术节点目前是临时脚本一次性产物，改 xmind 不会同步 → 需固化成
+  `scripts/` 正式脚本；PDF 蒸馏的 212 节点当数据存，不参与投影
+- 待办排序（用户确认）：①回写线上 632 树 → ②checkSelfState 接入 Chat →
+  ③树检索语义化（先实测 bigram 召回再定）
 
 ---
 
@@ -306,6 +328,24 @@ Neon / Supabase 更慢 → **大陆部署必须用国内云库**。
 3. **不在即将废弃的方案上投入** —— 先问「这个工作会不会白做」
 
 **根因**：每次都先动手、后验证。**此后：先验证，再动手。**
+
+---
+
+### ★线上发布环境（2026-12-29 查明 · 域名分叉，勿踩）
+
+| 环境 | URL / appId | 代码版本 | 数据 |
+|---|---|---|---|
+| **guanlan-app** | `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`<br>`wbapp_rg6JAIT4WgjlNWU0EbbTTX` | **旧代码**（无 `/api/chat/thoughts`，404） | ✅ **群友 + 本尊真实数据**（4 用户 / 3 把 key / 魅聊顾问 212 节点）|
+| **guanlan-57818** | `guanlan-57818.app.workbuddy.host/?sharecode=V7TS5NH3RQ`<br>`wbapp_idXhjHJwiwLk0tCbzfEpOd` | ✅ **新代码** | ❌ 空环境 |
+
+- ⚠️ **`workbuddy_sites_deploy` 按 `directory` 固定命中 `idXhjHJwiwLk0tCbzfEpOd`（→57818），
+  显式传 `appId` 会被忽略** → 无法用工具把新代码发到 guanlan-app
+- **发布前必做**：`npm run deploy:stash` 移走 `data/`（否则同步上传，覆盖线上群友数据）
+  → 发布 → `npm run deploy:restore`
+- 线上本尊账号：`POST /api/auth/passcode-login {passcode, nickname:"本尊"}` → 自定义头 **`x-auth-token`**
+  （**不是** `Authorization`，会被网关覆盖）
+- 线上本尊人格：`9d927d21-dbbc-486b-bd34-59f90a282de7`（魅聊顾问，212 节点，2 份 PDF 蒸馏）
+- 合并版知识树：根目录 `meiliao_persona_merged.json`（632 节点 = 212 + 九术 420，3 root，0 重复 id）
 
 ---
 

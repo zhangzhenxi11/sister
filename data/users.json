@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "id": "42ecb980-c719-423e-aa4b-a2df21ec90c6",
+    "phone": "pc:本尊",
+    "nickname": "本尊",
+    "createdAt": "2026-12-29T08:27:04.481Z",
+    "lastLoginAt": "2026-12-29T08:27:24.332Z",
+    "approvalStatus": "approved",
+    "appliedAt": "2026-12-29T08:27:04.481Z",
+    "reviewedAt": "2026-12-29T08:27:23.907Z"
+  }
+]
