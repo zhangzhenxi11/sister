@@ -47,14 +47,14 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 | `docs/L4/九术资料库/` | 九术资料库（2026-12-29 新建）：xmind + 魅男笔记/底层逻辑/网聊速成班 PDF，九术人格蒸馏原料 |
 | `CODE_WIKI.md` | 代码级架构说明（部分已过时，见 P3-6） |
 
-### 腾讯文档（云端，不进 git，编辑即保存）
+### 腾讯文档（云端，编辑即保存）
 
 | 文档 | 链接 / file_id | 用途 |
 |---|---|---|
 | 观澜·需求进度表（表格） | `docs.qq.com/sheet/DRkh2Y2F1SkRyU2xN` · `FHvcauJDrSlM`（sheet `BB08J2`） | 需求总表 46 条 |
 | 观澜·功能全景与优化路线（智能文档） | `docs.qq.com/aio/DRkxzUkhFTnZpWHpp` · `FLsRHENviXzi` | 功能分区总览 / 待办 / 已知问题 / 口径 |
 
-- 维护走 `tencent-docs` skill；⚠️ 云端文档不在 git，"已同步更新"指云端编辑
+- 维护走 `tencent-docs` skill；⚠️ 云端文档不在 git
 - ⚠️ 建 smartcanvas 用 `markdown` 偶发带模板内容（「智能文档是什么」）
 
 ---
@@ -98,18 +98,17 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 - **数据库是「AI 的数据供给源」，不是「规则存放处」**
 - 遇到"要不要入库/写死"先问：**这是数据还是逻辑？**
 
-### 双库架构
+### 双库架构（SQLite）
 
 | 库 | 文件 | 职责 | 表 |
 |---|---|---|---|
-| **知识库** | `data/knowledge.db` | 知识数据 | `system_knowledge` / `l4_chapter` / `tactic_alias` / `user_knowledge` |
-| **业务库** | `data/business.db` | 用户业务数据 | users/persons/self_profile/self_value/self_corpus/self_growth/analyses/reviews/conversations/materials/analysis_feedback/personas |
+| **知识库** | `data/knowledge.db` | 知识数据 | system_knowledge/l4_chapter/tactic_alias/user_knowledge |
+| **业务库** | `data/business.db` | 业务数据 | users/persons/self_*/analyses/reviews/conversations/materials/personas |
 
-- **拆表**（跨表关联/按字段查）：价值条目、语料、成长记录、实体主表
-- **存 JSON**（一次性产物）：dialog/signals/decision/tactics/suggestions/messages/styleCard/portrait/preferences/llmConfig
-- **核心价值**：跨表关联（成长记录 ↔ 分析 ↔ 关系对象）
-- `selfRepo.ts` 默认 SQLite；设 `SELF_STORE=json` 回退；迁移 `npm run migrate:business`（幂等）
-- 迁移已知坑：残留"已删除用户"分片（`[]`）触发外键失败 → 补建占位用户 + `[]` 视为空跳过
+- 拆表：价值条目/语料/成长记录/实体主表；存 JSON：dialog/signals/decision/tactics/suggestions/messages/styleCard/portrait/preferences/llmConfig
+- 核心：跨表关联（成长记录↔分析↔关系对象）
+- `selfRepo.ts` 默认 SQLite；`SELF_STORE=json` 回退；迁移 `npm run migrate:business`
+- 迁移坑：残留"已删用户"分片（`[]`）外键失败 → 补占位用户+空数组跳过
 
 ### 第 8 步状态觉察（LLM 主判）
 
@@ -138,11 +137,10 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 
 ### 九术 = 导师人格之一（2026-12-29 定）
 
-**九术不是流程/机制，是一个导师人格**——与温柔倾听等同一等级，只是①知识体系是用户熟悉的 ②设为默认。
+**九术不是流程，是一个导师人格**——与温柔倾听等同一等级，只是①知识体系是用户熟悉的 ②设为默认。
 - 「九术」= 知识内容（9 层招式，`docs/L4/九术资料库/九术操作版.xmind` 一级分支）
 - 「八步流水线」= 分析引擎固定骨架，与选哪个导师人格无关；❌ 旧说法「九术 vs 八步」是错误对比，已废弃
-- 九术条目（`jiu-1..9`）由 `scripts/seed-knowledge.mjs` 从 xmind 导入 `system_knowledge`；
-  九术人格 632 节点已并入「魅聊顾问」（见下）
+- 九术条目（`jiu-1..9`）由 `scripts/seed-knowledge.mjs` 从 xmind 导入 `system_knowledge`；632 节点已并入「魅聊顾问」
 
 ### ★九术双形态定案 + 导师式帮回复（2026-12-29 定）
 
@@ -155,20 +153,18 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 
 - **导师式帮回复 = Chat 主线**：腔调归导师 → 九术只作知识依据 → 底线硬约束（selfContext）→
   `styleContext` 仅染「可直接发的话术候选」
-- **投影管线（待固化）**：xmind → seed → knowledge.db → 转换脚本 → persona 树九术片段。
-  632 树里 420 九术节点目前是临时脚本一次性产物，改 xmind 不会同步 → 需固化成 `scripts/` 正式脚本
+- 投影管线（待固化）：xmind → seed → knowledge.db → 转换脚本 → persona 树；632 树里 420 九术节点是临时脚本产物
 - 待办：①回写线上 632 树（✅ 已做）→ ②checkSelfState 接入 Chat（✅ 已做）→ ③树检索语义化（先实测 bigram 召回）
 
 ### ★Chat 内核觉察（2026-12-29 落地，commit 680e0c4）
 
-- **机制**：Chat 文本轮生成回复前跑 `checkSelfStateFromSelfReport`（`selfState.ts`，输入=用户对导师的自述；
-  事实层只留自述条数，**不伪造连发/冷淡计数**）；mode≠man 时注入「先照见再建议」段（不贴标签、不用"小男孩"称呼）
+- **机制**：Chat 文本轮前跑 `checkSelfStateFromSelfReport`（输入=用户对导师的自述；事实层只留自述条数，**不伪造连发/冷淡计数**）；mode≠man 注入「先照见再建议」段（不贴标签、不用"小男孩"称呼）
 - **触发门槛（用量护栏非语义判断）**：自述 ≥8 字 或 历史 ≥2 条；截图轮走流水线第 8 步
 - **成长沉淀**：Chat 只在 mode=boy+关卡时落 SelfGrowthLog（防刷屏）；流水线版任何症状都记
 - **Chat 内核校验 = prompt 级约束**（自由文本无结构化 suggestions 可硬改写），硬拦截 applySelfGate 只属流水线
 - done 响应带 `stateCheck`（前端暂无 UI）；SSE step 2「内核觉察」
 
-### ★人格共享机制（2026-12-29 晚落地）
+### ★人格共享机制（2026-12-29）
 
 **用户定稿**：① 用户共享 = **公开到所有人可见** ② **不需要审核** ③ 推送按钮放「多模态学习 → 已创建的人格」卡片
 ④ **后台拥有绝对权限**：上架/下架**所有用户**的人格 + 推送 + 拉取，按钮在后台「人格管理」
@@ -190,6 +186,15 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 - **测试**：`api/tests/personaShare.test.ts`（3 个纯函数单测）；端到端实测通过（见今日日志）
 - ⚠️ **教训**：涉及 store 写盘的函数单测只测纯函数（曾因测试走 store 把 `shared-*` 写进真实
   `data/personas.json` → 从 `data/backups/personas.YYYY-MM-DD.json` 快照恢复）
+
+### ★本尊 = owner 绝对权限（2026-12-30 落地）
+
+- `User.role='owner'`（users.json）；`ownerRole.ts` 的 `isOwnerUid` 实时查表 + `OWNER_UID` 兜底
+- 用户端即拥有绝对权限（不必登后台）：`isOwnorShared` 对 owner 全放行（见/管所有人的人格）
+- 后台 `POST /api/admin/users/:id/role` + Admin 用户卡片「设为超管/取消超管」+ 徽章
+- 两套鉴权不混：admin=后台口令进 /admin；owner=用户 token 里的超管
+- ⚠️ 线上旧代码：发布后调 `/admin/users/<本尊uid>/role` 才生效
+- ⚠️ **Learn 页不加载人格已修**：`Learn.tsx` useEffect 补 `loadPersonas()`（此前「已创建的人格」区永远空白）
 
 ### 情感顾问 · 单轮对话注入顺序
 
@@ -254,9 +259,9 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 | 知识库（九术/L4） | `knowledge.db` | ❌ | 由 `docs/L4` 重建 |
 | 上传文件 | `uploads/` | ❌ | 各自独立 |
 
-- **铁律**：`*.db` 是二进制，**Git 合并必坏** → 永不进 Git
-- **⚠️ Git 同步边界**：✅ 家里↔公司【代码 + data/*.json】；❌ 线上沙箱 data（独立容器）→ 靠导出 CSV
-- **何时必须上云库**：两人同时改数据 / 单集合超 10 万行 / 接微信支付 → 当前均不成立 → 不上云
+- 铁律：`*.db` 二进制，Git 合并必坏 → 永不进 Git
+- Git 边界：✅ 家里↔公司【代码+data/*.json】；❌ 线上沙箱 data → 靠导出 CSV
+- **何时上云库**：两人同时改数据/单集合超 10 万行/接微信支付 → 当前均不成立 → 不上云
 
 ---
 
@@ -268,24 +273,23 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 
 ---
 
-### ★线上发布环境（2026-12-29 已收敛）
+### ★线上发布环境
 
 | 环境 | URL / appId | 状态 |
 |---|---|---|
 | **guanlan-app** | `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`<br>`wbapp_rg6JAIT4WgjlNWU0EbbTTX` | ✅ 新代码 + 632 人格已回写；群友 4 账号存活；**唯一活跃应用** |
 | ~~guanlan-57818~~ | ~~`guanlan-57818.app.workbuddy.host/?sharecode=V7TS5NH3RQ`~~ | ❌ 19:25 用户已手动删除 |
 
-- **单一生产应用收敛**：唯一活跃=guanlan-app；仓库只留生产 genie 标记（rg6J）；非生产标记 `b41f19f` 已铲除
-- **目录绑定**：公司 `D://MyCode//sisterPrj` → guanlan-app；家里 `E://MyCodeprj//sister` → 57818（已删→护栏拦截）。
-  **更新 guanlan-app 必须从公司 D 盘发起**
+- **单一生产应用**：唯一活跃=guanlan-app；仓库只留生产 genie 标记（rg6J）
+- **目录绑定**：公司 `D://MyCode//sisterPrj` → guanlan-app；家里 `E://MyCodeprj//sister` → 护栏拦截（无绑定）。
+  **更新 guanlan-app 必须从 `D://MyCode//sisterPrj` 发起**（家里建该目录 = 路径统一）
 - **★发布目标护栏**（`scripts/deploy-guard.mjs`，接入全部入口；`npm run deploy:guard` 独立查）：绑定=生产才放行，非生产/无绑定拦截（`--allow-any-app` 强过）
-- **★沙箱覆盖式同步**：本地已删文件会残留沙箱 → `start.mjs` 类型检查改非致命（vite 构建仍致命门）
-- **★成功发布配方（勿改回）**：`deploy:stash` → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）
-  → `deploy:restore`；⚠️ 勿用 `npm run build && npm start`（双份构建超时 + 残留文件误伤 tsc）
+- **沙箱覆盖式同步**：本地已删文件会残留 → `start.mjs` 类型检查改非致命（vite 构建仍致命门）
+- **★成功发布配方（勿改回）**：`deploy:stash` → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）→ `deploy:restore`；⚠️ 勿用 `npm run build && npm start`
 - 线上本尊：`POST /api/auth/passcode-login {passcode, nickname:"本尊"}` → 头 `x-auth-token`；admin token 在顶层 `token` 字段
-- 线上本尊人格：`9d927d21-dbbc-486b-bd34-59f90a282de7`（魅聊顾问 632 节点 3 root 私有）；群友共用走共享版（**现已支持**，见「人格共享机制」）
-- 合并版知识树：`meiliao_persona_merged.json`（632 节点，0 重复 id）；本尊本地 uid `42ecb980-…`
-- **unpublish 只能由发布它的机器客户端执行**（发布/下线记录按机器客户端隔离）
+- 线上本尊人格 `9d927d21-…`（魅聊顾问 632 节点 私有）；群友共用走共享版（见「人格共享机制」）
+- 合并版知识树 `meiliao_persona_merged.json`（632 节点）；本尊本地 uid `42ecb980-…`
+- **unpublish 只能由发布它的机器客户端执行**
 
 ---
 
@@ -298,7 +302,7 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 | 开发启动 | `npm run dev`（client 5174 + server 3001） |
 | 前端代理 | `/api` → `http://localhost:3001` |
 
-- **数据文件（.gitignore 覆盖）**：`data/*.json` 业务数据、`uploads/*`、`.env`、`data/secrets.json`（加密 Key，已移出版本库 `4466b4d`）
+- 数据文件（.gitignore 覆盖）：`data/*.json` 业务数据、`uploads/*`、`.env`、`data/secrets.json`（已移出版本库 `4466b4d`）
 
 ---
 
@@ -306,8 +310,8 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 
 **本质**：用户注册**审核**、多用户管理、权限分级。已上线 `/admin`（审核/会员/禁用/**人格管理**/导出 CSV）
 - 决策：注册后待审核（pending）；**单超管**；前端独立
-- **三条原则**：① 后端共用 ② 前端独立 ③ 鉴权独立（后台口令 vs 用户手机号，不同 token）
-- **理由**：后台做高权限写操作，攻击面必须与用户端物理隔离
+- 三原则：① 后端共用 ② 前端独立 ③ 鉴权独立（后台口令 vs 用户手机号，不同 token）
+- 理由：后台做高权限写操作，攻击面必须与用户端物理隔离
 
 ---
 
