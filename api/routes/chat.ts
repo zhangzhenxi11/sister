@@ -745,16 +745,19 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
   try {
     const person = personId ? await personRepo.get(userId, personId) : null;
 
-    // 会话：优先指定，其次该人物最近一个
+    // 会话：优先指定；前端声明「新对话」时直接新建线程（2026-12-31），
+    // 其余情况沿用「续该人物最近一个」（兼容旧客户端无此字段的调用）。
+    const wantNewConversation = Boolean((req.body || {}).newConversation);
     let convId = conversationId as string | undefined;
     let conv = convId ? await conversationRepo.get(userId, convId) : null;
-    if (!conv && person) {
+    if (!conv && person && !wantNewConversation) {
       const recent = await conversationRepo.list(userId, person.id);
       conv = recent.length > 0 ? await conversationRepo.get(userId, recent[0].id) : null;
     }
     if (!conv) {
+      // 标题用首条消息摘要（豆包式）——多条对话在历史列表里可区分
       conv = await conversationRepo.create(userId, {
-        title: person ? `${person.name}的对话` : text.slice(0, 30) || '图片对话',
+        title: text.slice(0, 30) || '图片对话',
         personId: person?.id,
       });
     }
@@ -986,16 +989,18 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
     const userId = currentUser(req);
     const person = personId ? await personRepo.get(userId, personId) : null;
 
-    // 会话：优先复用指定会话，其次该人物最近一个
+    // 会话：优先复用指定会话；前端声明「新对话」时直接新建（2026-12-31，与流式一致）
+    const wantNewConversation = Boolean((req.body || {}).newConversation);
     let convId = conversationId as string | undefined;
     let conv = convId ? await conversationRepo.get(userId, convId) : null;
-    if (!conv && person) {
+    if (!conv && person && !wantNewConversation) {
       const recent = await conversationRepo.list(userId, person.id);
       conv = recent.length > 0 ? await conversationRepo.get(userId, recent[0].id) : null;
     }
     if (!conv) {
+      // 标题用首条消息摘要（豆包式）——多条对话在历史列表里可区分
       conv = await conversationRepo.create(userId, {
-        title: person ? `${person.name}的对话` : text.slice(0, 30) || '图片对话',
+        title: text.slice(0, 30) || '图片对话',
         personId: person?.id,
       });
     }

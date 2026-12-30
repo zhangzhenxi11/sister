@@ -333,6 +333,10 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
         body: JSON.stringify({
           personId,
           conversationId: current?.id || undefined,
+          // ★新对话声明（2026-12-31）：current 无 id（开启新对话后）时告知服务端
+          // 新建线程，不再续接该人物最近会话——否则「新开对话」永远并进旧线程，
+          // 历史列表只剩一条合并记录。旧版服务端/客户端无此字段时行为不变。
+          newConversation: !current?.id,
           message: content,
           images,
           // 统一思路：内置 id 或 人格 id 都走 personaId 字段，后端 resolveThought 识别
