@@ -346,6 +346,12 @@ export interface StoredMessage {
   createdAt?: string;
   /** 本轮回复所用的人格名（assistant 消息才有；用于历史回看时标注思路来源） */
   personaName?: string;
+  /**
+   * 本轮用户消息附带的截图（2026-12-30：切页回来历史丢图的修复）。
+   * 存 uploads 落盘后的 URL 路径（/uploads/chatimg-xxx.png），不存 base64
+   * （避免 conversations.json 膨胀）。仅 user 消息使用。
+   */
+  images?: string[];
 }
 
 export interface StoredConversation {

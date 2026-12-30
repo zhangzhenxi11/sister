@@ -52,6 +52,13 @@ const BUILTIN_THOUGHTS = [
 /** 已下架的风格预设 id：localStorage 残留时回落默认（避免后端按旧风格解析） */
 const HIDDEN_STYLE_PRESETS = ['gentle', 'rational', 'humorous', 'direct'];
 
+/**
+ * 最近浏览的会话（模块级变量，SPA 切页/回页期间存活——组件销毁不清除）。
+ * Chat 重挂载时据此恢复原对话，而不是清空视图。
+ * 2026-12-30 修复：用户切到其他页面再回来，历史对话消失。
+ */
+let lastViewedConv: { personId: string | null; convId: string } | null = null;
+
 /** 记住上次选的「思路」（人格 or 内置思路），跨刷新/跨设备保留 */
 const THOUGHT_STORAGE_KEY = 'guanlan-chat-thought';
 
@@ -414,7 +421,8 @@ function ProfileCard({ person, onEdit }: { person: Person; onEdit: () => void })
 /* ---------------- 气泡 ---------------- */
 function Bubble({ msg, person }: { msg: AgentMessage; person: Person | null }) {
   const isUser = msg.role === 'user';
-  const imgs = msg.localImages ?? [];
+  // 图片两级回退：本轮本地预览（dataUrl，立即可见）→ 服务端持久 URL（历史回看）
+  const imgs = msg.localImages ?? msg.images ?? [];
   const hasAnalysis = Boolean(msg.analysis);
 
   return (
@@ -493,7 +501,7 @@ export default function Chat() {
     persons, activePersonId, load: loadPersons, create: createPerson,
     update: updatePerson, remove: removePerson, setActive,
   } = usePersonStore();
-  const { current, sending, steps, error, loadList, startNew, send, clearError } = useAgentStore();
+  const { current, sending, steps, error, loadList, startNew, send, clearError, open } = useAgentStore();
 
   const [input, setInput] = useState('');
   /** P1-1「添加思路」：用户补充的前提（可选） */
@@ -582,13 +590,28 @@ export default function Chat() {
     if (token) void loadSelf();
   }, [token, loadSelf]);
 
-  // 切换人物 → 重新加载该人物的会话并清空当前
+  // 会话切换/新建 → 记住最近浏览（模块级），供切页回来恢复
+  useEffect(() => {
+    if (current?.id) {
+      lastViewedConv = { personId: current.personId ?? null, convId: current.id };
+    }
+  }, [current?.id, current?.personId]);
+
+  // 挂载/切换人物 → 重挂载且人物未变时恢复最近对话；否则新对话（2026-12-30 修复切页丢历史）
   useEffect(() => {
     if (activePersonId) {
-      startNew();
+      const restore = lastViewedConv && lastViewedConv.personId === activePersonId;
+      if (restore) {
+        void open(lastViewedConv.convId).then(() => {
+          // 会话已被删除等情形：open 失败 current 仍为空 → 回退新对话
+          if (!useAgentStore.getState().current) startNew();
+        });
+      } else {
+        startNew();
+      }
       void loadList(activePersonId);
     }
-  }, [activePersonId, loadList, startNew]);
+  }, [activePersonId, loadList, startNew, open]);
 
   // 拉取当前人物最近一次复盘（输入框联动的「九术指引」来源）
   const reviewResult = useReviewStore(s => s.result);

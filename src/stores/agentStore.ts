@@ -16,6 +16,8 @@ export interface AgentMessage {
   localId?: string;
   /** 仅本地展示：本轮发送的图片预览（不持久化） */
   localImages?: string[];
+  /** 服务端持久化的截图 URL（/uploads/chatimg-xxx.png）；历史回看时渲染（2026-12-30） */
+  images?: string[];
   /** 本轮分析的结构化结果（渲染成卡片） */
   analysis?: AnalysisResult;
   /** 本轮分析走过的步骤（用于回看"思考过程"） */
@@ -302,7 +304,7 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
         conversationId: string;
         personId?: string;
         title: string;
-        message: { role: 'user'; content: string; createdAt?: string };
+        message: { role: 'user'; content: string; createdAt?: string; images?: string[] };
         reply: string;
         analysis?: AnalysisResult;
         personaName?: string;

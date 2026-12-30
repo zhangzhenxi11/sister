@@ -49,6 +49,29 @@ function toDataUrl(image: string): string {
 }
 
 /**
+ * 聊天截图落盘（2026-12-30：切页回来历史丢图的修复）。
+ * dataUrl → uploads/chatimg-xxx.png → 返回可访问的 URL 路径。
+ * 消息里只存 URL（不存 base64，避免 conversations.json 膨胀）；
+ * 静态服务由 app.use('/uploads', ...) 提供。
+ * 落盘失败返回 null（不阻断对话流程，只是该图历史回看不可见）。
+ */
+function saveChatImage(dataUrl: string): string | null {
+  try {
+    const m = /^data:image\/(png|jpe?g|webp|gif);base64,(.+)$/i.exec(dataUrl);
+    if (!m) return null;
+    const raw = m[1].toLowerCase();
+    const ext = raw === 'jpeg' ? 'jpg' : raw;
+    const buf = Buffer.from(m[2], 'base64');
+    const name = `chatimg-${uuidv4()}.${ext}`;
+    fs.writeFileSync(path.join(process.cwd(), 'uploads', name), buf);
+    return `/uploads/${name}`;
+  } catch (err) {
+    console.warn('[chat] 截图落盘失败（不阻断对话）:', errorMessage(err));
+    return null;
+  }
+}
+
+/**
  * 把人物档案转成给模型看的一段背景描述。
  * 画像越完整，回复越贴合"跟谁聊"。
  */
@@ -706,10 +729,16 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     if (imageList.length > 0) {
       send('step', { step: 0, name: `已接收 ${imageList.length} 张截图`, status: 'done' });
 
+      // 截图落盘（2026-12-30）：消息存 URL，历史回看不再丢图
+      const savedImages = imageList
+        .map(saveChatImage)
+        .filter((u): u is string => Boolean(u));
+
       const userMsg: StoredMessage = {
         role: 'user',
         content: text || `[发送了 ${imageList.length} 张截图]`,
         createdAt: new Date().toISOString(),
+        images: savedImages.length > 0 ? savedImages : undefined,
       };
       await conversationRepo.append(userId, convId, userMsg);
 
@@ -929,11 +958,15 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
 
     /* ---------- 有图：走分析流水线 ---------- */
     if (imageList.length > 0) {
-      // 先把用户消息落库（只存文本，图片丢弃）
+      // 用户消息落库（2026-12-30：截图落盘存 URL，不再丢弃）
+      const savedImages = imageList
+        .map(saveChatImage)
+        .filter((u): u is string => Boolean(u));
       const userMsg: StoredMessage = {
         role: 'user',
         content: text || `[发送了 ${imageList.length} 张截图]`,
         createdAt: new Date().toISOString(),
+        images: savedImages.length > 0 ? savedImages : undefined,
       };
       await conversationRepo.append(userId, convId, userMsg);
 
