@@ -310,7 +310,11 @@ guanlan-16340（`wbapp_vVe05OEo3oJFDbHtshVkz7`）顺手删除。
   （win32→3001 / 沙箱 linux→3000）并注入子进程。
 - **发布护栏** `scripts/deploy-guard.mjs`（全入口）：绑定=生产才放行，非生产/无绑定拦截（`--allow-any-app` 强过）
 - 沙箱覆盖式同步：本地已删文件会残留 → `start.mjs` 类型检查改非致命（vite 构建仍致命门）
-- **成功发布配方（勿改回）**：`deploy:stash` → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）→ `deploy:restore`
+- **成功发布配方（勿改回）**：`deploy:stash` → deploy（**`port: 3000`** +
+  startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）→ `deploy:restore`
+- **★port 对齐是铁律（2026-12-30 三次失败换来的）**：探测端口=deploy 的 `port` 参数；
+  服务端口=start.mjs 默认值（沙箱 linux 无 PORT env = 3000）。**两边必须相等**，
+  否则 60s 超时。shell env 前缀只对紧跟的一条命令生效（前缀绑 `npm start` 才有效）。
 - 线上本尊：`POST /api/auth/passcode-login {passcode, nickname:"本尊"}` → 头 `x-auth-token`；admin token 在顶层 `token` 字段
 - 线上本尊人格 `9d927d21-…`（魅聊顾问 632 节点 私有）；群友共用走共享版（见「人格共享机制」）
 - 合并版知识树 `meiliao_persona_merged.json`（632 节点）；本尊本地 uid `42ecb980-…`
