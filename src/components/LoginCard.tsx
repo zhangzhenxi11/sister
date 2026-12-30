@@ -123,6 +123,8 @@ export default function LoginCard() {
           value={nickname}
           onChange={e => setNickname(e.target.value)}
           maxLength={20}
+          autoComplete="username"
+          name="nickname"
           className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
         />
         <div className="relative">
@@ -131,6 +133,12 @@ export default function LoginCard() {
             placeholder="群口令"
             value={passcode}
             onChange={e => setPasscode(e.target.value)}
+            autoComplete="off"
+            name="group-passcode"
+            data-1p-ignore
+            data-lpignore="true"
+            data-bwignore
+            data-form-type="other"
             className="w-full rounded-xl border border-gray-200 px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
           />
           <button
@@ -149,6 +157,8 @@ export default function LoginCard() {
             value={pin}
             onChange={e => setPin(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') void handlePasscodeLogin(); }}
+            autoComplete="current-password"
+            name="pin"
             className="w-full rounded-xl border border-gray-200 px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
           />
           <button
