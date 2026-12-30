@@ -130,6 +130,40 @@ export default function Admin() {
   const [passcode, setPasscode] = useState('');
   const [loginError, setLoginError] = useState('');
   const [busy, setBusy] = useState(false);
+  /** 一键备份独立忙碌态（不与其他操作互斥） */
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  /**
+   * 一键备份（2026-12-30）：打包服务器全部业务数据下载到本地。
+   * 含 data/*.json（对话/画像/人格/复盘/用户）+ uploads/（截图库房）。
+   * 对冲沙箱单点风险——建议每周备份一次。
+   */
+  const handleBackup = async () => {
+    setBackupBusy(true);
+    setActionMsg('');
+    setError('');
+    try {
+      const res = await adminFetch('/backup');
+      if (!res.ok) {
+        const j = await res.json().catch(() => null);
+        throw new Error(j?.error || `备份失败（${res.status}）`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `guanlan-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setActionMsg('备份已下载（含全部对话、画像、人格与截图）');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '备份失败，请检查网络');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
 
   const [overview, setOverview] = useState<Overview | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -919,6 +953,31 @@ export default function Admin() {
             </div>
           </div>
         )}
+
+        {/* 数据备份（沙箱单点风险对冲 · 2026-12-30） */}
+        <div className="bg-white rounded-2xl shadow-sm p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 bg-indigo-100 rounded-xl flex items-center justify-center flex-shrink-0">
+                <Download className="w-5 h-5 text-indigo-600" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-gray-700">数据备份</h2>
+                <p className="text-[11px] text-gray-400 leading-relaxed">
+                  一键打包全部业务数据（对话/画像/人格/截图）到本地，对冲线上单点风险。建议每周备份一次。
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => void handleBackup()}
+              disabled={backupBusy}
+              className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium disabled:opacity-50 whitespace-nowrap flex-shrink-0 flex items-center gap-1.5"
+            >
+              {backupBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {backupBusy ? '打包中…' : '一键备份'}
+            </button>
+          </div>
+        </div>
 
         {/* 搜索 */}
         <div className="relative">

@@ -16,6 +16,9 @@
  * 不回用户的大模型 Key、不回语料/聊天内容原文。
  */
 import express, { type Request, type Response } from 'express';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import fs from 'node:fs';
 import { v4 as uuidv4 } from 'uuid';
 import { requireAdmin, adminLogin, adminEnabled, adminTokenTtlSec } from '../services/adminAuth.js';
 import {
@@ -785,6 +788,69 @@ router.post('/users/:id/reject', (req: Request, res: Response): void => {
   }
   console.log(`[admin] 拒绝申请 ${user.nickname}（${maskAccount(user.phone)}）`);
   res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/**
+ * GET /api/admin/backup —— 一键备份（2026-12-30：沙箱单点风险的对冲）
+ *
+ * 打包服务器端全部业务数据为 tar.gz 下载：
+ *   - data/*.json（对话/画像/人格/复盘/用户等，排除机器状态与密钥）
+ *   - uploads/（聊天截图等文件库房）
+ *
+ * tar 命令在 Linux 沙箱与 Windows 本地均内置（Win10+ 自带 bsdtar）。
+ * 沙箱没有的数据不存在的部分（如某目录缺失）自动跳过，不报错。
+ */
+router.get('/backup', (req: Request, res: Response): void => {
+  const root = process.cwd();
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const filename = `guanlan-backup-${stamp}.tar.gz`;
+
+  // 只打包「随应用走的数据」：排除机器本地状态（usage/trial）、密钥（secrets）、
+  // 二进制库（*.db，可由 seed 重建）、备份与 stash 目录
+  const args = [
+    '-czf', '-',
+    '--exclude=data/usage.json',
+    '--exclude=data/trial-first-seen.json',
+    '--exclude=data/secrets.json',
+    '--exclude=data/*.db',
+    '--exclude=data/*.db-shm',
+    '--exclude=data/*.db-wal',
+    '--exclude=data/backups',
+    '--exclude=data/.data-stash',
+  ];
+  if (fs.existsSync(path.join(root, 'data'))) args.push('data');
+  if (fs.existsSync(path.join(root, 'uploads'))) args.push('uploads');
+
+  if (args.length <= 8) {
+    res.status(500).json({ success: false, error: '服务器上没有可备份的数据目录' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  console.log(`[admin] 一键备份开始: ${filename}`);
+
+  const child = spawn('tar', args, { cwd: root });
+  let stderrText = '';
+  child.stdout.pipe(res);
+  child.stderr.on('data', (chunk: Buffer) => { stderrText += chunk.toString(); });
+  child.on('error', (err) => {
+    console.error('[admin] 备份失败（tar 不可用）:', err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: '备份失败：服务器缺少 tar 工具' });
+    } else {
+      res.end();
+    }
+  });
+  child.on('close', (code) => {
+    if (code === 0) {
+      console.log('[admin] 一键备份完成');
+    } else {
+      console.error('[admin] 备份 tar 退出码非 0:', code, stderrText.slice(0, 300));
+    }
+    res.end();
+  });
+  req.on('close', () => { child.kill(); });
 });
 
 export default router;
