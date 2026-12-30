@@ -278,6 +278,14 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 - **单一生产应用**：唯一活跃=guanlan-app；仓库只留生产 genie 标记（rg6J）
 - **目录绑定**：公司 `D://MyCode//sisterPrj` → guanlan-app；家里 `E://MyCodeprj//sister` → 护栏拦截。
   **更新 guanlan-app 必须从 `D://MyCode//sisterPrj` 发起**
+- **★发布映射是客户端寄存器（2026-12-30 凌晨实测，比目录绑定更深一层）**：
+  「directory → app」映射存在**发起发布的客户端本地**，不随仓库/genie 同步。
+  家里机器即便路径完全统一（已建 D 盘副本），也没有 rg6J 的发布记录 → 发布会**新建应用**
+  （实测命中空应用 guanlan-16340 `wbapp_vVe05OEo3oJFDbHtshVkz7`，**待面板删除**）。
+  **生产发布只能在公司机器（DESKTOP-A4TVEJB）发起**；家里 = 开发 + git 同步。
+- **★沙箱 60s 超时真根因（commit 2a616cb）**：沙箱不设 PORT 环境变量 →
+  start.mjs 旧默认 3001 → 平台探测 3000 → 超时。修复：PORT 默认按平台分流
+  （win32→3001 / 沙箱 linux→3000）并注入子进程。
 - **发布护栏** `scripts/deploy-guard.mjs`（全入口）：绑定=生产才放行，非生产/无绑定拦截（`--allow-any-app` 强过）
 - 沙箱覆盖式同步：本地已删文件会残留 → `start.mjs` 类型检查改非致命（vite 构建仍致命门）
 - **成功发布配方（勿改回）**：`deploy:stash` → deploy（startCmd=`npx vite build && SKIP_WEB_BUILD=true npm start`）→ `deploy:restore`
