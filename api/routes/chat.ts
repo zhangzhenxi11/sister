@@ -714,8 +714,17 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     Connection: 'keep-alive',
     'X-Accel-Buffering': 'no',
   });
+  /**
+   * 断连安全写（2026-12-31）：手机切后台会被 iOS 掐断 SSE 连接，
+   * 但服务端分析继续执行并落库。所有写都必须容忍对端已消失，
+   * 否则向已销毁的流写入会抛未捕获异常。
+   */
   const send = (event: string, data: unknown): void => {
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    try {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    } catch { /* 对端已离开：静默，分析继续并落库，客户端回前台轮询恢复 */ }
   };
 
   /**

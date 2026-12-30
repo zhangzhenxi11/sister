@@ -133,6 +133,14 @@ function friendlyError(e: unknown): string {
  * 这个值必须小于 iOS Safari 的连接空闲超时，否则浏览器会先掐断连接，
  * 前端只能拿到笼统的 "Load failed" 而不是明确的超时提示。
  */
+/**
+ * 流被外部掐断（≠ 服务端报错）：手机切后台、网络闪断、空闲超时。
+ * 这类情况服务端分析仍在进行并落库——客户端应走「后台恢复」而非报错放弃。
+ */
+class StreamInterruptError extends Error {}
+
+const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
 async function consumeStream(
   body: ReadableStream<Uint8Array>,
   onEvent: (evt: { event: string; data: unknown }) => void,
@@ -148,11 +156,16 @@ async function consumeStream(
     // 读下一块数据；超过 idleTimeoutMs 没有任何事件即判卡死，并清理定时器
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('分析超时，请重试')), idleTimeoutMs);
+      timer = setTimeout(() => reject(new StreamInterruptError('分析超时')), idleTimeoutMs);
     });
     let chunk: ReadableStreamReadResult<Uint8Array>;
     try {
       chunk = await Promise.race([reader.read(), timeout]);
+    } catch (e) {
+      // 读流失败 = 连接被掐（iOS 后台挂起/网络断）→ 交给后台恢复，不是服务端的错
+      throw e instanceof StreamInterruptError
+        ? e
+        : new StreamInterruptError('连接中断');
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -186,8 +199,43 @@ async function consumeStream(
   }
 
   if (failed) throw new Error(failed);
-  if (!done) throw new Error('连接中断，请重试');
+  if (!done) throw new StreamInterruptError('连接中断');
   return done;
+}
+
+/**
+ * 后台恢复（2026-12-31）：手机切后台掐断 SSE 后，服务端仍在分析并落库。
+ * 轮询该人物最近会话：一旦出现比基线新的 assistant 回复，即接管为当前对话。
+ * 返回 null = 超时未恢复（分析可能仍未完成，引导用户稍后从「历史」查看）。
+ */
+async function recoverReplyAfterInterrupt(
+  personId: string | undefined,
+  baselineUpdatedAt: number,
+  attempts = 25,
+  intervalMs = 4_000,
+): Promise<AgentConversation | null> {
+  for (let i = 0; i < attempts; i++) {
+    await sleep(intervalMs);
+    try {
+      const qs = personId ? `?personId=${encodeURIComponent(personId)}` : '';
+      const list = await unwrap<Array<Omit<AgentConversation, 'messages'>>>(
+        await authFetch(`/api/chat/agent/conversations${qs}`),
+      );
+      if (list.length === 0) continue;
+      const latest = list[0];
+      // 无新动静（用户消息都还没落库）→ 继续等
+      if (new Date(latest.updatedAt ?? 0).getTime() <= baselineUpdatedAt) continue;
+      const conv = await unwrap<AgentConversation>(
+        await authFetch(`/api/chat/agent/conversations/${latest.id}`),
+      );
+      const last = (conv.messages ?? []).at(-1);
+      if (last?.role === 'assistant') {
+        return conv; // 回复已落库，恢复完成
+      }
+      // 最后一条还是用户消息 → 分析仍在进行，继续轮询
+    } catch { /* 轮询请求失败（网络仍断）→ 继续 */ }
+  }
+  return null;
 }
 
 export const useAgentStore = create<AgentState>()((set, get) => ({
@@ -263,6 +311,21 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
         : { id: '', title: '新对话', personId, messages: [optimistic] },
     });
 
+    /**
+     * 后台恢复基线（2026-12-31）：发送前记下该人物最近会话的更新时间。
+     * 断连恢复轮询时，只有 updatedAt 超过基线才说明本轮消息已落库。
+     */
+    let baselineUpdatedAt = 0;
+    try {
+      const qs = personId ? `?personId=${encodeURIComponent(personId)}` : '';
+      const list = await unwrap<Array<Omit<AgentConversation, 'messages'>>>(
+        await authFetch(`/api/chat/agent/conversations${qs}`),
+      );
+      if (list.length > 0) {
+        baselineUpdatedAt = new Date(list[0].updatedAt ?? 0).getTime() || 0;
+      }
+    } catch { /* 基线获取失败不阻断发送（按 0 处理） */ }
+
     try {
       const res = await authFetch('/api/chat/agent/chat/stream', {
         method: 'POST',
@@ -337,10 +400,39 @@ export const useAgentStore = create<AgentState>()((set, get) => ({
 
       void get().loadList(personId);
     } catch (e) {
-      set({ error: friendlyError(e), steps: [] });
-      const cur = get().current;
-      if (cur) {
-        set({ current: { ...cur, messages: cur.messages.filter(m => m.localId !== localId) } });
+      // ---- 真错误（服务端明确报错）：直接提示，保留乐观消息 ----
+      // 服务端在分析前就已持久化用户消息，删乐观消息反而与服务器状态不一致。
+      if (!(e instanceof StreamInterruptError)) {
+        set({ error: friendlyError(e), steps: [] });
+        return;
+      }
+
+      // ---- 断连（手机切后台/网络闪断/空闲超时）：服务端仍在分析并落库 ----
+      // 不报错、不删消息，进入后台恢复：轮询最近会话直至回复出现。
+      set({
+        error: '',
+        steps: [{
+          step: 9,
+          name: '后台恢复',
+          status: 'running',
+          detail: '切后台导致连接中断，服务端仍在分析，正在等待结果…',
+        }],
+      });
+      const recovered = await recoverReplyAfterInterrupt(personId, baselineUpdatedAt);
+      if (recovered) {
+        // 恢复成功：用服务器真实记录接管（含用户消息、图片与分析结果）
+        set({
+          current: { ...recovered, messages: recovered.messages ?? [] },
+          error: '',
+          steps: [],
+        });
+        void get().loadList(personId);
+      } else {
+        // 轮询窗口内未出现回复：分析可能仍未完成——保留乐观消息并引导
+        set({
+          error: '连接中断，但分析可能仍在后台进行：稍后点「历史」打开这个对话即可看到结果',
+          steps: [],
+        });
       }
     } finally {
       set({ sending: false });
