@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { X, Sparkles } from 'lucide-react';
 
 interface ChangelogEntry {
   date: string;
@@ -36,9 +36,10 @@ export default function VersionInfo() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="mt-2 text-[11px] text-gray-300 hover:text-indigo-400 transition-colors"
+        className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-gray-200 bg-white text-[11px] text-gray-500 hover:border-indigo-300 hover:text-indigo-600 hover:bg-indigo-50 transition-all"
       >
-        {data.version}
+        <Sparkles className="w-3 h-3" />
+        {data.version} · 更新日志
       </button>
 
       {open && (
