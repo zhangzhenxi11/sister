@@ -53,11 +53,18 @@ const BUILTIN_THOUGHTS = [
 const HIDDEN_STYLE_PRESETS = ['gentle', 'rational', 'humorous', 'direct'];
 
 /**
- * 最近浏览的会话（模块级变量，SPA 切页/回页期间存活——组件销毁不清除）。
+ * 最近浏览的会话（模块级变量 + localStorage 双层）：
+ *   - SPA 切页/回页 → 模块级变量存活（组件销毁不清除）
+ *   - 整页刷新/重开 App → localStorage 兜底恢复（对齐豆包「重开回到最近对话」）
  * Chat 重挂载时据此恢复原对话，而不是清空视图。
  * 2026-12-30 修复：用户切到其他页面再回来，历史对话消失。
  */
+const LAST_CONV_STORAGE_KEY = 'guanlan-chat-last-conv';
 let lastViewedConv: { personId: string | null; convId: string } | null = null;
+try {
+  const raw = localStorage.getItem(LAST_CONV_STORAGE_KEY);
+  if (raw) lastViewedConv = JSON.parse(raw) as typeof lastViewedConv;
+} catch { /* 损坏数据忽略 */ }
 
 /** 记住上次选的「思路」（人格 or 内置思路），跨刷新/跨设备保留 */
 const THOUGHT_STORAGE_KEY = 'guanlan-chat-thought';
@@ -590,10 +597,11 @@ export default function Chat() {
     if (token) void loadSelf();
   }, [token, loadSelf]);
 
-  // 会话切换/新建 → 记住最近浏览（模块级），供切页回来恢复
+  // 会话切换/新建 → 记住最近浏览（模块级 + localStorage，刷新也能恢复）
   useEffect(() => {
     if (current?.id) {
       lastViewedConv = { personId: current.personId ?? null, convId: current.id };
+      try { localStorage.setItem(LAST_CONV_STORAGE_KEY, JSON.stringify(lastViewedConv)); } catch { /* 忽略 */ }
     }
   }, [current?.id, current?.personId]);
 
