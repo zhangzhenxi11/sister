@@ -268,6 +268,28 @@ L4 资料库：`docs/L4/`，首份 `01-泡妞的本质.md`。
 
 ---
 
+### ★★家里机器发布操作步骤（2026-12-30 定 · 回家先做这三步）★★
+
+> 目标：家里机器（主力）能直接发布到 guanlan-app，群友链接永不变。
+> 原理：发布工具按 appName 查 `<workspace>/.workbuddy/applications.yaml`
+> 的 name→locator 映射；该文件已纳入 git（含「观澜→rg6J」），家里缺这条记录。
+
+**顺序别乱（先删再拉再发）**：
+
+```bash
+# ① 删掉本地旧登记表（它只有已删应用 57818 的记录，不删 pull 会报"untracked 会被覆盖"冲突）
+rm .workbuddy/applications.yaml      # 在 E:\MyCodeprj\sister 里执行
+# ② 拉取（拿到 rg6J 登记表 + 全部代码）
+git pull
+# ③ 在 D:\MyCode\sisterPrj 发起发布（stash → 发布 → restore，配方见下）
+```
+
+**验证方法**：发布返回链接必须 = `guanlan-app...PC6JWP7PZM`，对上即成功。
+**两个注意**：发布 appName 必须保持「观澜」（按名字查表）；面板里误建的空应用
+guanlan-16340（`wbapp_vVe05OEo3oJFDbHtshVkz7`）顺手删除。
+
+---
+
 ### ★线上发布环境
 
 | 环境 | URL / appId | 状态 |
