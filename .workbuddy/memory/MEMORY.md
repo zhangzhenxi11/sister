@@ -327,4 +327,4 @@ git pull                          # 拿 rg6J 登记表 + 代码
 
 | 资产 | 位置 | 说明 |
 |---|---|---|
-| **小西（Cici）· app小白助手** | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/qingliang-app-coach/` | 五阶段方法论 + 6 类 25 条踩坑清单，服务非程序员。已注册到 my-experts 市场（花名「小西」、职业「app小白助手」，目录/name 不变） |
+| **小西（Cici）· app小白助手** | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/qingliang-app-coach/` | 面向非程序员：默认「一个网页+浏览器本地+一条链接」，零成本零注册；**禁止主动提云数据库/服务器/后端等术语**，7 类 30 条踩坑清单。已注册到 my-experts 市场（花名「小西」、职业「app小白助手」，目录/name 不变）。2026-12-30 因实测中误提示云数据库而重构立场 |
