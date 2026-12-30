@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { LogIn, Loader2, Wrench, KeyRound } from 'lucide-react';
+import { LogIn, Loader2, Wrench, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { useAuthStore, sendSmsCode, verifySmsCode, devLogin } from '@/stores/authStore';
 
 interface AuthMode {
@@ -17,6 +17,9 @@ export default function LoginCard() {
   const [passcode, setPasscode] = useState('');
   const [nickname, setNickname] = useState('');
   const [pin, setPin] = useState('');
+  /** 口令明文可见切换（2026-12-30 用户要求：自己输入的能检查） */
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [showPin, setShowPin] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
   /** 申请已提交、等待审核的提示（非错误态） */
@@ -122,21 +125,41 @@ export default function LoginCard() {
           maxLength={20}
           className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
         />
-        <input
-          type="password"
-          placeholder="群口令"
-          value={passcode}
-          onChange={e => setPasscode(e.target.value)}
-          className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
-        />
-        <input
-          type="password"
-          placeholder="个人口令（4-12 位字母或数字）"
-          value={pin}
-          onChange={e => setPin(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') void handlePasscodeLogin(); }}
-          className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
-        />
+        <div className="relative">
+          <input
+            type={showPasscode ? 'text' : 'password'}
+            placeholder="群口令"
+            value={passcode}
+            onChange={e => setPasscode(e.target.value)}
+            className="w-full rounded-xl border border-gray-200 px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPasscode(v => !v)}
+            aria-label={showPasscode ? '隐藏群口令' : '显示群口令'}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-indigo-500"
+          >
+            {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+        <div className="relative">
+          <input
+            type={showPin ? 'text' : 'password'}
+            placeholder="个人口令（4-12 位字母或数字）"
+            value={pin}
+            onChange={e => setPin(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') void handlePasscodeLogin(); }}
+            className="w-full rounded-xl border border-gray-200 px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPin(v => !v)}
+            aria-label={showPin ? '隐藏个人口令' : '显示个人口令'}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-indigo-500"
+          >
+            {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
         <p className="text-[11px] text-gray-400 leading-relaxed">
           个人口令是你的账号钥匙：新账号首次设置后每次登录必用；
           老账号首次填写即自动设置；忘记时找管理员重置（管理员看不到你的口令）。
