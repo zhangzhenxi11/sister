@@ -23,6 +23,7 @@ import {
   setUserDisabled,
   setUserMembership,
   setUserRole,
+  clearUserPin,
   setUserApproval,
   listPendingUsers,
   isMembershipActive,
@@ -105,6 +106,10 @@ function summarize(user: User, usage: AgentUsage) {
     },
     /** 角色（2026-12-30）：owner=本尊超管（绝对权限） */
     role: user.role || 'user',
+    /** 个人口令状态（2026-12-30）：是否已自设；未自设的登录时会被要求设置 */
+    hasPin: Boolean(user.pinHash),
+    /** 口令自设时间（争议仲裁用） */
+    pinSetAt: user.pinSetAt || null,
   };
 }
 
@@ -291,6 +296,48 @@ router.post('/users/:id/role', (req: Request, res: Response): void => {
   }
   console.log(`[admin] 设置超管角色 ${user.nickname}（${maskAccount(user.phone)}）→ ${role}`);
   res.json({ success: true, data: summarize(user, usageOf(usageSnapshot(), user.id)) });
+});
+
+/**
+ * POST /api/admin/users/:id/pin/reset —— 重置成员个人口令（2026-12-30 方案 A）。
+ *
+ * 语义：清除该账号的口令哈希 → 成员下次登录回到「自设口令」状态。
+ * 管理员全程不接触口令明文（不生成、不展示）——口令永远只属于成员本人。
+ * 场景：成员忘记口令 / 口令疑似泄露 / 占坑争议仲裁后还原给真人。
+ */
+router.post('/users/:id/pin/reset', (req: Request, res: Response): void => {
+  const user = clearUserPin(req.params.id);
+  if (!user) {
+    res.status(404).json({ success: false, error: '用户不存在' });
+    return;
+  }
+  console.log(`[admin] 重置个人口令 ${user.nickname}（${maskAccount(user.phone)}）`);
+  res.json({
+    success: true,
+    message: `已重置「${user.nickname}」的个人口令。该成员下次登录时将重新自设口令。`,
+    data: summarize(user, usageOf(usageSnapshot(), user.id)),
+  });
+});
+
+/**
+ * POST /api/admin/users/:id/pin/reset —— 重置成员个人口令（2026-12-30 方案 A）。
+ *
+ * 语义：清除该账号的口令哈希 → 成员下次登录回到「自设口令」状态。
+ * 管理员全程不接触口令明文（不生成、不展示）——口令永远只属于成员本人。
+ * 场景：成员忘记口令 / 口令疑似泄露 / 占坑争议仲裁后还原给真人。
+ */
+router.post('/users/:id/pin/reset', (req: Request, res: Response): void => {
+  const user = clearUserPin(req.params.id);
+  if (!user) {
+    res.status(404).json({ success: false, error: '用户不存在' });
+    return;
+  }
+  console.log(`[admin] 重置个人口令 ${user.nickname}（${maskAccount(user.phone)}）`);
+  res.json({
+    success: true,
+    message: `已重置「${user.nickname}」的个人口令。该成员下次登录时将重新自设口令。`,
+    data: summarize(user, usageOf(usageSnapshot(), user.id)),
+  });
 });
 
 /** POST /api/admin/users/:id/reset-planning —— 重置该用户特色功能累计次数 */

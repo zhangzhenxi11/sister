@@ -49,6 +49,10 @@ interface AdminUser {
   appliedAt?: string | null;
   /** 角色（2026-12-30）：owner = 本尊超管（绝对权限） */
   role?: 'owner' | 'user';
+  /** 个人口令状态（2026-12-30 方案 A）：是否已自设口令 */
+  hasPin?: boolean;
+  /** 口令自设时间（争议仲裁用） */
+  pinSetAt?: string | null;
 }
 
 interface Overview {
@@ -332,6 +336,32 @@ export default function Admin() {
       const j = await res.json();
       if (j.success) {
         setActionMsg(role === 'owner' ? `已设「${u.nickname}」为超管（绝对权限）` : `已取消「${u.nickname}」的超管`);
+        void load();
+      } else {
+        setError(j.error || '操作失败');
+      }
+    } catch {
+      setError('操作失败，请检查网络');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * 重置成员个人口令（2026-12-30 方案 A）。
+   * 管理员不接触口令明文——重置后成员下次登录重新自设。
+   * 场景：成员忘记口令 / 口令疑似泄露 / 占坑争议还原给真人。
+   */
+  const handleResetPin = async (u: AdminUser) => {
+    if (!window.confirm(`重置「${u.nickname}」的个人口令？重置后该成员下次登录需要重新自设。`)) return;
+    setBusy(true);
+    setActionMsg('');
+    setError('');
+    try {
+      const res = await adminFetch(`/users/${u.id}/pin/reset`, { method: 'POST' });
+      const j = await res.json();
+      if (j.success) {
+        setActionMsg(j.message || `已重置「${u.nickname}」的个人口令`);
         void load();
       } else {
         setError(j.error || '操作失败');
@@ -958,6 +988,14 @@ export default function Admin() {
                       超管 · 绝对权限
                     </span>
                   )}
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                      u.hasPin ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'
+                    }`}
+                    title={u.hasPin ? `口令自设于 ${u.pinSetAt ? new Date(u.pinSetAt).toLocaleString('zh-CN') : ''}` : '尚未自设个人口令（登录时会被要求设置）'}
+                  >
+                    {u.hasPin ? '已设口令' : '未设口令'}
+                  </span>
                   {u.membershipActive ? (
                     <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${
                       u.membership === 'super' ? 'bg-amber-100 text-amber-700' : 'bg-indigo-100 text-indigo-600'
@@ -1006,6 +1044,14 @@ export default function Admin() {
                     <ShieldAlert className="w-3.5 h-3.5" /> 设为超管
                   </button>
                 )}
+                <button
+                  onClick={() => void handleResetPin(u)}
+                  disabled={busy || !u.hasPin}
+                  title={u.hasPin ? '重置个人口令（成员下次登录重新自设）' : '该成员尚未自设口令，无需重置'}
+                  className="px-3 py-1.5 rounded-lg bg-gray-50 text-gray-500 text-xs font-medium flex items-center gap-1 disabled:opacity-40"
+                >
+                  <KeyRound className="w-3.5 h-3.5" /> 重置口令
+                </button>
                 {u.status === 'disabled' ? (
                   <button
                     onClick={() => void handleEnable(u)}

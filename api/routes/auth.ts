@@ -13,7 +13,8 @@ import { sendCode, verifyCode } from '../services/auth/sms.js';
 import { signToken } from '../services/auth/token.js';
 import { requireAuth } from '../middleware/auth.js';
 import { errorMessage } from '../services/errors.js';
-import { addUser, findUserByPhone, findUserById, touchUserLogin, updateUser, isApproved, type User } from '../data/store.js';
+import { addUser, findUserByPhone, findUserById, touchUserLogin, updateUser, isApproved, setUserPin, type User } from '../data/store.js';
+import { hashPin, verifyPin, pinFormatOk, PIN_FORMAT_HINT } from '../services/pinAuth.js';
 
 const router = Router();
 
@@ -84,7 +85,7 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
     res.status(403).json({ success: false, error: '当前未开放口令登录' });
     return;
   }
-  const { passcode, nickname } = req.body || {};
+  const { passcode, nickname, pin } = req.body || {};
   if (String(passcode || '') !== GROUP_PASSCODE) {
     res.status(403).json({ success: false, error: '口令不正确' });
     return;
@@ -94,6 +95,7 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
     res.status(400).json({ success: false, error: '请填写昵称（1-20 个字符）' });
     return;
   }
+  const pinText = String(pin ?? '').trim();
 
   // 口令用户以 pc:昵称 为账号标识（与手机号账号隔离，互不串数据）
   const accountKey = `pc:${name}`;
@@ -105,8 +107,16 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
     return;
   }
 
-  // ① 新昵称 → 建 pending 申请
+  // ① 新昵称 → 建 pending 申请（个人口令从建号第一天就存在，无占坑窗口）
   if (!user) {
+    if (!pinFormatOk(pinText)) {
+      res.status(400).json({
+        success: false,
+        error: `新账号需要同时设置个人口令（${PIN_FORMAT_HINT}），用于以后每次登录`,
+        needPin: true,
+      });
+      return;
+    }
     user = {
       id: uuidv4(),
       phone: accountKey,
@@ -115,6 +125,8 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
       lastLoginAt: new Date(),
       approvalStatus: 'pending',
       appliedAt: new Date(),
+      pinHash: hashPin(pinText),
+      pinSetAt: new Date(),
     };
     addUser(user);
     console.log(`[auth] 新申请（待审核）: ${name}`);
@@ -123,7 +135,7 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
       data: {
         pending: true,
         isNewUser: true,
-        message: '申请已提交，等待管理员审核。通过后用同样的口令与昵称即可进入。',
+        message: '申请已提交，等待管理员审核。通过后用同样的昵称与个人口令即可进入。',
       },
     });
     return;
@@ -149,7 +161,31 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
     return;
   }
 
-  // ③ 已批准 → 正常登录
+  // ③ 已批准 → 个人口令校验（方案 A：昵称即钥匙的洞由此关闭）
+  if (!user.pinHash) {
+    // 存量账号（个人口令机制上线前建的）：首次登录自设口令，自设即生效。
+    // 留下 pinSetAt 时间戳——真出占坑争议时按时间戳还原，管理员可一键重置。
+    if (!pinFormatOk(pinText)) {
+      res.status(401).json({
+        success: false,
+        error: `此账号需要设置个人口令（${PIN_FORMAT_HINT}）。请填写口令后再次登录，首次设置即生效。`,
+        needPinSetup: true,
+      });
+      return;
+    }
+    setUserPin(user.id, hashPin(pinText));
+    console.log(`[auth] 存量账号自设口令: ${name}`);
+  } else {
+    if (!pinText) {
+      res.status(401).json({ success: false, error: '请输入个人口令', needPin: true });
+      return;
+    }
+    if (!verifyPin(pinText, user.pinHash)) {
+      res.status(401).json({ success: false, error: '个人口令不正确' });
+      return;
+    }
+  }
+
   touchUserLogin(user.id);
   const token = signToken(user.id, user.phone);
   console.log(`[auth] 口令登录: ${name}`);

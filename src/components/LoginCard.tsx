@@ -16,6 +16,7 @@ export default function LoginCard() {
   const [devCode, setDevCode] = useState('');
   const [passcode, setPasscode] = useState('');
   const [nickname, setNickname] = useState('');
+  const [pin, setPin] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
   /** 申请已提交、等待审核的提示（非错误态） */
@@ -85,7 +86,7 @@ export default function LoginCard() {
       const res = await fetch('/api/auth/passcode-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode, nickname }),
+        body: JSON.stringify({ passcode, nickname, pin }),
       });
       const json = await res.json();
       if (!json?.success) {
@@ -112,7 +113,7 @@ export default function LoginCard() {
           <KeyRound className="w-5 h-5 text-indigo-600" />
           <h2 className="font-semibold">口令登录</h2>
         </div>
-        <p className="text-xs text-gray-400">输入群口令与昵称即可使用；数据按昵称独立保存</p>
+        <p className="text-xs text-gray-400">群口令 + 昵称 + 个人口令；数据按昵称独立保存</p>
         <input
           type="text"
           placeholder="昵称（你在群里的称呼）"
@@ -126,9 +127,20 @@ export default function LoginCard() {
           placeholder="群口令"
           value={passcode}
           onChange={e => setPasscode(e.target.value)}
+          className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+        />
+        <input
+          type="password"
+          placeholder="个人口令（4-12 位字母或数字）"
+          value={pin}
+          onChange={e => setPin(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') void handlePasscodeLogin(); }}
           className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
         />
+        <p className="text-[11px] text-gray-400 leading-relaxed">
+          个人口令是你的账号钥匙：新账号首次设置后每次登录必用；
+          老账号首次填写即自动设置；忘记时找管理员重置（管理员看不到你的口令）。
+        </p>
         {error && <p className="text-xs text-red-500">{error}</p>}
         {pendingMsg && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">
@@ -141,7 +153,7 @@ export default function LoginCard() {
         )}
         <button
           onClick={handlePasscodeLogin}
-          disabled={busy === 'login' || !nickname.trim() || !passcode}
+          disabled={busy === 'login' || !nickname.trim() || !passcode || !pin.trim()}
           className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
         >
           {busy === 'login' && <Loader2 className="w-4 h-4 animate-spin" />}

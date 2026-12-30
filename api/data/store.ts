@@ -468,6 +468,14 @@ export interface User {
    * 不设 / 'user' = 普通用户
    */
   role?: 'owner' | 'user';
+  /**
+   * 个人口令哈希（2026-12-30 方案 A：成员自设口令）。
+   * HMAC-SHA256(pin, AUTH_SECRET) 单向存储，明文永不落盘。
+   * 未设置（存量老账号）→ 首次登录自设；设置后登录必须校验。
+   */
+  pinHash?: string;
+  /** 口令自设时间（争议仲裁：谁先占坑谁后申告，按时间戳还原真相） */
+  pinSetAt?: Date;
 }
 
 /**
@@ -690,6 +698,26 @@ export function setUserRole(id: string, role: 'owner' | 'user'): User | undefine
   const user = findUserById(id);
   if (!user) return undefined;
   user.role = role;
+  saveUsers();
+  return user;
+}
+
+/** 设置个人口令哈希（自设 / 首次登录建立） */
+export function setUserPin(id: string, pinHash: string): User | undefined {
+  const user = findUserById(id);
+  if (!user) return undefined;
+  user.pinHash = pinHash;
+  user.pinSetAt = new Date();
+  saveUsers();
+  return user;
+}
+
+/** 清除个人口令（后台「重置口令」：成员下次登录重设） */
+export function clearUserPin(id: string): User | undefined {
+  const user = findUserById(id);
+  if (!user) return undefined;
+  user.pinHash = undefined;
+  user.pinSetAt = undefined;
   saveUsers();
   return user;
 }
