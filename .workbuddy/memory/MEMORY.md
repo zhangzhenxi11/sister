@@ -327,4 +327,4 @@ git pull                          # 拿 rg6J 登记表 + 代码
 
 | 资产 | 位置 | 说明 |
 |---|---|---|
-| **小作（LightCraft）专家** | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/qingliang-app-coach/` | 轻量应用教练：五阶段方法论 + 6 类 25 条踩坑清单，服务非程序员。已注册到 my-experts 市场 |
+| **小西（Cici）专家** | `~/.workbuddy/plugins/marketplaces/my-experts/plugins/qingliang-app-coach/` | 轻量应用教练：五阶段方法论 + 6 类 25 条踩坑清单，服务非程序员。已注册到 my-experts 市场（花名由「小作」改为「小西」，目录/name 不变） |
