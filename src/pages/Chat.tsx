@@ -252,10 +252,12 @@ function AnalysisCard({ data }: { data: AnalysisResult }) {
               )}
             </div>
 
-            {/* 引用的九术条目（可溯源） */}
+            {/* 引用的知识条目（可溯源；人格模式显示人格依据） */}
             {data.tactics.length > 0 && (
               <div>
-                <p className="text-[10px] text-gray-400 mb-0.5">引用的九术依据</p>
+                <p className="text-[10px] text-gray-400 mb-0.5">
+                  {data.tactics.some(t => t.id === 'persona-knowledge') ? '引用的人格知识依据' : '引用的九术依据'}
+                </p>
                 {data.tactics.map(t => (
                   <p key={t.id} className="text-[10px] text-gray-600 leading-relaxed">
                     · 【{t.name}】{t.source.slice(0, 60)}{t.source.length > 60 ? '…' : ''}

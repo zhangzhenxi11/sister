@@ -288,6 +288,32 @@ function buildPersonaContext(
 }
 
 /**
+ * 图片分析的人格路由（2026-12-31 用户定稿）：
+ * 选中人格时返回 { name, context }，供八步流水线的 3/4/5/6/7 步
+ * 换用「人格知识视角」——九术匹配被人格知识匹配替代，内核校验（第 8 步）不变。
+ * 选中内置思路（jiushu）或未选中时返回 undefined（走原九术路线）。
+ * 权限与思路选择器一致：自己的 / 共享的 / owner 可见的。
+ */
+function resolvePersonaForAnalysis(
+  personaId: unknown,
+  tutorId: unknown,
+  userId: string,
+  query: string,
+): { name: string; context: string } | undefined {
+  const thought = resolveThought(personaId, tutorId);
+  if (thought.builtinId) return undefined;
+  const pid = typeof personaId === 'string' ? personaId : '';
+  if (!pid) return undefined;
+  const persona = getPersonaById(pid);
+  if (!persona) return undefined;
+  const visible = persona.userId === userId || !persona.userId || isOwnerUid(userId);
+  if (!visible) return undefined;
+  const context = buildPersonaContext(persona, query);
+  if (!context) return undefined;
+  return { name: persona.name, context };
+}
+
+/**
  * ★第 8 步延伸：内核觉察接入 Chat 文本轮（P0 · 2026-12-29）。
  *
  * 主命题「脱离 L4 谈 L1/L2 = 教会小男孩更熟练地讨好」——
@@ -745,6 +771,10 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
       // P0-4b：把「我」的价值体系传入内核校验层（未建档时由编排器使用中性基线）
       const selfProfileEarly = await selfRepo.getOrEmpty(userId);
 
+      // 人格路由（2026-12-31 用户定稿）：选了人格时，分析流水线的感知与决策步骤
+      // （3/4/5/6/7）走人格知识视角，九术匹配被人格知识匹配替代；内核校验（8）不变。
+      const personaOpt = resolvePersonaForAnalysis(personaId, tutorId, userId, text);
+
       const analysis = await analyzeScreenshots(
         imageList,
         (step, name, status, detail) => {
@@ -754,6 +784,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
           selfGate: { values: selfProfileEarly.values },
           // P1-1「添加思路」：用户补充的前提
           extraThought,
+          persona: personaOpt,
         },
       );
 
@@ -812,6 +843,8 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
         message: userMsg,
         reply: summaryText,
         analysis,
+        /** 本次分析所用的人格（人格路由 2026-12-31；undefined = 默认九术） */
+        personaName: personaOpt?.name,
       });
       res.end();
       return;
@@ -971,13 +1004,17 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
       await conversationRepo.append(userId, convId, userMsg);
 
       let analysis: AnalysisResult;
+      let personaOpt: { name: string; context: string } | undefined;
       try {
         // P0-4b：传入「我」的价值体系，供内核校验层做硬约束判断
         // P1-1：透传用户补充的前提
+        // 人格路由（2026-12-31）：与流式端点一致
         const selfProfileEarly = await selfRepo.getOrEmpty(userId);
+        personaOpt = resolvePersonaForAnalysis(personaId, tutorId, userId, text);
         analysis = await analyzeScreenshots(imageList, undefined, {
           selfGate: { values: selfProfileEarly.values },
           extraThought,
+          persona: personaOpt,
         });
       } catch (err) {
         console.error('对话内分析失败:', errorMessage(err));
@@ -1043,6 +1080,8 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
           analysis,
           /** P3-4：命中的学习资料（带来源标注） */
           ragHits,
+          /** 本次分析所用的人格（人格路由 2026-12-31） */
+          personaName: personaOpt?.name,
         },
       });
       return;

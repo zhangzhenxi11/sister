@@ -49,6 +49,12 @@ interface ReplyInput {
    * 由 prompt 要求模型指出冲突而非盲从（见下方 prompt 第 5 条）。
    */
   extraThought?: string;
+  /**
+   * 人格视角（2026-12-31 用户定稿）：有值时进入人格模式——
+   * · 第 6 步：人格知识匹配替代九术检索（依据=人格知识条目）
+   * · 第 7 步：话术以人格的视角与风格生成；人格可结合知识覆盖规则策略
+   */
+  persona?: { name: string; context: string };
 }
 
 const MOCK_SUGGESTIONS = {
@@ -148,17 +154,32 @@ function normalizeSuggestions(raw: unknown, citationIds: string[], requireCitati
     .filter((s): s is ReplySuggestion => s !== null);
 }
 
-/** 第 7 步：候选话术生成 */
+/** 第 7 步：候选话术生成（人格模式：第 6/7 步合并语义——人格知识即依据） */
 export async function generateReplies(input: ReplyInput): Promise<{
   tactics: TacticMatch[];
   suggestions: ReplySuggestion[];
   mock: boolean;
 }> {
-  const { dialog, profile, stage, stageReason, summary, decision, extraThought } = input;
+  const { dialog, profile, stage, stageReason, summary, decision, extraThought, persona } = input;
 
   // 归属用户：优先取本次请求的 LLM 会话用户，用于检索"我的补充语料"
   const userId = getLlmOverride().userId;
-  const tactics = await matchTactics(decision, userId);
+
+  /* ---------- 人格模式（2026-12-31）：人格知识替代九术检索 ---------- */
+  let tactics: TacticMatch[];
+  if (persona) {
+    // 依据条目 = 人格知识体系（检索树按上下文裁剪过，取核心段作为可引用条目）
+    // 条目 id 固定为 persona-knowledge，供 LLM 引用与 UI 展示溯源
+    const core = persona.context.slice(0, 3000);
+    tactics = [{
+      id: 'persona-knowledge',
+      name: `${persona.name}·知识体系`,
+      source: core,
+      score: 1,
+    }];
+  } else {
+    tactics = await matchTactics(decision, userId);
+  }
   const citationIds = tactics.map(t => t.id);
   const tacticBlock = tactics
     .map((t, i) => `${i + 1}. [${t.id}] ${t.name}：${t.source}`)
@@ -177,23 +198,25 @@ export async function generateReplies(input: ReplyInput): Promise<{
 
   const { data, mock } = await chatJSON<{ suggestions: Array<{ text: string; risk: string; tactics?: string[] }> }>({
     label: 'analysis/reply',
-    system: '你是话术生成器。基于分析结论生成候选回复，只输出 JSON。',
+    system: persona
+      ? `你是「${persona.name}」——按这个人格的视角、思路与说话风格生成候选回复，只输出 JSON。`
+      : '你是话术生成器。基于分析结论生成候选回复，只输出 JSON。',
     user: `【对话近况】
 ${tail}
 ${thoughtBlock}
 【对方侧写】${profile.traits.join('、')}；需求：${profile.needs.join('、')}；防御等级：${profile.defenseLevel}
 【关系阶段】${stage}（${stageReason}）
 【信号总评】${summary.assessment}（IOI ${summary.ioiScore} / IOD ${summary.iodScore} / 连续IOD ${summary.iodStreak}）
-【当前策略】${decision.strategyLabel} —— ${decision.action}
-【可用九术条目】
+【当前策略（规则基线）】${decision.strategyLabel} —— ${decision.action}
+【可用${persona ? `${persona.name}知识条目` : '九术条目'}】
 ${tacticBlock || '（无）'}
 
 生成 2-3 条候选回复，输出 JSON：
 { "suggestions": [ { "text": "候选话术", "risk": "风险说明（何时不该用）", "tactics": ["引用的条目编号"] } ] }
 要求：
-1. 话术必须符合当前策略，策略为退/冷冻时不要给出推进话术；
-2. 每条 text 不超过 60 字，口语化，可直接发送；
-3. tactics 必须填写上方九术条目的编号；
+1. 话术必须符合当前策略，策略为退/冷冻时不要给出推进话术${persona ? `。若你的知识体系对当前局面的判断与规则策略不同，以你的体系为准，并在 risk 中说明差异与理由` : ''}；
+2. 每条 text 不超过 60 字，口语化，可直接发送${persona ? '，符合该人格的语气风格' : ''}；
+3. tactics 必须填写上方${persona ? '人格知识' : '九术'}条目的编号；
 4. 只输出 JSON。${thought ? `
 5. 必须围绕「我补充的前提」生成话术。若该前提与当前策略存在冲突，
    在 risk 字段中明确指出冲突点，而不是无视策略强行给出推进话术。` : ''}`,

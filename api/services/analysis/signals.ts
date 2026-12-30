@@ -85,21 +85,29 @@ export function computeIodStreak(tags: TurnSignalTag[], turns: ChatTurn[]): numb
   return streak;
 }
 
-export async function detectSignals(dialog: ParsedDialog): Promise<{ summary: SignalSummary; mock: boolean }> {
+export async function detectSignals(
+  dialog: ParsedDialog,
+  /** 人格视角（2026-12-31）：有值时以该人格的知识体系为信号解读参照 */
+  persona?: { name: string; context: string },
+): Promise<{ summary: SignalSummary; mock: boolean }> {
+  /** 人格透镜：注入知识参照（无则整段省略，保持原行为） */
+  const lens = persona
+    ? `\n【解读参照：${persona.name}的知识体系（信号类型可参照其体系解读，证据仍必须引用原话）】\n${persona.context.slice(0, 2500)}\n`
+    : '';
   const { data, mock } = await chatJSON<{ tags: TurnSignalTag[]; assessment: string }>({
     label: 'analysis/signals',
     system: `你是两性对话信号识别器。IOI=兴趣指标，IOD=无兴趣指标。只输出 JSON。`,
     user: `对话记录（index 为消息序号）：
 ${dialog.turns.map((t, i) => `#${i} [${t.speaker === 'user' ? '我方' : '对方'}] ${t.text}${t.timeHint ? `（${t.timeHint}）` : ''}`).join('\n')}
-
+${lens}
 逐轮分析"对方"消息，输出 JSON：
 {
   "tags": [
     { "index": 消息序号, "label": "ioi|iod|neutral", "signals": [ { "type": "信号类型", "evidence": "证据（引用原话）", "weight": 1或2 } ] }
   ],
-  "assessment": "信号总评，一句话"
+  "assessment": "信号总评，一句话${persona ? '，体现人格视角' : ''}"
 }
-信号类型只能是：${SIGNAL_TYPES.join(' / ')}
+信号类型只能是：${SIGNAL_TYPES.join(' / ')}${persona ? `，或 ${persona.name} 体系中意义等同的类型（在 type 中标注并保持 ioi/iod 方向不变）` : ''}
 要求：
 1. 只给 speaker=rival 的轮次打 ioi/iod 标签，我方轮次 label=neutral、signals 为空数组；
 2. weight：强信号（明确敷衍/明确主动）=2，一般=1；

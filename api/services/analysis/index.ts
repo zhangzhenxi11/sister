@@ -62,6 +62,12 @@ export interface AnalyzeOptions {
   selfGate?: SelfGateInput;
   /** 用户补充的前提/想法（P1-1「添加思路」） */
   extraThought?: string;
+  /**
+   * 人格视角（2026-12-31 用户定稿）：选中人格时，感知与决策步骤（3/4/5/6/7）
+   * 以该人格的知识体系为分析依据——九术匹配被人格知识匹配替代。
+   * 内核校验（第 8 步）不受影响（安全网与人格无关）。
+   */
+  persona?: { name: string; context: string };
 }
 
 export async function analyzeScreenshots(
@@ -72,8 +78,12 @@ export async function analyzeScreenshots(
   const start = Date.now();
   let usedMock = false;
   const degradedSteps: string[] = [];
-  const step = (n: number, status: StepStatus, detail?: string) =>
-    onStep?.(n, PIPELINE_STEPS[n - 1] || `步骤 ${n}`, status, detail);
+  const step = (n: number, status: StepStatus, detail?: string) => {
+    let name: string = PIPELINE_STEPS[n - 1] || `步骤 ${n}`;
+    // 人格模式（2026-12-31）：第 6 步的依据源是人格知识而非九术
+    if (n === 6 && options?.persona) name = '人格知识匹配';
+    onStep?.(n, name, status, detail);
+  };
   const markMock = (n: number, m: boolean) => {
     if (m) degradedSteps.push(PIPELINE_STEPS[n - 1] || `步骤 ${n}`);
   };
@@ -106,15 +116,15 @@ export async function analyzeScreenshots(
 
   // 3. 阶段判定
   step(3, 'running');
-  const staged = await assessStage(parsed.dialog, profiled.profile);
+  const staged = await assessStage(parsed.dialog, profiled.profile, options?.persona);
   usedMock = usedMock || staged.mock;
   markMock(3, staged.mock);
-  step(3, 'done', `判定为「${staged.stage}」${staged.stageReason ? `—— ${staged.stageReason}` : ''}`);
+  step(3, 'done', `判定为「${staged.stage}」${staged.stageReason ? `—— ${staged.stageReason}` : ''}${options?.persona ? `（${options.persona.name}视角）` : ''}`);
   console.log(`[analysis] stage: ${staged.stage} (mock=${staged.mock})`);
 
   // 4. IOI/IOD 识别（LLM 打标签，评分确定性计算）
   step(4, 'running');
-  const signaled = await detectSignals(parsed.dialog);
+  const signaled = await detectSignals(parsed.dialog, options?.persona);
   usedMock = usedMock || signaled.mock;
   markMock(4, signaled.mock);
   step(
@@ -126,17 +136,18 @@ export async function analyzeScreenshots(
   );
   console.log(`[analysis] signals: net=${signaled.summary.netScore} streak=${signaled.summary.iodStreak} (mock=${signaled.mock})`);
 
-  // 5. 策略决策（规则引擎，确定性）
+  // 5. 策略决策（规则引擎，确定性；人格模式下规则结论作为基线，
+  //    人格可在第 6/7 步结合自身知识覆盖策略——见 reply.ts 的 prompt 指令）
   step(5, 'running');
   const decision = decideStrategy({
     stage: staged.stage,
     profile: profiled.profile,
     summary: signaled.summary,
   });
-  step(5, 'done', `命中规则 ${decision.ruleId} → ${decision.strategyLabel}`);
+  step(5, 'done', `命中规则 ${decision.ruleId} → ${decision.strategyLabel}${options?.persona ? `（${options.persona.name}可在下一步结合知识调整）` : ''}`);
   console.log(`[analysis] decision: ${decision.strategyLabel} via rule ${decision.ruleId}`);
 
-  // 6-7. 九术匹配 + 话术生成
+  // 6-7. 知识匹配 + 话术生成（人格模式：人格知识替代九术检索）
   step(6, 'running');
   const replies = await generateReplies({
     dialog: parsed.dialog,
@@ -147,11 +158,14 @@ export async function analyzeScreenshots(
     decision,
     // P1-1「添加思路」：用户补充的前提透传到话术生成
     extraThought: options?.extraThought,
+    persona: options?.persona,
   });
   usedMock = usedMock || replies.mock;
   markMock(6, replies.mock);
   markMock(7, replies.mock);
-  step(6, 'done', `匹配到 ${replies.tactics.length} 条九术依据`);
+  step(6, 'done', options?.persona
+    ? `按「${options.persona.name}」匹配到 ${replies.tactics.length} 条知识依据`
+    : `匹配到 ${replies.tactics.length} 条九术依据`);
   step(7, 'running');
   step(7, 'done', `生成 ${replies.suggestions.length} 条候选话术`);
 

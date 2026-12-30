@@ -15,7 +15,13 @@ const MOCK_STAGE = {
 export async function assessStage(
   dialog: ParsedDialog,
   profile: RivalProfile,
+  /** 人格视角（2026-12-31）：有值时以该人格的知识体系为判定参照 */
+  persona?: { name: string; context: string },
 ): Promise<{ stage: RelationshipStage; stageReason: string; mock: boolean }> {
+  /** 人格透镜：把人格知识注入为判定参照（无则整段省略，保持原行为） */
+  const lens = persona
+    ? `\n【分析参照：${persona.name}的知识体系（按此视角判定阶段）】\n${persona.context.slice(0, 2500)}\n`
+    : '';
   const { data, mock } = await chatJSON<{ stage: string; reason: string }>({
     label: 'analysis/stage',
     system: `你是关系阶段判定器。阶段只能是：${STAGES.join(' / ')}。只输出 JSON。`,
@@ -23,9 +29,9 @@ export async function assessStage(
 ${dialog.turns.map((t, i) => `#${i + 1} [${t.speaker === 'user' ? '我方' : '对方'}] ${t.text}`).join('\n')}
 
 对方侧写：${profile.traits.join('、')}；防御等级 ${profile.defenseLevel}。
-
+${lens}
 输出 JSON：
-{ "stage": "上述六个阶段之一", "reason": "判定依据，一句话" }
+{ "stage": "上述六个阶段之一", "reason": "判定依据，一句话${persona ? '，体现人格视角' : ''}" }
 只输出 JSON。`,
     temperature: 0.2,
     mock: MOCK_STAGE,
