@@ -12,7 +12,7 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Send, Plus, Trash2, User, Image as ImageIcon, X,
   Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown, ClipboardList, Brain,
-  RotateCcw, ArrowRight, Lightbulb,
+  RotateCcw, ArrowRight, Lightbulb, History, MessageSquare,
 } from 'lucide-react';
 import { useAgentStore, type AgentMessage, type StepProgress } from '@/stores/agentStore';
 import { useReviewStore } from '@/stores/reviewStore';
@@ -65,6 +65,39 @@ try {
   const raw = localStorage.getItem(LAST_CONV_STORAGE_KEY);
   if (raw) lastViewedConv = JSON.parse(raw) as typeof lastViewedConv;
 } catch { /* 损坏数据忽略 */ }
+
+/* ---------- 历史会话：按天分组（豆包式） ---------- */
+
+/** 会话的时间标签：今天只显时分，昨天带前缀，更早显日期 */
+function convTimeLabel(ts?: string): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  if (d.toDateString() === now.toDateString()) return hm;
+  if (d.toDateString() === new Date(now.getTime() - 86_400_000).toDateString()) return `昨天 ${hm}`;
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/** 把已按时间倒序的会话列表分组成：今天 / 昨天 / 7 天内 / 更早 */
+function groupByDay<T extends { updatedAt?: string }>(convs: T[]): Record<string, T[]> {
+  const now = new Date();
+  const groups: Record<string, T[]> = {};
+  for (const c of convs) {
+    const d = c.updatedAt ? new Date(c.updatedAt) : null;
+    let group = '更早';
+    if (d && !Number.isNaN(d.getTime())) {
+      if (d.toDateString() === now.toDateString()) group = '今天';
+      else if (d.toDateString() === new Date(now.getTime() - 86_400_000).toDateString()) group = '昨天';
+      else if (now.getTime() - d.getTime() < 7 * 86_400_000) group = '7 天内';
+    }
+    (groups[group] ??= []).push(c);
+  }
+  // 保持「今天→昨天→7天内→更早」的固定顺序（列表本身已按时间倒序）
+  const order = ['今天', '昨天', '7 天内', '更早'];
+  return Object.fromEntries(order.filter(g => groups[g]).map(g => [g, groups[g]]));
+}
 
 /** 记住上次选的「思路」（人格 or 内置思路），跨刷新/跨设备保留 */
 const THOUGHT_STORAGE_KEY = 'guanlan-chat-thought';
@@ -508,7 +541,7 @@ export default function Chat() {
     persons, activePersonId, load: loadPersons, create: createPerson,
     update: updatePerson, remove: removePerson, setActive,
   } = usePersonStore();
-  const { current, sending, steps, error, loadList, startNew, send, clearError, open } = useAgentStore();
+  const { current, sending, steps, error, loadList, startNew, send, clearError, open, list } = useAgentStore();
 
   const [input, setInput] = useState('');
   /** P1-1「添加思路」：用户补充的前提（可选） */
@@ -535,6 +568,8 @@ export default function Chat() {
   /** 当前人物最近一次复盘（用于输入框联动：九术走到哪一步） */
   const [lastReview, setLastReview] = useState<ReviewResult | null>(null);
   const [showPersonPicker, setShowPersonPicker] = useState(false);
+  /** 历史会话抽屉（2026-12-31：对齐豆包——按天分组的历史对话入口） */
+  const [showConvList, setShowConvList] = useState(false);
   const [newName, setNewName] = useState('');
   const [newNote, setNewNote] = useState('');
   /** P1-6 建档字段 */
@@ -823,6 +858,14 @@ export default function Chat() {
         <h1 className="font-semibold text-gray-800 flex-1 truncate">情感顾问</h1>
         {activePerson && (
           <>
+            <button
+              onClick={() => { void loadList(activePerson.id); setShowConvList(true); }}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs bg-gray-100 text-gray-600 hover:bg-gray-200 flex-shrink-0"
+              title="历史会话：按时间查看该人物的全部对话"
+            >
+              <History className="w-3.5 h-3.5" />
+              历史
+            </button>
             <Link
               to={`/persons/${activePerson.id}`}
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs bg-indigo-50 text-indigo-700 flex-shrink-0"
@@ -850,6 +893,75 @@ export default function Chat() {
           <Plus className="w-5 h-5 text-gray-600" />
         </button>
       </header>
+
+      {/* 历史会话抽屉：按天分组，点开即恢复（2026-12-31 对齐豆包） */}
+      {showConvList && (
+        <div className="fixed inset-0 z-40 flex bg-black/40" onClick={() => setShowConvList(false)}>
+          <div
+            className="w-80 max-w-[85vw] h-full bg-white shadow-2xl flex flex-col"
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
+              <h2 className="font-semibold text-gray-800 text-sm flex items-center gap-1.5">
+                <History className="w-4 h-4 text-indigo-500" />
+                {activePerson ? `与${activePerson.name}的对话` : '历史会话'}
+              </h2>
+              <button
+                onClick={() => setShowConvList(false)}
+                className="p-1.5 hover:bg-gray-100 rounded-full text-gray-400"
+                aria-label="关闭"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3 border-b flex-shrink-0">
+              <button
+                onClick={() => { startNew(); setShowConvList(false); }}
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-medium"
+              >
+                <Plus className="w-4 h-4" />
+                开启新对话
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2">
+              {list.length === 0 && (
+                <p className="text-center text-xs text-gray-400 py-10">还没有对话记录</p>
+              )}
+              {Object.entries(groupByDay(list)).map(([group, convs]) => (
+                <div key={group} className="mb-2">
+                  <p className="text-[11px] font-medium text-gray-400 px-2 py-1.5 sticky top-0 bg-white">
+                    {group}
+                  </p>
+                  {convs.map(c => (
+                    <button
+                      key={c.id}
+                      onClick={() => { void open(c.id); setShowConvList(false); }}
+                      className={`w-full text-left px-3 py-2.5 rounded-xl mb-1 transition-colors ${
+                        current?.id === c.id
+                          ? 'bg-indigo-50 ring-1 ring-indigo-200'
+                          : 'hover:bg-gray-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <MessageSquare className={`w-3.5 h-3.5 flex-shrink-0 ${current?.id === c.id ? 'text-indigo-500' : 'text-gray-300'}`} />
+                        <p className="flex-1 text-[13px] text-gray-800 truncate">{c.title}</p>
+                        <span className="text-[10px] text-gray-400 flex-shrink-0">{convTimeLabel(c.updatedAt)}</span>
+                      </div>
+                      {(c.preview || c.messageCount) && (
+                        <p className="text-[11px] text-gray-400 truncate mt-1 pl-5">
+                          {c.preview || `${c.messageCount ?? 0} 条消息`}
+                        </p>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 人物 tab + 导师选择 */}
       <div className="bg-white border-b flex-shrink-0">
