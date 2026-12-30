@@ -84,6 +84,11 @@ async function main() {
     }
   }
 
+  // ---- 版本信息生成（非致命：失败仅缺版本号，不阻断发布）----
+  try {
+    execSync('node scripts/gen-version.mjs', { cwd: root, stdio: 'inherit' });
+  } catch { /* 版本生成失败不阻断发布 */ }
+
   // ---- 0. 前置检查 ----
   if (!fs.existsSync(dataDir)) {
     log('⚠️ data/ 不存在。若已经 stash 过，请先 npm run deploy:restore');

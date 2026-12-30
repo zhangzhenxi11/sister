@@ -303,6 +303,13 @@ async function main() {
     }
   }
 
+  // ---- 版本信息生成（2026-12-30 版本化管理）----
+  // 每次发布自动刷新 public/version.json（版本号 = 发布日期+提交hash），
+  // 非致命：生成失败仅缺版本号，不阻断发布。
+  try {
+    execSync('node scripts/gen-version.mjs', { cwd: root, stdio: 'inherit' });
+  } catch { /* 版本生成失败不阻断发布 */ }
+
   // ---- 并发锁 ----
   // 实测教训：两个 release 同时跑时，两个 tsc 抢同一个 node_modules/.tmp 缓存，
   // 会互相破坏导致「明明 0 错误却返回非 0」的假失败。必须禁止并发。

@@ -35,7 +35,8 @@
     "set:llm": "node scripts/set-llm-config.mjs",
     "start": "node scripts/check-data-safety.mjs && node scripts/start.mjs",
     "test": "tsx --test api/tests/*.test.ts",
-    "deploy:guard": "node scripts/deploy-guard.mjs"
+    "deploy:guard": "node scripts/deploy-guard.mjs",
+    "version:gen": "node scripts/gen-version.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.0",
