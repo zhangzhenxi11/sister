@@ -2,7 +2,6 @@ import { Link } from 'react-router-dom';
 import { MessageCircle, BookOpen, Heart, User, Brain, FlaskConical, Layers } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuthStore, authFetch } from '@/stores/authStore';
-import VersionInfo from '@/components/VersionInfo';
 
 export default function Home() {
   const { token } = useAuthStore();
@@ -169,7 +168,6 @@ export default function Home() {
         <div className="mt-8 text-center">
           <Heart className="w-6 h-6 text-indigo-500 mx-auto mb-2" />
           <p className="text-xs text-gray-400">用AI赋能你的情感成长</p>
-          <VersionInfo />
         </div>
       </div>
     </div>

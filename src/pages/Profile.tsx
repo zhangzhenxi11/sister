@@ -17,6 +17,7 @@ import {
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useAuthStore, updateMe, authFetch } from '@/stores/authStore';
 import { useEffect } from 'react';
+import VersionInfo from '@/components/VersionInfo';
 import LoginCard from '@/components/LoginCard';
 
 export default function Profile() {
@@ -337,9 +338,10 @@ export default function Profile() {
           )}
         </div>
 
-        <p className="text-center text-xs text-gray-400 mt-4">
-          观澜 v1.0.0
-        </p>
+        {/* 版本信息（真版本号 + 更新日志入口，替代原写死的 v1.0.0 占位） */}
+        <div className="flex justify-center mt-4">
+          <VersionInfo />
+        </div>
       </div>
     </div>
   );
