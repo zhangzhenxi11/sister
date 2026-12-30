@@ -877,7 +877,10 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     const personaOnly = !thought.builtinId && typeof personaId === 'string' && personaId
       ? getPersonaById(personaId)
       : undefined;
-    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId) ? personaOnly : undefined;
+    // 权限与 /thoughts 列表一致：自己的 / 共享的 / owner 可见他人的
+    // （2026-12-31 修复：此前漏 isOwnerUid——owner 在选择器能看到别人的人格，
+    //   实际对话却被静默丢弃回落九术，表现为「选了知微却显示九术路线」）
+    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId || isOwnerUid(userId)) ? personaOnly : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     // ★第 8 步延伸：内核觉察（门槛与沉淀逻辑见 runChatSelfCheck 注释）
@@ -1108,7 +1111,8 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
     const personaOnly = !thought.builtinId && typeof personaId === 'string' && personaId
       ? getPersonaById(personaId)
       : undefined;
-    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId) ? personaOnly : undefined;
+    // 权限与 /thoughts 列表一致（含 owner 可见他人的，2026-12-31 修复）
+    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId || isOwnerUid(userId)) ? personaOnly : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     // ★第 8 步延伸：内核觉察（门槛与沉淀逻辑见 runChatSelfCheck 注释）
