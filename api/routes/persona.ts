@@ -8,7 +8,7 @@ import {
 import type { Persona } from '../data/store.js';
 import { getMaterials, getPersonas, addPersona, savePersonas, loadMaterials, loadPersonas, getPersonaById, deletePersona } from '../data/store.js';
 import { errorMessage } from '../services/errors.js';
-import { pushPersonaToShared } from '../services/personaShare.js';
+import { pushPersonaToShared, dedupeSharedCopies } from '../services/personaShare.js';
 import { isOwnerUid } from '../services/ownerRole.js';
 import { trialGuard, planningGuard } from '../services/usage.js';
 import { distillPersonaMaterials } from '../services/personaDistill.js';
@@ -33,9 +33,9 @@ function isOwnorShared(persona: Persona, uid: string): boolean {
   return persona.userId === uid || !persona.userId;
 }
 
-/** 按用户过滤后的人格列表（本尊=全部） */
+/** 按用户过滤后的人格列表（本尊=全部）；共享副本与原件去重（原件标注 sharedId） */
 function personasFor(uid: string): Persona[] {
-  return getPersonas().filter(p => isOwnorShared(p, uid));
+  return dedupeSharedCopies(getPersonas().filter(p => isOwnorShared(p, uid)));
 }
 
 router.post('/persona', trialGuard(), planningGuard(), async (req: Request, res: Response): Promise<void> => {

@@ -32,6 +32,7 @@ import { personRepo } from '../services/personRepo.js';
 import { isOwnerUid } from '../services/ownerRole.js';
 import type { Person } from '../services/personTypes.js';
 import { getPersonaById, getPersonas, getReviews, type StoredMessage } from '../data/store.js';
+import { dedupeSharedCopies } from '../services/personaShare.js';
 import { generatePortrait, getPortrait, getConfirmedPortraitText, resolvePortraitItems } from '../services/portrait/index.js';
 import { llmQuota } from '../services/usage.js';
 
@@ -335,9 +336,9 @@ function listThoughts(userId: string): Array<{
       desc: v.desc,
       kind: 'builtin' as const,
     }));
-  const personas = getPersonas()
+  const personas = dedupeSharedCopies(getPersonas()
     // 本尊（owner）拥有绝对权限：能看到所有人的人格（含别人私有）——2026-12-30
-    .filter(p => p.userId === userId || !p.userId || isOwnerUid(userId))
+    .filter(p => p.userId === userId || !p.userId || isOwnerUid(userId)))
     .map(p => ({
       id: p.id,
       name: p.name,

@@ -133,6 +133,12 @@ export interface Persona {
   sourceUserId?: string;
   /** 推送到共享库的时间 */
   publishedAt?: Date;
+  /**
+   * 展示标记：该原件已推送共享（2026-12-30 去重机制）。
+   * 值 = 对应共享副本的 id。仅由 dedupeSharedCopies 在**克隆对象上**标注，
+   * 不落盘——不落数据、只用于前端渲染「共享」徽章与「已共享」按钮状态。
+   */
+  sharedId?: string;
 }
 
 let personasCache: Persona[] = [];

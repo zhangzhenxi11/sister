@@ -27,6 +27,8 @@ export interface Persona {
   materialIds: string[];
   /** 是否共享人格（userId 为空，所有人可见）——后端 /learn/personas 已返回 */
   shared?: boolean;
+  /** 该原件已推送共享（对应共享副本的 id）——后端去重时标注，用于渲染共享徽章 */
+  sharedId?: string;
 }
 
 interface LearnState {
@@ -92,6 +94,8 @@ export const useLearnStore = create<LearnState>()(
                 materialIds: Array.isArray(p.materialIds) ? (p.materialIds as string[]) : [],
                 // 共享人格 = userId 为空（所有人可见）
                 shared: !p.userId,
+                // 原件已推送共享（后端去重时标注的副本 id）
+                sharedId: (p.sharedId as string | undefined) ?? undefined,
               })),
             });
           }

@@ -105,3 +105,38 @@ export function sharedCopyOf(userId: string, name: string, sourceUserId?: string
     p => !p.userId && p.name === name && (p.sourceUserId === sourceUserId || p.sourceUserId === userId),
   );
 }
+
+/**
+ * 展示层去重（2026-12-30 · 共享后重复显示 bug 修复）。
+ *
+ * 问题：推送共享 = 复制一份共享副本（userId=null、sourceUserId=来源 uid），
+ * 原件还在 → 来源用户（或 owner 本尊）的列表里同一人格出现两次（原件+副本）。
+ * 用户要求：只显示一份卡片，共享状态以标记呈现。
+ *
+ * 规则（只返回新数组，**克隆标注，绝不改缓存对象**）：
+ *   - 共享副本能在列表里找到原件（原件 userId == 副本 sourceUserId 且同名）
+ *     → 隐藏副本；
+ *   - 原件存在对应共享副本 → 克隆原件并标注 `sharedId`（=副本 id），
+ *     供前端渲染「共享」徽章与「已共享」按钮状态；
+ *   - 其他用户列表里没有私有原件 → 副本照常显示（无重复）。
+ */
+export function dedupeSharedCopies(list: Persona[]): Persona[] {
+  const copies = list.filter(p => !p.userId && p.sourceUserId);
+  const result: Persona[] = [];
+  for (const p of list) {
+    if (!p.userId && p.sourceUserId) {
+      // 共享副本：原件在列表里 → 隐藏副本
+      const hasOriginal = list.some(o => o.userId === p.sourceUserId && o.name === p.name);
+      if (hasOriginal) continue;
+      result.push(p);
+    } else {
+      // 原件：存在对应共享副本 → 克隆标注 sharedId
+      const copy = p.userId
+        ? copies.find(c => c.sourceUserId === p.userId && c.name === p.name)
+        : undefined;
+      if (copy) result.push({ ...p, sharedId: copy.id });
+      else result.push(p);
+    }
+  }
+  return result;
+}

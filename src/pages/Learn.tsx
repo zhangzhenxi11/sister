@@ -941,7 +941,7 @@ export default function Learn() {
                       <div>
                         <h3 className="font-semibold flex items-center gap-1.5">
                           {persona.name}
-                          {persona.shared && (
+                          {(persona.shared || persona.sharedId) && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-normal">
                               共享
                             </span>
@@ -990,21 +990,21 @@ export default function Learn() {
                       <RefreshCw className="w-3 h-3" />
                       反思优化
                     </button>
-                    {/* 推送共享：所有用户可见（无需审核）。已共享的显示「已共享」 */}
+                    {/* 推送共享：所有用户可见（无需审核）。已共享（副本或原件已推送）的显示「已共享」 */}
                     <button
                       onClick={() => handlePublishPersona(persona)}
-                      disabled={publishingId === persona.id || persona.shared}
+                      disabled={publishingId === persona.id || persona.shared || Boolean(persona.sharedId)}
                       className={`flex-1 py-2 rounded-lg text-xs flex items-center justify-center gap-1 disabled:opacity-60 ${
-                        persona.shared
+                        persona.shared || persona.sharedId
                           ? 'bg-emerald-500/20 text-emerald-700'
                           : persona.isActive
                             ? 'bg-white/20 hover:bg-white/30'
                             : 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100'
                       }`}
-                      title={persona.shared ? '已共享给所有用户' : '推送到共享库，所有用户可见'}
+                      title={persona.shared || persona.sharedId ? '已共享给所有用户' : '推送到共享库，所有用户可见'}
                     >
                       <Upload className="w-3 h-3" />
-                      {persona.shared ? '已共享' : publishingId === persona.id ? '推送中…' : '推送共享'}
+                      {persona.shared || persona.sharedId ? '已共享' : publishingId === persona.id ? '推送中…' : '推送共享'}
                     </button>
                     <button
                       onClick={() => setShowPersonaDetail(persona.id)}

@@ -70,3 +70,48 @@ test('makeSharedCopy：每次生成不同的 shared id（不冲突）', () => {
   const b = makeSharedCopy(source as never);
   assert.notEqual(a.id, b.id);
 });
+
+/* ---------- dedupeSharedCopies：展示层去重（2026-12-30 共享重复 bug） ---------- */
+
+test('dedupeSharedCopies：原件在列表时隐藏副本，原件标注 sharedId（克隆不改原对象）', async () => {
+  const { dedupeSharedCopies } = await import('../services/personaShare.js');
+  const { makeSharedCopy: mk } = await import('../services/personaShare.js');
+  const original = makePersona({ id: 'p-1', userId: 'u-1', name: '知微' });
+  const copy = mk(original as never, new Date('2026-12-29T00:00:00Z'));
+
+  const out = dedupeSharedCopies([original as never, copy as never]);
+
+  // 只剩一份（原件），且标注了 sharedId（指向副本 id）
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'p-1');
+  assert.equal(out[0].sharedId, copy.id);
+  // 原对象不被标注（克隆，不污染缓存）
+  assert.equal((original as { sharedId?: string }).sharedId, undefined);
+});
+
+test('dedupeSharedCopies：列表无原件时副本照常显示（其他群友视角无重复）', async () => {
+  const { dedupeSharedCopies } = await import('../services/personaShare.js');
+  const { makeSharedCopy: mk } = await import('../services/personaShare.js');
+  const original = makePersona({ id: 'p-1', userId: 'u-1', name: '知微' });
+  const copy = mk(original as never, new Date('2026-12-29T00:00:00Z'));
+
+  // 其他成员视角：只有共享副本，没有 u-1 的原件
+  const out = dedupeSharedCopies([copy as never]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, copy.id);
+});
+
+test('dedupeSharedCopies：同名不同来源各配各的，不互相隐藏', async () => {
+  const { dedupeSharedCopies } = await import('../services/personaShare.js');
+  const { makeSharedCopy: mk } = await import('../services/personaShare.js');
+  const a = makePersona({ id: 'p-a', userId: 'u-1', name: '知微' });
+  const b = makePersona({ id: 'p-b', userId: 'u-2', name: '知微' });
+  const copyB = mk(b as never, new Date('2026-12-29T00:00:00Z'));
+
+  // u-2 的原件 + u-2 的副本去重；u-1 的原件不受影响
+  const out = dedupeSharedCopies([a as never, b as never, copyB as never]);
+  assert.equal(out.length, 2);
+  assert.equal(out.some(p => p.id === 'p-a'), true);
+  const bDecorated = out.find(p => p.id === 'p-b');
+  assert.equal(bDecorated?.sharedId, copyB.id);
+});
