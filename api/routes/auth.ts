@@ -86,10 +86,6 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
     return;
   }
   const { passcode, nickname, pin } = req.body || {};
-  if (String(passcode || '') !== GROUP_PASSCODE) {
-    res.status(403).json({ success: false, error: '口令不正确' });
-    return;
-  }
   const name = String(nickname || '').trim();
   if (!name || name.length > 20) {
     res.status(400).json({ success: false, error: '请填写昵称（1-20 个字符）' });
@@ -101,9 +97,18 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
   const accountKey = `pc:${name}`;
   let user = findUserByPhone(accountKey);
 
-  // 已被管理员禁用：优先于审核判断（禁用是更强的手段）
+  // 已被管理员禁用：优先于一切判断（禁用是更强的手段）
   if (user && user.status === 'disabled') {
     res.status(403).json({ success: false, error: '账号已被禁用，请联系管理员' });
+    return;
+  }
+
+  // 群口令的角色 = 「群准入凭证」，只在创建账号时出示一次（2026-12-30 用户定稿）：
+  //   - 已设个人口令的老账号：个人口令即完整凭证，跳过群口令校验
+  //   - 新账号 / 未设口令的存量账号：仍需群口令（防外人建号、防抢设占坑）
+  const groupPasscodeRequired = !(user && isApproved(user) && user.pinHash);
+  if (groupPasscodeRequired && String(passcode || '') !== GROUP_PASSCODE) {
+    res.status(403).json({ success: false, error: '口令不正确' });
     return;
   }
 
@@ -190,6 +195,39 @@ router.post('/passcode-login', (req: Request, res: Response): void => {
   const token = signToken(user.id, user.phone);
   console.log(`[auth] 口令登录: ${name}`);
   res.json({ success: true, data: { token, isNewUser: false, user: sanitizeUser(user) } });
+});
+
+/**
+ * 账号状态查询（2026-12-30：登录表单按昵称动态显隐群口令框）
+ *
+ * 前端在昵称输入完成后调用，决定渲染哪些输入框：
+ *   - new      → 昵称未注册：显示「群口令 + 个人口令」（注册三件套）
+ *   - needsPin → 存量账号未设口令：显示全部框（首登自设，防占坑仍需群口令）
+ *   - known    → 已设口令的正式账号：只显示「个人口令」（群口令使命已完成）
+ *   - pending / rejected / disabled → 对应提示，禁用登录
+ *
+ * 安全说明：此接口会暴露「昵称是否已注册」。5 人内测群的威胁模型下可接受
+ * （昵称本就互相可见，登录接口的错误差异也天然泄露同样的信息）。
+ * 不返回任何账号内容，仅状态枚举。
+ */
+router.post('/account-state', (req: Request, res: Response): void => {
+  if (AUTH_MODE !== 'passcode' || !GROUP_PASSCODE) {
+    res.status(403).json({ success: false, error: '当前未开放口令登录' });
+    return;
+  }
+  const name = String((req.body || {}).nickname || '').trim();
+  if (!name || name.length > 20) {
+    res.status(400).json({ success: false, error: '请填写昵称（1-20 个字符）' });
+    return;
+  }
+  const user = findUserByPhone(`pc:${name}`);
+  let state: 'new' | 'needsPin' | 'known' | 'pending' | 'rejected' | 'disabled';
+  if (!user) state = 'new';
+  else if (user.status === 'disabled') state = 'disabled';
+  else if (user.approvalStatus === 'rejected') state = 'rejected';
+  else if (!isApproved(user)) state = 'pending';
+  else state = user.pinHash ? 'known' : 'needsPin';
+  res.json({ success: true, data: { state } });
 });
 
 router.post('/sms/send', (req: Request, res: Response): void => {

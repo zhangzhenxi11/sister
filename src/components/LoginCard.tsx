@@ -20,6 +20,14 @@ export default function LoginCard() {
   /** 口令明文可见切换（2026-12-30 用户要求：自己输入的能检查） */
   const [showPasscode, setShowPasscode] = useState(false);
   const [showPin, setShowPin] = useState(false);
+  /**
+   * 昵称对应账号的状态（2026-12-30：老账号重登不再出示群口令）。
+   * known = 已设个人口令的正式账号 → 隐藏群口令框；
+   * unknown/new/needsPin → 显示群口令框（注册与首登自设仍需群准入）。
+   */
+  type AccountState = 'unknown' | 'new' | 'needsPin' | 'known' | 'pending' | 'rejected' | 'disabled';
+  const [accountState, setAccountState] = useState<AccountState>('unknown');
+  const [stateBusy, setStateBusy] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [error, setError] = useState('');
   /** 申请已提交、等待审核的提示（非错误态） */
@@ -81,6 +89,25 @@ export default function LoginCard() {
     }
   };
 
+  /** 昵称输入完成（失焦）后查询账号状态，决定显隐群口令框 */
+  const checkAccountState = async () => {
+    const name = nickname.trim();
+    if (!name) return;
+    setStateBusy(true);
+    try {
+      const res = await fetch('/api/auth/account-state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nickname: name }),
+      });
+      const json = await res.json();
+      if (json?.success && json.data?.state) {
+        setAccountState(json.data.state as AccountState);
+      }
+    } catch { /* 查询失败保持 unknown，显示全部输入框（保守默认） */ }
+    finally { setStateBusy(false); }
+  };
+
   const handlePasscodeLogin = async () => {
     setError('');
     setPendingMsg('');
@@ -89,7 +116,12 @@ export default function LoginCard() {
       const res = await fetch('/api/auth/passcode-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ passcode, nickname, pin }),
+        // 老账号（known）不携带群口令：个人口令即完整凭证
+        body: JSON.stringify({
+          passcode: accountState === 'known' ? '' : passcode,
+          nickname,
+          pin,
+        }),
       });
       const json = await res.json();
       if (!json?.success) {
@@ -116,40 +148,49 @@ export default function LoginCard() {
           <KeyRound className="w-5 h-5 text-indigo-600" />
           <h2 className="font-semibold">口令登录</h2>
         </div>
-        <p className="text-xs text-gray-400">群口令 + 昵称 + 个人口令；数据按昵称独立保存</p>
-        <input
-          type="text"
-          placeholder="昵称（你在群里的称呼）"
-          value={nickname}
-          onChange={e => setNickname(e.target.value)}
-          maxLength={20}
-          autoComplete="username"
-          name="nickname"
-          className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
-        />
+        <p className="text-xs text-gray-400">昵称 + 个人口令；数据按昵称独立保存</p>
         <div className="relative">
           <input
-            type={showPasscode ? 'text' : 'password'}
-            placeholder="群口令"
-            value={passcode}
-            onChange={e => setPasscode(e.target.value)}
-            autoComplete="off"
-            name="group-passcode"
-            data-1p-ignore
-            data-lpignore="true"
-            data-bwignore
-            data-form-type="other"
+            type="text"
+            placeholder="昵称（你在群里的称呼）"
+            value={nickname}
+            onChange={e => { setNickname(e.target.value); setAccountState('unknown'); }}
+            onBlur={() => void checkAccountState()}
+            maxLength={20}
+            autoComplete="username"
+            name="nickname"
             className="w-full rounded-xl border border-gray-200 px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
           />
-          <button
-            type="button"
-            onClick={() => setShowPasscode(v => !v)}
-            aria-label={showPasscode ? '隐藏群口令' : '显示群口令'}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-indigo-500"
-          >
-            {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-          </button>
+          {stateBusy && (
+            <Loader2 className="w-4 h-4 animate-spin absolute right-3 top-1/2 -translate-y-1/2 text-gray-300" />
+          )}
         </div>
+        {/* 群口令 = 群准入凭证：仅注册新账号 / 老账号首设口令时出示（2026-12-30） */}
+        {accountState !== 'known' && (
+          <div className="relative">
+            <input
+              type={showPasscode ? 'text' : 'password'}
+              placeholder="群口令"
+              value={passcode}
+              onChange={e => setPasscode(e.target.value)}
+              autoComplete="off"
+              name="group-passcode"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
+              data-form-type="other"
+              className="w-full rounded-xl border border-gray-200 px-4 py-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPasscode(v => !v)}
+              aria-label={showPasscode ? '隐藏群口令' : '显示群口令'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-indigo-500"
+            >
+              {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        )}
         <div className="relative">
           <input
             type={showPin ? 'text' : 'password'}
@@ -170,10 +211,38 @@ export default function LoginCard() {
             {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
           </button>
         </div>
-        <p className="text-[11px] text-gray-400 leading-relaxed">
-          个人口令是你的账号钥匙：新账号首次设置后每次登录必用；
-          老账号首次填写即自动设置；忘记时找管理员重置（管理员看不到你的口令）。
-        </p>
+        {/* 状态提示：按昵称查到的账号状态给对应文案 */}
+        {accountState === 'known' && (
+          <p className="text-[11px] text-gray-400 leading-relaxed">
+            老账号登录：个人口令即完整凭证，无需群口令。忘记口令找管理员重置。
+          </p>
+        )}
+        {accountState === 'new' && (
+          <p className="text-[11px] text-indigo-500 leading-relaxed">
+            新账号注册：需群口令验证群身份 + 设置个人口令（4-12 位字母或数字），
+            提交后等待管理员审核。
+          </p>
+        )}
+        {accountState === 'needsPin' && (
+          <p className="text-[11px] text-amber-600 leading-relaxed">
+            此账号首次启用个人口令：填写群口令 + 要设置的个人口令，首次设置即生效。
+          </p>
+        )}
+        {accountState === 'pending' && (
+          <p className="text-[11px] text-amber-600 leading-relaxed">此昵称的申请正在审核中，请耐心等待管理员批准。</p>
+        )}
+        {accountState === 'rejected' && (
+          <p className="text-[11px] text-red-500 leading-relaxed">此昵称的申请未通过审核，如有疑问请联系管理员。</p>
+        )}
+        {accountState === 'disabled' && (
+          <p className="text-[11px] text-red-500 leading-relaxed">此账号已被禁用，请联系管理员。</p>
+        )}
+        {(accountState === 'unknown') && (
+          <p className="text-[11px] text-gray-400 leading-relaxed">
+            个人口令是你的账号钥匙：新账号注册时设置，老账号登录只需昵称 + 个人口令；
+            忘记时找管理员重置（管理员看不到你的口令）。
+          </p>
+        )}
         {error && <p className="text-xs text-red-500">{error}</p>}
         {pendingMsg && (
           <div className="rounded-xl bg-amber-50 border border-amber-200 p-3">
@@ -186,11 +255,19 @@ export default function LoginCard() {
         )}
         <button
           onClick={handlePasscodeLogin}
-          disabled={busy === 'login' || !nickname.trim() || !passcode || !pin.trim()}
+          disabled={
+            busy === 'login' ||
+            !nickname.trim() ||
+            !pin.trim() ||
+            (accountState !== 'known' && !passcode) ||
+            accountState === 'pending' ||
+            accountState === 'rejected' ||
+            accountState === 'disabled'
+          }
           className="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 text-white font-medium disabled:opacity-40 flex items-center justify-center gap-2"
         >
           {busy === 'login' && <Loader2 className="w-4 h-4 animate-spin" />}
-          进入
+          {accountState === 'new' ? '提交申请' : '进入'}
         </button>
       </div>
     );
