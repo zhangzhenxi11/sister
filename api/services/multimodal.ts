@@ -148,6 +148,65 @@ async function ocrTallImageInSlices(filePath: string): Promise<string> {
   }
 }
 
+/**
+ * 抽取 PDF 内嵌的 JPEG 图片（2026-12-31，对照实验结论：这批资料的关键信息在聊天截图里，
+ * pdf-parse 纯文字读不到——「小黑板四个字」在图片中）。
+ *
+ * 实现：在字节流里找 JPEG 起止标记（FFD8 ... FFD9）。PDF 里图片以 DCTDecode 流存储，
+ * 字节仍是合法 JPEG。只取完整的（有起止标记的），解码失败的由调用方兜底。
+ * @returns 图片 Buffer 列表
+ */
+function extractPdfImages(filePath: string): Buffer[] {
+  try {
+    const buf = fs.readFileSync(filePath);
+    const images: Buffer[] = [];
+    const starts: number[] = [];
+    for (let i = 0; i < buf.length - 2; i++) {
+      if (buf[i] === 0xFF && buf[i + 1] === 0xD8 && buf[i + 2] === 0xFF) starts.push(i);
+    }
+    for (const st of starts) {
+      let end = -1;
+      for (let i = st + 2; i < buf.length - 1; i++) {
+        if (buf[i] === 0xFF && buf[i + 1] === 0xD9) { end = i + 2; break; }
+      }
+      if (end > st + 100) images.push(buf.subarray(st, end));
+    }
+    return images;
+  } catch (err) {
+    console.warn('[pdf] 内嵌图片抽取失败（不影响文字解析）:', errorMessage(err));
+    return [];
+  }
+}
+
+/** 把每张图交给视觉模型转录（附带轻量说明，控制 token） */
+async function transcribePdfImages(images: Buffer[]): Promise<string[]> {
+  const out: string[] = [];
+  let i = 0;
+  for (const img of images) {
+    i++;
+    try {
+      const uri = `data:image/jpeg;base64,${img.toString('base64')}`;
+      const openai = getOpenAI();
+      const response = await openai.chat.completions.create({
+        model: getModel(),
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: '完整转录这张图里的所有文字（含聊天截图逐条对话、标注、标题）。只输出转录内容，不要评论。' },
+            { type: 'image_url', image_url: { url: uri, detail: 'high' } },
+          ],
+        }],
+        max_tokens: 1200,
+      });
+      const text = response.choices[0]?.message?.content?.trim();
+      if (text) out.push(`[PDF 内嵌图 ${i} 转录]\n${text}`);
+    } catch (err) {
+      console.warn(`[pdf] 内嵌图 ${i} 视觉转录失败（继续下一张）:`, errorMessage(err));
+    }
+  }
+  return out;
+}
+
 async function parsePdf(filePath: string): Promise<{ text: string; numpages: number }> {
   const { PDFParse } = await import('pdf-parse');
   const dataBuffer = fs.readFileSync(filePath);
@@ -505,7 +564,24 @@ export async function processPdf(filePath: string): Promise<ProcessedMaterial> {
   const data = await parsePdf(filePath);
 
   // 只归一化多余空白，保留段落换行，避免把全文压成一行丢失结构
-  const cleanContent = normalizeText(data.text);
+  let cleanContent = normalizeText(data.text);
+
+  // ★ 2026-12-31 对照实验结论：这批资料的关键信息在聊天截图/黑板图里，
+  // pdf-parse 纯文字读不到（「小黑板四个字」在图片中）。
+  // 所以：抽取 PDF 内嵌图片 → 视觉模型逐张转录 → 拼进 content。
+  // 失败不影响文字部分（尽力而为）。
+  let imageNotes: string[] = [];
+  try {
+    const images = extractPdfImages(filePath);
+    if (images.length > 0) {
+      imageNotes = await transcribePdfImages(images);
+      if (imageNotes.length > 0) {
+        cleanContent += '\n\n【图片资料（视觉转录，正文中的图/聊天截图）】\n' + imageNotes.join('\n\n');
+      }
+    }
+  } catch (err) {
+    console.warn('[pdf] 内嵌图处理失败，仅保留文字:', errorMessage(err));
+  }
 
   if (!cleanContent) {
     return {
@@ -531,7 +607,7 @@ export async function processPdf(filePath: string): Promise<ProcessedMaterial> {
     id: path.basename(filePath),
     content: cleanContent,
     summary,
-    metadata: { type: 'pdf', pageCount: data.numpages },
+    metadata: { type: 'pdf', pageCount: data.numpages, imageCount: imageNotes.length },
   };
 }
 

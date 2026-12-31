@@ -267,7 +267,7 @@ function buildPersonaContext(
     name?: string;
     description?: string;
     rules?: Array<{ name?: string; action?: string }>;
-    knowledgeGraph?: Array<{ id: string; type?: string; content?: string; parentId?: string; evidence?: string; weight?: number }>;
+    knowledgeGraph?: Array<{ id: string; type?: string; content?: string; parentId?: string; evidence?: string; when?: string; weight?: number }>;
   },
   query?: string,
 ): string {

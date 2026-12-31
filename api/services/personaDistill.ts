@@ -28,6 +28,12 @@ import type { KnowledgeNode } from './personaAgent.js';
 export interface ExtractedPoint {
   /** 可复述的观点（一句话，<= 60 字） */
   point: string;
+  /**
+   * 适用情境 / 触发条件（2026-12-31 吸收「情境化行动指引」）：
+   * 这条观点在什么局面下用、看到什么信号、该怎么做——把知识从「孤立观点」变成
+   * 「情境→行动」。<= 40 字，可空（非一切资料都有情境）。
+   */
+  when?: string;
   /** 主题（用于归到哪个 branch）—— LLM 自由给；归并时按相似度聚 */
   theme?: string;
   /** 原文佐证（原句摘录，<= 120 字，可空） */
@@ -73,6 +79,14 @@ export interface DistillResult {
     points: number;
     branches: number;
     leaves: number;
+    /** 质量指标（2026-12-31）：带原文依据的叶子数（evidence 非空） */
+    leavesWithEvidence?: number;
+    /** 质量指标：含对话/案例的叶子数（evidence 里有引号对话或「我方/对方」形态） */
+    caseLeaves?: number;
+    /** ★总图（2026-12-31）：多份资料合并成的主题章数（chapter 节点数） */
+    chapters?: number;
+    /** ★总图：总图是否建立成功（false=资料少/LLM 不可用，退回各自森林） */
+    mapOk?: boolean;
     durationMs: number;
     /** 诊断：模型返回的原始样本（抽取为空时便于排查，最多 3 条） */
     rawSamples?: string[];
@@ -124,6 +138,8 @@ function normalizePoints(raw: unknown): ExtractedPoint[] {
         point: p,
         theme: pick(o.theme) ?? pick(o['主题']) ?? pick(o.category) ?? pick(o['类别']),
         evidence: pick(o.evidence) ?? pick(o['原文']) ?? pick(o['原文佐证']) ?? pick(o['依据']),
+        // 情境（2026-12-31）：when / 适用情境 / 触发条件 三种叫法都收
+        when: pick(o.when) ?? pick(o['适用情境']) ?? pick(o['情境']) ?? pick(o['触发条件']) ?? pick(o['条件']),
       });
     }
   }
@@ -175,21 +191,26 @@ function buildExtractPrompt(chunk: TextChunk, materialTitle: string, totalChunks
   return `下面是一份学习资料《${materialTitle}》的第 ${chunk.index + 1}/${totalChunks} 块。
 请从这块内容里抽出「可复述的独立观点」——即这条资料想教人的判断/原则/方法/常见误区/案例启示。
 **这块是正文，务必抽取：能抽几条就抽几条，最少 1 条**（只有整块完全是目录/版权/页码这类无信息内容，才返回空数组）。
-内容哪怕是**故事/案例/对话**，也要从中提炼出它想说明的道理或方法（例：一段搭讪故事 → 「先观察目标状态再接近」）。
-每条用一句话说清（<= 60 字）。
 
+★ 三条硬规则（2026-12-31 用户实测结论 + 情境化改造）：
+① 如果内容是**对话/案例/聊天记录**，**必须保留原话**——在 evidence 里逐字摘录关键对话（含对方的反应/心理活动标注），不要改写成抽象结论；
+② 观点（point）照常抽，但**每条观点必须挂上能支撑它的原话/案例片段**（evidence 不许空着糊弄——找不到原文依据的观点宁可不抽）；
+③ 每条观点尽量补一个 **when（适用情境/触发条件）**——「什么局面下用、看到什么信号、该怎么做」，把知识写成「情境→行动」而不是孤立道理；资料里没有明确情境时省略该字段，不要凭空编。
+
+每条用一句话说清观点（<= 60 字）。
 只输出 JSON：
-{ "points": [ { "point": "一句可复述的观点", "theme": "所属主题（2-8字）", "evidence": "原文佐证片段（<=120字，可空）" } ] }
+{ "points": [ { "point": "一句可复述的观点", "when": "适用情境/触发条件（<=40字，如：女生突然不回消息时）", "theme": "所属主题（2-8字）", "evidence": "【原文依据】逐字摘录（<=200字；对话/案例必须原样保留，含心理活动标注）" } ] }
 
 要求：
-1. point 要独立可懂（脱离原文也能理解），不要写\"本文说了\"这类元描述；
+1. point 要独立可懂（脱离原文也能理解），不要写"本文说了"这类元描述；
 2. 优先抽取: 判断标准 / 原则 / 方法步骤 / 常见误区 / 案例启示；
 3. **尽量抽满 3 条**（只要内容里有多条信息就都抽出来，不要只给 1 条就交差）；
-4. theme 用来归类（比如\"开场\"\"推拉\"\"三阶段理论\"），同一主题尽量用同一词；
-5. 只输出 JSON。`;
+4. theme 用来归类（比如"开场""推拉""三阶段理论"），同一主题尽量用同一词；
+5. evidence 是必填的：优先逐字摘录原文（对话、案例、关键句），不要凭空归纳；
+6. when 尽量填（写清楚「在什么情境下」用这条；没有明确情境可省略，不许编造）；
+7. 只输出 JSON。`;
 }
 
-/** 把观点集合拼成层级树：root → branch(主题) → leaf(观点) */
 function buildTree(
   materialId: string,
   materialTitle: string,
@@ -258,6 +279,7 @@ function buildTree(
       parentId: branch.id,
       sourceMaterialId: materialId,
       evidence: p.evidence,
+      ...(p.when && p.when.trim() ? { when: p.when.trim() } : {}),
       weight: 1,
       createdAt: now,
     });
@@ -369,6 +391,14 @@ export async function distillPersonaMaterial(input: {
 
   const tree = buildTree(input.id, input.title, allPoints);
 
+  // 质量指标（2026-12-31）：evidence 覆盖率 + 案例保留数
+  const leafNodes = tree.nodes.filter(n => n.type !== 'root' && n.type !== 'branch');
+  const leavesWithEvidence = leafNodes.filter(n => (n.evidence || '').trim().length > 0).length;
+  const caseLeaves = leafNodes.filter(n => {
+    const ev = (n.evidence || '');
+    return /(?:[：:]|"[^"]{2,}")/.test(ev) || /我方|对方|她说|他说|女生说|男生说/.test(ev);
+  }).length;
+
   return {
     tree,
     stats: {
@@ -378,14 +408,169 @@ export async function distillPersonaMaterial(input: {
       points: allPoints.length,
       branches: tree.branches,
       leaves: tree.leaves,
+      leavesWithEvidence,
+      caseLeaves,
       durationMs: Date.now() - start,
       ...(rawSamples.length > 0 ? { rawSamples } : {}),
     },
   };
 }
 
+/* ==================== 总图：多份资料的「章节」归纳（2026-12-31） ==================== */
+
+/**
+ * 总图节点类型：'map' 是整棵人格树的总根，'chapter' 是主题章（目录）。
+ * ⚠️ 不加进 personaAgent 的 KnowledgeNode.type 联合类型（避免下游 record 全量补键），
+ *    这里用节点字符串判断 + 泛型参数传递。
+ */
+export interface MapNode {
+  id: string;
+  type: 'map' | 'chapter';
+  content: string;
+  parentId?: string;
+  weight: number;
+  createdAt: Date;
+}
+
+export interface ChapterPlan {
+  name: string;
+  /** 该章涵盖的资料下标（0-based） */
+  materials: number[];
+  /** 该章一句话说明（可选） */
+  desc?: string;
+}
+
+/**
+ * 用一次 LLM 把「若干份资料的 branch 主题列表」归纳成 4~10 个**主题章**（目录）。
+ *
+ * 调用时机：所有资料各自蒸馏完（拿到每份资料的 branch 名）之后、buildTree 之前。
+ * 调用失败/LLM 不可用 → 返回 null（调用方退回「各自一棵树」的旧结构，不报错）。
+ *
+ * 设计要点：
+ * - 输入很小（每份资料只给 branch 名，不是正文），一次调用即可；
+ * - 章名用**简短名词短语**（用户原话「字数少、清晰即可」），要求 2~8 字；
+ * - 每章必须至少覆盖一份资料，资料下标越界/重复的容错丢弃。
+ */
+export async function mapChapters(
+  materials: Array<{ title: string; branches: string[] }>,
+  opts?: { label?: string; totalMaterials?: number },
+): Promise<ChapterPlan[] | null> {
+  if (materials.length < 2) return null; // 单份资料不需要总图
+  const overview = materials
+    .map((m, i) => `${i}. 《${m.title}》 — 分支：${m.branches.join('、') || '（无分支）'}`)
+    .join('\n');
+  const prompt = `下面是一批学习资料的目录（只有资料标题和它内部的主题分支，没有正文）。
+请站在「读者怎么学」的角度，把这些资料归纳成主题章（相当于一本书的目录）：
+- 章数 = 资料份数（当前共 ${materials.length} 份资料 → 输出 ${materials.length} 章），**每章对应且只对应一份资料**（materials 数组只放 1 个下标，不要一章多份、不要漏掉任何一份、不要造出没有资料的章）；
+- 每章是一个简短的名词短语，2~8 个字，清晰即可（如「问题解析」「开场」「场景应对」「案例分析」），不要写完整句子；
+- 只输出 JSON：{"chapters":[{"name":"章名","desc":"一句话说明（<=30字）","materials":[单个下标]}]}
+
+资料清单（下标: 标题 — 分支）：
+${overview}`;
+  try {
+    const { data, mock } = await chatJSON<{ chapters?: unknown }>({
+      label: opts?.label || 'persona/distill#map',
+      system: '你是知识结构整理专家。把资料归成清晰的章节目录。只输出 JSON。',
+      user: prompt,
+      temperature: 0.2,
+      maxTokens: 1200,
+      mock: { chapters: [] },
+    });
+    if (mock) return null;
+    const raw = (data && typeof data === 'object' && 'chapters' in data ? (data as { chapters?: unknown }).chapters : data) as unknown;
+    let arr: unknown[];
+    if (Array.isArray(raw)) arr = raw;
+    else if (raw && typeof raw === 'object') {
+      const o = raw as Record<string, unknown>;
+      const found = [o.chapters, o.list, o.items, o.data].find(Array.isArray);
+      arr = (found as unknown[] | undefined) || [];
+    } else arr = [];
+    const out: ChapterPlan[] = [];
+    const seenNames = new Set<string>();
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const o = item as Record<string, unknown>;
+      const name = [o.name, o.title, o.chapter, o['章名'], o['名称']]
+        .find(v => typeof v === 'string' && v.trim()) as string | undefined;
+      if (!name) continue;
+      const nm = name.trim().slice(0, 12);
+      const key = nm.replace(/\s+/g, '');
+      if (seenNames.has(key)) continue;
+      seenNames.add(key);
+      const ms = Array.isArray(o.materials) ? o.materials : [];
+      const idx = Array.from(new Set(ms
+        .map(v => (typeof v === 'number' ? v : Number(v)))
+        .filter(n => Number.isInteger(n) && n >= 0 && n < materials.length)));
+      if (idx.length === 0) continue;
+      out.push({
+        name: nm,
+        desc: typeof o.desc === 'string' ? o.desc.slice(0, 40) : undefined,
+        materials: idx,
+      });
+    }
+    if (out.length === 0) return null;
+    if (out.length > 12) return out.slice(0, 12);
+    return out;
+  } catch (e) {
+    console.warn('[personaDistill] 总图归纳失败，退回各自森林:', errorMessage(e, String(e)));
+    return null;
+  }
+}
+
+/**
+ * 在「每份资料一棵树」之上挂一层总图：
+ *   map（总根）→ chapter（主题章）→ 各资料的 root → branch → leaf
+ *
+ * 返回新节点数组（总图节点在前，原节点 parent 改写为 chapterId；资料 root 的 parentId 由无变有）。
+ */
+export function attachChapterMap(
+  nodes: KnowledgeNode[],
+  roots: KnowledgeNode[],
+  chapters: ChapterPlan[],
+): { nodes: KnowledgeNode[]; chapters: number } {
+  const now = new Date();
+  const mapId = 'map-root';
+  const out: KnowledgeNode[] = [];
+  const mapNode: KnowledgeNode = {
+    id: mapId, type: 'root', content: '总图', weight: 1, createdAt: now,
+  } as unknown as KnowledgeNode;
+  // 用字符串 type 标记 'map'，避免改 personaAgent 的联合类型
+  (mapNode as unknown as MapNode).type = 'map';
+  out.push(mapNode);
+
+  const chapterNodes: Array<KnowledgeNode & { id: string }> = chapters.map((c, i) => {
+    const n = {
+      id: `chapter-${i}`, type: 'chapter' as unknown as KnowledgeNode['type'], content: c.name,
+      parentId: mapId, weight: 1, createdAt: now,
+    };
+    return n as unknown as KnowledgeNode & { id: string };
+  });
+  out.push(...chapterNodes);
+
+  // 资料 root → 它所属 chapter（取第一个列出的 chapter；多章共用时以第一个为准，避免一节点多父）
+  const rootToChapter = new Map<string, string>();
+  chapters.forEach((c, ci) => {
+    for (const mi of c.materials) {
+      const r = roots[mi];
+      if (r && !rootToChapter.has(r.id)) rootToChapter.set(r.id, `chapter-${ci}`);
+    }
+  });
+  const cloned = nodes.map(n => {
+    if (n.type === 'root' && rootToChapter.has(n.id)) {
+      return { ...n, parentId: rootToChapter.get(n.id) };
+    }
+    return n;
+  });
+  out.push(...cloned);
+  return { nodes: out, chapters: chapterNodes.length };
+}
+
 /**
  * 多份资料依次蒸馏并合并成一棵森林（每份资料一个 root，共用同一函数）。
+ *
+ * ★总图（2026-12-31）：蒸馏完每份资料的树后，用一次 LLM 把各资料的 branch 主题
+ *   归纳成 4~10 个「主题章」，挂到总根 map-root 下（map → chapter → root → branch → leaf）。
+ *   资料少于 2 份 或 LLM 不可用 → 不加总图，退回各自一棵树。
  */
 export async function distillPersonaMaterials(
   materials: Array<{ id: string; title?: string; content: string }>,
@@ -415,11 +600,33 @@ export async function distillPersonaMaterials(
     if (stats.rawSamples) allRawSamples.push(...stats.rawSamples);
   }
 
+  // ★总图：把所有资料的 branch 主题列表交给一次 LLM，归纳成主题章，挂到总根下
+  let mapOk = false;
+  let chapters = 0;
+  if (materials.length >= 2 && roots.length === materials.length) {
+    const branchList = roots.map(r =>
+      nodes.filter(n => n.type === 'branch' && n.parentId === r.id).map(n => n.content),
+    );
+    const plans = await mapChapters(
+      materials.map((m, i) => ({ title: m.title || '学习资料', branches: branchList[i] || [] })),
+      // 传资料总数：正常每份资料只归一章（overview 已写明，这里再约束）
+      { totalMaterials: materials.length },
+    );
+    if (plans && plans.length > 0) {
+      const wrapped = attachChapterMap(nodes, roots, plans);
+      nodes.splice(0, nodes.length, ...wrapped.nodes);
+      chapters = wrapped.chapters;
+      mapOk = true;
+    }
+  }
+
   return {
     nodes,
     roots,
     stats: {
       ...totals,
+      chapters,
+      mapOk,
       durationMs: Date.now() - start,
       ...(allRawSamples.length > 0 ? { rawSamples: allRawSamples.slice(0, 5) } : {}),
     },
@@ -446,6 +653,7 @@ export function retrievePersonaContext(
     content?: string;
     parentId?: string;
     evidence?: string;
+    when?: string;
     weight?: number;
   }>,
   query: string,
@@ -456,9 +664,23 @@ export function retrievePersonaContext(
   const maxLeaves = opts?.maxLeaves ?? 8;
   const maxBranches = opts?.maxBranches ?? 4;
 
-  const roots = all.filter(n => n.type === 'root');
-  const branches = all.filter(n => n.type === 'branch');
-  const leaves = all.filter(n => n.type !== 'root' && n.type !== 'branch');
+  /**
+   * ★总图（2026-12-31）：识别 map / chapter 节点。
+   * 类型用字符串判断（不进 KnowledgeNode.type 联合），老数据没有这两个类型也能走下面的旧路径。
+   */
+  const isMap = (n: { type?: string }) => String(n.type) === 'map';
+  const isChapter = (n: { type?: string }) => String(n.type) === 'chapter';
+  const chapterNodes = all.filter(isChapter);
+  const hasMap = all.some(isMap);
+
+  // 节点 type 访问：把 unknown 类型收敛到字符串
+  const typeOf = (n: { type?: string }) => String(n.type || '');
+  const roots = all.filter(n => typeOf(n) === 'root');
+  const branches = all.filter(n => typeOf(n) === 'branch');
+  const leaves = all.filter(n => {
+    const t = typeOf(n);
+    return t !== 'root' && t !== 'branch' && t !== 'map' && t !== 'chapter';
+  });
   const byId = new Map(all.map(n => [n.id, n]));
 
   // ── 查询词：只取「有意义」的项，避免虚词把一切刷命中 ──
@@ -480,7 +702,10 @@ export function retrievePersonaContext(
   }
   const termsArr = [...terms];
   if (termsArr.length === 0) {
-    // 没有任何有效词 → 退化为「主题目录」（不给具体叶子，避免污染）
+    // 没有任何有效词 → 退化为「目录」（有总图给章目录，否则给主题目录；不给具体叶子，避免污染）
+    if (hasMap && chapterNodes.length > 0) {
+      return '■ 可用章节\n' + chapterNodes.slice(0, 12).map(c => `  - ${c.content}`).join('\n');
+    }
     return branches.length > 0
       ? '■ 可用主题\n' + branches.slice(0, 12).map(b => `  - ${b.content}`).join('\n')
       : '';
@@ -496,23 +721,72 @@ export function retrievePersonaContext(
   /** 一条命中：必须至少命中一个「非通用」词（bigram 命中的才算） */
   const hit = (text: string): boolean => scoreOf(text) > 0;
 
-  // ── 1) 叶子命中（主路径）：content + evidence + 父 branch 名 ──
+  // ── 1) 叶子命中（主路径）：content + evidence + 父 branch 名（+ 若挂了总图，再加章名） ──
+  /** 叶子所属 chapter 名：leaf → branch → root → chapter（有总图时） */
+  const chapterOfLeaf = (l: any): string => {
+    if (!hasMap) return '';
+    let cur = l;
+    for (let depth = 0; depth < 6 && cur?.parentId; depth++) {
+      cur = byId.get(cur.parentId);
+      if (!cur) break;
+      if (isChapter(cur)) return cur.content || '';
+    }
+    return '';
+  };
   const leafScored = leaves
     .map(l => {
       const parent = l.parentId ? byId.get(l.parentId) : undefined;
-      const text = `${l.content || ''} ${l.evidence || ''} ${parent?.content || ''}`;
+      const chapterName = chapterOfLeaf(l);
+      const text = `${l.content || ''} ${l.when || ''} ${l.evidence || ''} ${parent?.content || ''} ${chapterName}`;
       return { l, score: scoreOf(text), direct: hit(l.content || '') };
     })
     .filter(x => x.score > 0)
     .sort((a, b) => b.score - a.score || (a.direct === b.direct ? 0 : a.direct ? -1 : 1));
 
-  const picked = new Map<string, { id: string; content?: string; type?: string; parentId?: string; evidence?: string }>();
+  const picked = new Map<string, { id: string; content?: string; type?: string; parentId?: string; evidence?: string; when?: string }>();
   const addLeaf = (l: any) => {
     if (picked.size >= maxLeaves) return;
     picked.set(l.id, l);
   };
 
   for (const { l } of leafScored) addLeaf(l);
+
+  // ── 1.5) 总图章命中：问题里出现章名（或章的 desc 词）→ 优先取该章下的叶子 ──
+  if (hasMap && picked.size < maxLeaves) {
+    const chapterHits = chapterNodes
+      .map(c => ({ c, score: scoreOf(c.content || '') }))
+      .filter(x => x.score > 0)
+      .sort((x, y) => y.score - x.score)
+      .slice(0, maxBranches);
+    for (const { c } of chapterHits) {
+      if (picked.size >= maxLeaves) break;
+      // 章下的叶子：chapter → root(资料) → branch → leaf（深度不限，按 parentId 递归收）
+      const childrenOf = new Map<string, any[]>();
+      for (const n of all) {
+        if (!n.parentId) continue;
+        const list = childrenOf.get(n.parentId) ?? [];
+        list.push(n);
+        childrenOf.set(n.parentId, list);
+      }
+      const under: any[] = [];
+      const walk = (id: string, depth: number) => {
+        if (depth > 6) return;
+        for (const ch of childrenOf.get(id) ?? []) {
+          const t = typeOf(ch);
+          if (t === 'concept' || t === 'strategy' || t === 'example' || t === 'rule') under.push(ch);
+          else walk(ch.id, depth + 1);
+        }
+      };
+      walk(c.id, 0);
+      const ranked = under
+        .map(l => ({ l, score: scoreOf(`${l.content || ''} ${l.when || ''} ${l.evidence || ''}`) }))
+        .sort((x, y) => y.score - x.score);
+      for (const { l } of ranked) {
+        if (picked.size >= maxLeaves) break;
+        picked.set(l.id, l);
+      }
+    }
+  }
 
   // ── 2) 分支命中：只展开「该分支下最相关的叶子」，不整支全展开（避免 maxLeaves 失效） ──
   if (picked.size < maxLeaves) {
@@ -526,7 +800,7 @@ export function retrievePersonaContext(
       // 该分支下的叶子，按对该 query 的相关度排序，补位到上限
       const under = leaves
         .filter(l => l.parentId === b.id)
-        .map(l => ({ l, score: scoreOf(`${l.content || ''} ${l.evidence || ''}` ) }))
+        .map(l => ({ l, score: scoreOf(`${l.content || ''} ${l.when || ''} ${l.evidence || ''}`) }))
         .sort((x, y) => y.score - x.score);
       for (const { l } of under) {
         if (picked.size >= maxLeaves) break;
@@ -535,9 +809,9 @@ export function retrievePersonaContext(
     }
   }
 
-  // ── 3) 输出（层级缩进：■ 主题 → - 观点） ──
+  // ── 3) 输出（层级缩进：■ 主题 → - 观点）；有总图时在主题前加「章」行 ──
   const chosen = [...picked.values()];
-  const chosenLeaves = chosen.filter(n => n.type !== 'root' && n.type !== 'branch');
+  const chosenLeaves = chosen.filter(n => !['root', 'branch', 'map', 'chapter'].includes(String(n.type || '')));
   const byBranch = new Map<string, typeof chosenLeaves>();
   for (const l of chosenLeaves) {
     const key = l.parentId || '__orphan__';
@@ -547,11 +821,34 @@ export function retrievePersonaContext(
   }
 
   const lines: string[] = [];
+  /** evidence 超过这个长度就截断（默认 160；让原话在对话时能完整用上，不再 80 字砍半） */
+  const evidenceLimit = 160;
+  const emittedChapters = new Set<string>();
   for (const b of branches) {
     const ls = byBranch.get(b.id);
     if (!ls || ls.length === 0) continue;
+    if (hasMap) {
+      const chapterName = (() => {
+        // branch → root → chapter
+        let cur: any = b;
+        for (let depth = 0; depth < 5 && cur?.parentId; depth++) {
+          cur = byId.get(cur.parentId);
+          if (!cur) break;
+          if (isChapter(cur)) return cur.content || '';
+        }
+        return '';
+      })();
+      if (chapterName && !emittedChapters.has(chapterName)) {
+        emittedChapters.add(chapterName);
+        lines.push(`【${chapterName}】`);
+      }
+    }
     lines.push(`■ ${b.content}`);
-    for (const l of ls) lines.push(`  - ${l.content}${l.evidence ? '（原文：' + l.evidence.slice(0, 80) + '）' : ''}`);
+    for (const l of ls) {
+      // 情境优先（2026-12-31）：先「什么局面下」再观点，再原文依据
+      const whenPart = l.when ? `〔情境：${l.when}〕` : '';
+      lines.push(`  - ${whenPart}${l.content}${l.evidence ? '（原文：' + l.evidence.slice(0, evidenceLimit) + '）' : ''}`);
+    }
   }
   const orphan = byBranch.get('__orphan__');
   if (orphan && orphan.length > 0) {
@@ -559,9 +856,12 @@ export function retrievePersonaContext(
     for (const l of orphan) lines.push(`  - ${l.content}`);
   }
 
-  // ── 4) 完全没命中 → 只给主题目录（让模型知道树里有什么，不硬塞具体观点） ──
+  // ── 4) 完全没命中 → 只给目录（有总图给「章」目录；否则给主题目录） ──
   if (lines.length === 0) {
-    if (branches.length > 0) {
+    if (hasMap && chapterNodes.length > 0) {
+      lines.push('■ 可用章节（未命中具体问题，可参考以下章节）');
+      for (const c of chapterNodes.slice(0, 12)) lines.push(`  - ${c.content}`);
+    } else if (branches.length > 0) {
       lines.push('■ 可用主题（未命中具体问题，可参考以下主题）');
       for (const b of branches.slice(0, 12)) lines.push(`  - ${b.content}`);
     } else if (roots.length > 0) {

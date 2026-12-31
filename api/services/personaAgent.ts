@@ -35,6 +35,8 @@ export interface KnowledgeNode {
   sourceMaterialId?: string;
   /** 叶子观点在原文中的摘录（便于溯源/校对） */
   evidence?: string;
+  /** 适用情境/触发条件（2026-12-31 情境化）：什么局面下用这条——检索时优先展示 */
+  when?: string;
   embedding?: number[];
   /** 权重：检索打分用（weight*20）；随用户反馈动态加权/衰减，范围 0.2~3 */
   weight: number;
@@ -66,6 +68,12 @@ export interface PersonaStats {
     points: number;
     branches: number;
     leaves: number;
+    /** 质量指标（2026-12-31）：带原文依据的叶子数 / 含对话案例的叶子数 */
+    leavesWithEvidence?: number;
+    caseLeaves?: number;
+    /** 总图（2026-12-31）：主题章数 / 总图是否建立成功 */
+    chapters?: number;
+    mapOk?: boolean;
     durationMs: number;
     /** 诊断：模型原始返回样本（空抽取时留存，最多 5 条） */
     rawSamples?: string[];

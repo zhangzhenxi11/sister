@@ -57,6 +57,10 @@ router.post('/persona', trialGuard(), planningGuard(), async (req: Request, res:
           points: number;
           branches: number;
           leaves: number;
+          leavesWithEvidence?: number;
+          caseLeaves?: number;
+          chapters?: number;
+          mapOk?: boolean;
           durationMs: number;
           rawSamples?: string[];
         }
@@ -285,6 +289,9 @@ router.get('/persona/:id', (req: Request, res: Response): void => {
     branches: kg.filter(n => n.type === 'branch').length,
     leaves: kg.filter(n => n.type !== 'root' && n.type !== 'branch').length,
     themes: kg.filter(n => n.type === 'branch').map(n => n.content).slice(0, 30),
+    /** 总图（2026-12-31）：章节列表 map → chapter → root → branch → leaf */
+    hasMap: kg.some(n => String(n.type) === 'map'),
+    chapters: kg.filter(n => String(n.type) === 'chapter').map(n => n.content),
     distill: persona.stats?.distill ?? null,
   };
   res.json({ success: true, data: persona, treeSummary: summary });

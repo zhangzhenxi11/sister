@@ -46,6 +46,7 @@
 | `docs/自我提升规划.md` | 改造清单 P0-P3（含勾选进度） |
 | `docs/L4/README.md` | L4 内核资料索引 + 六道关卡表 + 落地边界 |
 | `docs/L4/九术资料库/` | xmind + 魅男笔记/底层逻辑/网聊速成班 PDF（九术人格蒸馏原料） |
+| `docs/L4/案例分析/` | 49 篇案例 PDF（15MB，含内嵌聊天截图；6 大主题目录 1-1~7-13）——蒸馏要视觉转录+保留原话 |
 | `docs/L5/` | 长期关系资料（情侣维护/升华）：三阶段·蜜月期危机·稳定期升维；3 讲义 docx+4 PDF+3 PNG——**用户想用时蒸馏成人格**（系统不预设层级） |
 | `CODE_WIKI.md` | 代码级架构说明（部分已过时，见 P3-6） |
 
@@ -146,6 +147,15 @@
 - **导师式帮回复 = Chat 主线**：腔调归导师 → 九术作知识依据 → 底线硬约束（selfContext）→ `styleContext` 仅染「可直接发的话术候选」
 - 投影管线（待固化）：xmind → seed → knowledge.db → 转换脚本 → persona 树；632 树里 420 九术节点是临时脚本产物
 - 待办：树检索语义化（先实测 bigram 召回）
+
+### ★人格蒸馏链路（2026-12-31 案例资料吸收改造）
+
+- 现状：`processPdf` 内嵌图视觉转录拼入 content → `distillPersonaMaterials` 每份资料**各自一棵树**（root→branch(LLM theme 相似度≥0.55 归并)→leaf，600 字块/80 重叠，并发 4，每块 1~3 点）
+- 质量硬规则（`buildExtractPrompt`）：对话/案例必须原话保留在 evidence(≤200 字，含心理活动标注)；每条 point 必挂 evidence
+- 验收：`scripts/verify-persona.mjs`（evidence 覆盖率/案例数/空洞节点/抽样回查）；旧魅聊顾问 26% ❌，新链路 100% ✅
+- ⚠️ 已知层次弱点：evidence 在 prompt 注入时被 `slice(0, 80)` 截断（已提到 160）；49 篇=49 棵小森林、不合并；theme 自由填写，「四字」「双线」等专名会被归到「综合」；`generatePersonaFromMaterials` 只看前 60 条观点×1 次 LLM（人格定位上限）；单文件 600 字块是扁平抽取、无「章节」概念
+- ★总图（2026-12-31 B 方案）：`mapChapters`（1 次 LLM）→ `attachChapterMap` → map-root → chapter → root(branch) → leaf；章数=资料数、每章 1 份资料；检索先章命中（`【章名】` 输出），evidence 注入 160 字；无总图旧人格退回原路径
+- ★情境化（2026-12-31 吸收 DeepSeek ⑤）：`ExtractedPoint.when` / `KnowledgeNode.when`（「什么局面下用」），prompt 第 6 条要求尽量填、没情境可省不许编；检索注入前置 `〔情境：…〕`；7-2+5-1 实测 6/6 叶带 when
 
 ### ★Chat 内核觉察（commit 680e0c4）
 
