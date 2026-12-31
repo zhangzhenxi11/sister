@@ -225,8 +225,17 @@ export default function ReviewPanel({ fixedPersonId }: { fixedPersonId?: string 
   const { file, steps, running, result, portraitLink, error, setFile, clearFile, runReview, setResult } = useReviewStore();
   const { persons, activePersonId, load: loadPersons } = usePersonStore();
   const { personas, loadPersonas } = useLearnStore();
-  /** 复盘按哪套思路定位问题点：'' = 默认九术；否则是人格 id */
-  const [personaId, setPersonaId] = useState<string>('');
+  /**
+   * 复盘按哪套思路：'' = 默认九术；否则是人格 id。
+   * 2026-12-31 修：默认沿用 Chat 当前选的人格（localStorage 同一个 key），
+   * 此前写死 '' —— 用户在 Chat 选了最新人格，来复盘却仍按九术跑。
+   */
+  const [personaId, setPersonaId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('guanlan-chat-thought') || '';
+      return saved && saved !== 'jiushu' ? saved : '';
+    } catch { return ''; }
+  });
   const [personId, setPersonId] = useState<string>(fixedPersonId ?? '');
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [importMsg, setImportMsg] = useState('');
@@ -240,6 +249,22 @@ export default function ReviewPanel({ fixedPersonId }: { fixedPersonId?: string 
   useEffect(() => {
     void loadPersonas();
   }, [loadPersonas]);
+
+  // 人格列表加载后：①默认选中项失效则回 ''（明确九术，不发送无效 id）；
+  // ②本设备从未选过思路时，跟随账号在「多模态学习」里启用的人格
+  useEffect(() => {
+    if (personas.length === 0) return;
+    if (personaId) {
+      if (!personas.some(p => p.id === personaId)) setPersonaId('');
+      return;
+    }
+    let stored: string | null = null;
+    try { stored = localStorage.getItem('guanlan-chat-thought'); } catch { /* 忽略 */ }
+    if (!stored) {
+      const active = personas.find(p => p.isActive);
+      if (active) setPersonaId(active.id);
+    }
+  }, [personaId, personas]);
 
   useEffect(() => {
     if (fixedPersonId) {

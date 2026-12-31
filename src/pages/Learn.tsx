@@ -283,7 +283,7 @@ export default function Learn() {
                 `如非必要可删除其中一份，避免重复占用检索。`
               );
             } else if (data.degraded) showNotice(`「${file.name}」已处理，但向量服务降级为本地模式（可稍后重建索引）`);
-            else showNotice(`「${file.name}」已入库 ✓　下一步：勾选资料 → 点「一键AI分析创建人格」`);
+            else showNotice(`「${file.name}」已入库 ✓ 下一步：勾选资料 → 点「一键AI分析创建人格」`);
 
             // 上传完自动勾选这份新资料（省去用户再去列表里找）
             setSelectedMaterials(prev => prev.includes(m.id) ? prev : [...prev, m.id]);
@@ -518,6 +518,9 @@ export default function Learn() {
         materialIds: selectedMaterials,
       });
       setActivePersona(created.id);
+      // 同步 Chat 的「思路」偏好（2026-12-31 修）：Chat 只读这个 key，不同步会导致
+      // 新建/启用了人格，聊天却仍发 jiushu 走九术（表现为"用最新人格没效果"）
+      try { localStorage.setItem('guanlan-chat-thought', created.id); } catch { /* 忽略 */ }
       setCreatedPersonaName(created.name);
       setCreateDistill(distill ?? null);
       setShowCreatePersona(false);
@@ -540,6 +543,10 @@ export default function Learn() {
       const data = await res.json();
       if (data.success) {
         removePersona(persona.id);
+        // 避免 Chat 的偏好残留已删人格 id 导致静默回落九术
+        try {
+          if (localStorage.getItem('guanlan-chat-thought') === persona.id) localStorage.setItem('guanlan-chat-thought', 'jiushu');
+        } catch { /* 忽略 */ }
         showNotice(`已删除人格「${persona.name}」`);
       } else {
         showNotice('删除失败: ' + (data.error || '未知错误'));
@@ -557,7 +564,13 @@ export default function Learn() {
     } catch (error) {
       console.error('Activate error:', error);
     }
-    setActivePersona(persona.isActive ? null : persona.id);
+    const nextId = persona.isActive ? null : persona.id;
+    setActivePersona(nextId);
+    // 启用人格即同步为 Chat 当前思路；取消启用则若 Chat 正用它，回落到默认九术
+    try {
+      if (nextId) localStorage.setItem('guanlan-chat-thought', nextId);
+      else if (localStorage.getItem('guanlan-chat-thought') === persona.id) localStorage.setItem('guanlan-chat-thought', 'jiushu');
+    } catch { /* 忽略 */ }
   };
 
   /**

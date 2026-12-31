@@ -283,6 +283,27 @@ function buildPersonaContext(
   if (graph.length > 0) {
     const tree = retrievePersonaContext(graph, query || '', { maxLeaves: 8, maxBranches: 4 });
     if (tree) parts.push(`知识（按问题从树中检索）：\n${tree}`);
+    /**
+     * 兜底（2026-12-31）：发截图但没配文字时 query 为空（或只有"怎么/什么"等虚词），
+     * retrievePersonaContext 只返回「可用章节/主题」目录、不给任何叶子观点——
+     * 人格立场等于空，模型只能退回规则基线（表现为"选了人格仍像九术"）。
+     * 这里按权重补一批核心观点，保证任何情况下人格都有可依据的立场。
+     */
+    const isCatalogOnly = !tree || /^■\s*(可用章节|可用主题|资料)/.test(tree.trim());
+    if (isCatalogOnly) {
+      const leaves = graph
+        .filter(n => {
+          const t = String(n.type || '');
+          return t !== 'root' && t !== 'branch' && t !== 'map' && t !== 'chapter' && (n.content || '').trim();
+        })
+        .sort((a, b) => (b.weight ?? 1) - (a.weight ?? 1))
+        .slice(0, 12);
+      if (leaves.length > 0) {
+        parts.push(`【人格核心观点（按权重兜底，未按问题命中时据此判断）】\n${leaves
+          .map(l => `- ${l.when ? `〔情境：${l.when}〕` : ''}${l.content}${l.evidence ? `（原文：${String(l.evidence).slice(0, 120)}）` : ''}`)
+          .join('\n')}`);
+      }
+    }
   }
   // P0 兜底（2026-12-31）：知识检索未命中时，把人格的「规则」当立场锚点注入——
   // 否则模型会滑回通用 AI 的讨好口吻（用户反馈"舔狗"的根因之一）。
@@ -300,23 +321,52 @@ function buildPersonaContext(
  * 选中内置思路（jiushu）或未选中时返回 undefined（走原九术路线）。
  * 权限与思路选择器一致：自己的 / 共享的 / owner 可见的。
  */
-function resolvePersonaForAnalysis(
-  personaId: unknown,
-  tutorId: unknown,
-  userId: string,
-  query: string,
-): { name: string; context: string } | undefined {
+/**
+ * 思路路由裁定（2026-12-31 收紧为「绝不静默回落」）。
+ *
+ * 判定规则（唯一入口，四个对话端点共用）：
+ *   - 传了 personaId 且它是内置思路（jiushu）→ 九术路线（用户明确选择）；
+ *   - 没传 personaId（且无旧 tutorId）→ 九术路线（默认）；
+ *   - 传了非内置 personaId → **必须是人格模式**：查无此人格 / 无权限 → 返回 error，
+ *     由端点直接报 400 让用户重选，而不是悄悄退回九术。
+ *     （此前静默回落是"选了最新人格却走九术"的直接原因，且日志里看不出来。）
+ */
+type PersonaRoute =
+  | { mode: 'jiushu'; reason: string }
+  | { mode: 'persona'; persona: NonNullable<ReturnType<typeof getPersonaById>> }
+  | { mode: 'error'; error: string };
+
+function resolvePersonaRoute(personaId: unknown, tutorId: unknown, userId: string): PersonaRoute {
   const thought = resolveThought(personaId, tutorId);
-  if (thought.builtinId) return undefined;
-  const pid = typeof personaId === 'string' ? personaId : '';
-  if (!pid) return undefined;
+  if (thought.builtinId) {
+    return { mode: 'jiushu', reason: `内置思路 ${thought.builtinId}` };
+  }
+  const pid = typeof personaId === 'string' ? personaId.trim() : '';
+  if (!pid) {
+    return { mode: 'jiushu', reason: '未选人格（默认九术）' };
+  }
   const persona = getPersonaById(pid);
-  if (!persona) return undefined;
+  if (!persona) {
+    console.warn(`[persona-route] personaId=${pid} 查无此人格（已删除/未同步/缓存未刷新）→ 拒绝回落，返回错误`);
+    return { mode: 'error', error: '所选人格不存在或已被删除，请重新选择思路后再发送' };
+  }
   const visible = persona.userId === userId || !persona.userId || isOwnerUid(userId);
-  if (!visible) return undefined;
-  const context = buildPersonaContext(persona, query);
-  if (!context) return undefined;
-  return { name: persona.name, context };
+  if (!visible) {
+    console.warn(`[persona-route] personaId=${pid} 无权限（owner=${persona.userId}，uid=${userId}）→ 拒绝回落，返回错误`);
+    return { mode: 'error', error: '无法使用该人格（无权限），请重新选择思路后再发送' };
+  }
+  console.log(`[persona-route] personaId=${pid} name=${persona.name} → 人格模式`);
+  return { mode: 'persona', persona };
+}
+
+/** 把已裁定的人格转成分析流水线用的 { name, context }（3/4/5/6/7 步共用） */
+function buildAnalysisPersona(
+  route: Extract<PersonaRoute, { mode: 'persona' }>,
+  query: string,
+): { name: string; context: string } {
+  const context = buildPersonaContext(route.persona, query);
+  // 兜底：即使人格资料极简，也保证上下文含名称，不让 persona 模式退化成九术
+  return { name: route.persona.name || '未命名人格', context: context || `人格名称：${route.persona.name || '未命名人格'}` };
 }
 
 /**
@@ -713,6 +763,14 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     return;
   }
 
+  // 思路路由先于 SSE 建立：若选的人格无效/无权限 → 直接 400 明确报错，绝不静默走九术
+  const userId = currentUser(req);
+  const personaRoute = resolvePersonaRoute(personaId, tutorId, userId);
+  if (personaRoute.mode === 'error') {
+    res.status(400).json({ success: false, error: personaRoute.error });
+    return;
+  }
+
   // 建立 SSE
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -745,8 +803,6 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
   }, 15_000);
   res.on('close', () => clearInterval(heartbeat));
   res.on('error', () => clearInterval(heartbeat));
-
-  const userId = currentUser(req);
 
   try {
     const person = personId ? await personRepo.get(userId, personId) : null;
@@ -791,7 +847,7 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
 
       // 人格路由（2026-12-31 用户定稿）：选了人格时，分析流水线的感知与决策步骤
       // （3/4/5/6/7）走人格知识视角，九术匹配被人格知识匹配替代；内核校验（8）不变。
-      const personaOpt = resolvePersonaForAnalysis(personaId, tutorId, userId, text);
+      const personaOpt = personaRoute.mode === 'persona' ? buildAnalysisPersona(personaRoute, text) : undefined;
 
       const analysis = await analyzeScreenshots(
         imageList,
@@ -883,16 +939,9 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
     const selfContext = buildSelfContext(self);
     const styleContext = buildStyleContext(self.styleCard);
 
-    // 思路（合并后的统一选择）：内置思路（systemPrompt）或 人格（personaContext）
-    // 人格按用户隔离：只能用「自己的」或历史共享人格（没有 userId）；别人的 personaId 查不到
+    // 思路（统一路由裁定，已保证：选了人格就一定走人格；无效人格在入口已 400 拦截）
     const thought = resolveThought(personaId, tutorId);
-    const personaOnly = !thought.builtinId && typeof personaId === 'string' && personaId
-      ? getPersonaById(personaId)
-      : undefined;
-    // 权限与 /thoughts 列表一致：自己的 / 共享的 / owner 可见他人的
-    // （2026-12-31 修复：此前漏 isOwnerUid——owner 在选择器能看到别人的人格，
-    //   实际对话却被静默丢弃回落九术，表现为「选了知微却显示九术路线」）
-    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId || isOwnerUid(userId)) ? personaOnly : undefined;
+    const persona = personaRoute.mode === 'persona' ? personaRoute.persona : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     // ★第 8 步延伸：内核觉察（门槛与沉淀逻辑见 runChatSelfCheck 注释）
@@ -996,6 +1045,12 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
     }
 
     const userId = currentUser(req);
+    // 思路路由（与流式端点同一函数）：人格无效/无权限 → 400 明确报错，绝不静默走九术
+    const personaRoute = resolvePersonaRoute(personaId, tutorId, userId);
+    if (personaRoute.mode === 'error') {
+      res.status(400).json({ success: false, error: personaRoute.error });
+      return;
+    }
     const person = personId ? await personRepo.get(userId, personId) : null;
 
     // 会话：优先复用指定会话；前端声明「新对话」时直接新建（2026-12-31，与流式一致）
@@ -1036,7 +1091,7 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
         // P1-1：透传用户补充的前提
         // 人格路由（2026-12-31）：与流式端点一致
         const selfProfileEarly = await selfRepo.getOrEmpty(userId);
-        personaOpt = resolvePersonaForAnalysis(personaId, tutorId, userId, text);
+        personaOpt = personaRoute.mode === 'persona' ? buildAnalysisPersona(personaRoute, text) : undefined;
         analysis = await analyzeScreenshots(imageList, undefined, {
           selfGate: { values: selfProfileEarly.values },
           extraThought,
@@ -1120,13 +1175,9 @@ router.post('/agent/chat', llmQuota(), async (req: Request, res: Response): Prom
 
     const personContext = person ? buildPersonContext(person) : undefined;
 
-    // 思路（合并后的统一选择）：内置思路 → systemPrompt；人格 → personaContext
+    // 思路（统一路由裁定，已保证：选了人格就一定走人格；无效人格在入口已 400 拦截）
     const thought = resolveThought(personaId, tutorId);
-    const personaOnly = !thought.builtinId && typeof personaId === 'string' && personaId
-      ? getPersonaById(personaId)
-      : undefined;
-    // 权限与 /thoughts 列表一致（含 owner 可见他人的，2026-12-31 修复）
-    const persona = personaOnly && (personaOnly.userId === userId || !personaOnly.userId || isOwnerUid(userId)) ? personaOnly : undefined;
+    const persona = personaRoute.mode === 'persona' ? personaRoute.persona : undefined;
     const personaContext = persona ? buildPersonaContext(persona, text) : undefined;
 
     // ★第 8 步延伸：内核觉察（门槛与沉淀逻辑见 runChatSelfCheck 注释）

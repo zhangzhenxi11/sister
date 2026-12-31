@@ -10,11 +10,11 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { detectImportExt, importChatFile } from '../parsers/chatImport.js';
 import { chatJSON, getModel } from '../analysis/llm.js';
-import { decideStrategy } from '../analysis/strategy.js';
+import { decideStrategy, decideStrategyByPersona } from '../analysis/strategy.js';
 import { normalizeText } from '../chunking.js';
 import { parseTranscript, computeStats } from './stats.js';
 import { sampleTurns, sampleToText } from './sampler.js';
-import { buildTacticGuide, buildPersonaGuide, locateProblemsByPersona, type PersonaLike } from './tacticGuide.js';
+import { buildTacticGuide, buildPersonaGuide, locateProblemsByPersona, personaThoughtBlock, type PersonaLike } from './tacticGuide.js';
 import type { ReviewInsight, ReviewResult, ReviewTurn } from './types.js';
 
 export * from './types.js';
@@ -152,29 +152,56 @@ export async function runReview(
   step(3, 'done', insightResult.mock ? '降级数据' : '完成');
   console.log(`[review] insight: stage=${insight.stage} ioi=${insight.ioiScore} iod=${insight.iodScore} (mock=${insightResult.mock})`);
 
-  // 4. 策略决策（规则引擎，确定性）
+  // 4. 策略决策
+  //    · 默认路线：九术规则引擎（确定性）
+  //    · 选了人格（2026-12-31 修）：策略由人格裁定，规则结论仅作参考基线
   step(4, 'running');
-  const decision = decideStrategy({
+  const reviewProfile = {
+    traits: [],
+    needs: [],
+    defenseLevel: 'medium' as const,
+    communicationStyle: insight.rivalAttitude,
+    confidence: 0.6,
+  };
+  const reviewSummary = {
+    ioi: [],
+    iod: [],
+    ioiScore: insight.ioiScore,
+    iodScore: insight.iodScore,
+    netScore: insight.ioiScore - insight.iodScore,
+    iodStreak: 0,
+    assessment: insight.rivalAttitude,
+  };
+  const ruleDecision = decideStrategy({
     stage: insight.stage,
-    profile: {
-      traits: [],
-      needs: [],
-      defenseLevel: 'medium',
-      communicationStyle: insight.rivalAttitude,
-      confidence: 0.6,
-    },
-    summary: {
-      ioi: [],
-      iod: [],
-      ioiScore: insight.ioiScore,
-      iodScore: insight.iodScore,
-      netScore: insight.ioiScore - insight.iodScore,
-      iodStreak: 0,
-      assessment: insight.rivalAttitude,
-    },
+    profile: reviewProfile,
+    summary: reviewSummary,
   });
-  step(4, 'done', decision.strategyLabel);
-  console.log(`[review] decision: ${decision.strategyLabel} via ${decision.ruleId}`);
+  let decision = ruleDecision;
+  if (options.persona) {
+    const pd = await decideStrategyByPersona({
+      persona: {
+        name: options.persona.name || '未命名人格',
+        context: personaThoughtBlock(options.persona),
+      },
+      baseline: ruleDecision,
+      stage: insight.stage,
+      profile: reviewProfile,
+      summary: reviewSummary,
+      dialogText: `（聊天记录采样 · 共 ${turns.length} 条）\n${sampledText.slice(0, 3000)}`,
+    });
+    decision = pd.decision;
+    if (pd.mock) {
+      usedMock = true;
+      degradedSteps.push(REVIEW_STEPS[3]);
+    }
+    step(4, 'done', pd.mock
+      ? `按「${options.persona.name}」判定 → ${decision.strategyLabel}（模型不可用，沿用规则基线）`
+      : `按「${options.persona.name}」立场判定 → ${decision.strategyLabel}`);
+  } else {
+    step(4, 'done', decision.strategyLabel);
+  }
+  console.log(`[review] decision: ${decision.strategyLabel} via ${decision.ruleId}${options.persona ? ' (persona mode)' : ''}`);
 
   // 4b. 按「所选人格」的思路定位问题点（传了人格时；默认九术走 strategy 的 tacticGuide）
   let tacticGuide = buildTacticGuide({

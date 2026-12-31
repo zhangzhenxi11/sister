@@ -18,6 +18,7 @@ import { llmQuota } from '../services/usage.js';
 import type { ReviewResult } from '../services/review/types.js';
 import { personRepo } from '../services/personRepo.js';
 import { getPersonaById } from '../data/store.js';
+import { isOwnerUid } from '../services/ownerRole.js';
 import { generatePortraitFromTurns } from '../services/portrait/index.js';
 
 const router = express.Router();
@@ -65,6 +66,26 @@ router.post('/stream', llmQuota(), (req: Request, res: Response, next: NextFunct
   const filePath = req.file.path;
   const originalName = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
 
+  const userId = (req as { user?: { uid: string } }).user?.uid ?? 'anonymous';
+  // 所选人格（思路来源）：不传 = 默认九术；传了但无效/无权限 → 400 明确报错，绝不静默回九术
+  const personaIdRaw = typeof req.body?.personaId === 'string' ? req.body.personaId.trim() : '';
+  let persona: ReturnType<typeof getPersonaById>;
+  if (personaIdRaw) {
+    const p = getPersonaById(personaIdRaw);
+    // 归属校验与 /thoughts、Chat 三处一致：自己的 / 共享的 / owner 可见他人的
+    if (p && (p.userId === userId || !p.userId || isOwnerUid(userId))) {
+      persona = p;
+    } else {
+      console.warn(`[review] personaId=${personaIdRaw} 未命中（${p ? '无权限' : '查无此人'}）→ 返回错误`);
+      try { fs.unlinkSync(filePath); } catch { /* 忽略清理失败 */ }
+      res.status(400).json({
+        success: false,
+        error: p ? '无法使用该人格（无权限），请重新选择思路' : '所选人格不存在或已被删除，请重新选择思路',
+      });
+      return;
+    }
+  }
+
   res.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
@@ -78,17 +99,7 @@ router.post('/stream', llmQuota(), (req: Request, res: Response, next: NextFunct
 
   void (async () => {
     try {
-      const userId = (req as { user?: { uid: string } }).user?.uid ?? 'anonymous';
-
-      // 所选人格（思路来源）：复盘的「问题点定位」按它来；不传 = 默认九术
-      const personaIdRaw = typeof req.body?.personaId === 'string' ? req.body.personaId.trim() : '';
-      let persona;
-      if (personaIdRaw) {
-        const p = getPersonaById(personaIdRaw);
-        // 归属校验：只能用自己的或共享人格
-        if (p && (p.userId === userId || !p.userId)) persona = p;
-      }
-
+      // 所选人格已在上方（SSE 建立前）完成校验：persona 有值 = 人格模式；无值 = 明确按九术
       const { result, turns } = await runReview(
         filePath,
         originalName,

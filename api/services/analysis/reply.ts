@@ -214,14 +214,16 @@ ${thoughtBlock}
 【对方侧写】${profile.traits.join('、')}；需求：${profile.needs.join('、')}；防御等级：${profile.defenseLevel}
 【关系阶段】${stage}（${stageReason}）
 【信号总评】${summary.assessment}（IOI ${summary.ioiScore} / IOD ${summary.iodScore} / 连续IOD ${summary.iodStreak}）
-【当前策略（规则基线）】${decision.strategyLabel} —— ${decision.action}
+【当前策略（${persona ? '人格裁定' : '规则基线'}）】${decision.strategyLabel} —— ${decision.action}
 【可用${persona ? `${persona.name}知识条目` : '九术条目'}】
 ${tacticBlock || '（无）'}
 
 生成 2-3 条候选回复，输出 JSON：
 { "suggestions": [ { "text": "候选话术", "risk": "风险说明（何时不该用）", "tactics": ["引用的条目编号"] } ] }
 要求：
-1. 话术必须符合当前策略，策略为退/冷冻时不要给出推进话术${persona ? `。若你的知识体系对当前局面的判断与规则策略不同，以你的体系为准，并在 risk 中说明差异与理由` : ''}；
+1. ${persona
+      ? `话术必须符合上方【当前策略】——它已按「${persona.name}」的立场判定（不再是九术规则默认值），务必据此说话；若你认为按知识体系还应调整，在 risk 中说明，但不要退回通用助手的安全/保守套话`
+      : '话术必须符合当前策略，策略为退/冷冻时不要给出推进话术'}；
 2. 每条 text 不超过 60 字，口语化，可直接发送${persona ? '，符合该人格的语气风格（它的话是平等的，不是求来的）' : ''}；
 3. tactics 必须填写上方${persona ? '人格知识' : '九术'}条目的编号；
 4. 只输出 JSON。${persona ? `

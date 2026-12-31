@@ -17,12 +17,12 @@ import { parseScreenshots } from './parser.js';
 import { profileRival } from './profiler.js';
 import { assessStage } from './stage.js';
 import { detectSignals } from './signals.js';
-import { decideStrategy } from './strategy.js';
+import { decideStrategy, decideStrategyByPersona } from './strategy.js';
 import { generateReplies } from './reply.js';
 import { getModel, takeDegradeReason } from './llm.js';
 import { checkSelfState, applySelfGate } from './selfState.js';
 import { NEUTRAL_SELF_BASELINE, type SelfValue } from '../selfTypes.js';
-import type { AnalysisResult } from './types.js';
+import type { AnalysisResult, StrategyDecision } from './types.js';
 
 export * from './types.js';
 
@@ -136,16 +136,41 @@ export async function analyzeScreenshots(
   );
   console.log(`[analysis] signals: net=${signaled.summary.netScore} streak=${signaled.summary.iodStreak} (mock=${signaled.mock})`);
 
-  // 5. 策略决策（规则引擎，确定性；人格模式下规则结论作为基线，
-  //    人格可在第 6/7 步结合自身知识覆盖策略——见 reply.ts 的 prompt 指令）
+  // 5. 策略决策
+  //    · 默认路线：九术规则引擎（确定性）
+  //    · 人格模式（2026-12-31 修）：策略由「所选人格」裁定，规则结论仅作参考基线；
+  //      此前人格模式仍直接采用规则策略，导致"策略"卡片与话术 prompt 被九术锚死、偏保守。
   step(5, 'running');
-  const decision = decideStrategy({
+  const ruleDecision = decideStrategy({
     stage: staged.stage,
     profile: profiled.profile,
     summary: signaled.summary,
   });
-  step(5, 'done', `命中规则 ${decision.ruleId} → ${decision.strategyLabel}${options?.persona ? `（${options.persona.name}可在下一步结合知识调整）` : ''}`);
-  console.log(`[analysis] decision: ${decision.strategyLabel} via rule ${decision.ruleId}`);
+  let decision: StrategyDecision = ruleDecision;
+  if (options?.persona) {
+    const dialogText = parsed.dialog.turns
+      .slice(-12)
+      .map(t => `[${t.speaker === 'user' ? '我方' : '对方'}] ${t.text}`)
+      .join('\n');
+    const pd = await decideStrategyByPersona({
+      persona: options.persona,
+      baseline: ruleDecision,
+      stage: staged.stage,
+      stageReason: staged.stageReason,
+      profile: profiled.profile,
+      summary: signaled.summary,
+      dialogText,
+      extraThought: options.extraThought,
+    });
+    decision = pd.decision;
+    if (pd.mock) markMock(5, true);
+    step(5, 'done', pd.mock
+      ? `按「${options.persona.name}」判定 → ${decision.strategyLabel}（模型不可用，沿用规则基线）`
+      : `按「${options.persona.name}」立场判定 → ${decision.strategyLabel}`);
+  } else {
+    step(5, 'done', `命中规则 ${decision.ruleId} → ${decision.strategyLabel}`);
+  }
+  console.log(`[analysis] decision: ${decision.strategyLabel} via ${decision.ruleId}${options?.persona ? ' (persona mode)' : ''}`);
 
   // 6-7. 知识匹配 + 话术生成（人格模式：人格知识替代九术检索）
   step(6, 'running');

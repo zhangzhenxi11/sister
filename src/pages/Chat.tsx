@@ -20,7 +20,7 @@ import type { ReviewResult } from '../../api/services/review/types';
 import { usePersonStore, avatarClass, stageProgress, STAGE_ORDER, type Person } from '@/stores/personStore';
 import { useAuthStore, authFetch } from '@/stores/authStore';
 import { useSelfStore } from '@/stores/selfStore';
-import { useLearnStore, type Persona } from '@/stores/learnStore';
+import { useLearnStore } from '@/stores/learnStore';
 import { compressImage, blobToBase64 } from '@/lib/imageCompress';
 import type { AnalysisResult } from '../../api/services/analysis/types';
 
@@ -581,14 +581,17 @@ export default function Chat() {
    * 初值从 localStorage 恢复——用户反馈"每次进来都要重新选，很烦"。
    */
   const [thoughtId, setThoughtIdState] = useState<string>(() => {
-    try { return localStorage.getItem(THOUGHT_STORAGE_KEY) || 'jiushu'; } catch { return 'jiushu'; }
+    try {
+      // 没存过偏好时，沿用「多模态学习」页最近启用的人格（activePersonaId），而不是直接回九术
+      return localStorage.getItem(THOUGHT_STORAGE_KEY) || useLearnStore.getState().activePersonaId || 'jiushu';
+    } catch { return 'jiushu'; }
   });
   const [showThoughtPicker, setShowThoughtPicker] = useState(false);
   const setThoughtId = (id: string) => {
     setThoughtIdState(id);
     try { localStorage.setItem(THOUGHT_STORAGE_KEY, id); } catch { /* 忽略 */ }
   };
-  const { personas, loadPersonas } = useLearnStore();
+  const { personas, activePersonaId, loadPersonas } = useLearnStore();
   const [showProfile, setShowProfile] = useState(false);
   const [showNewPerson, setShowNewPerson] = useState(false);
   /** 当前人物最近一次复盘（用于输入框联动：九术走到哪一步） */
@@ -654,6 +657,30 @@ export default function Chat() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thoughtId]);
+
+  // 2026-12-31 修：localStorage 残留已删/换账号的人格 id 时，界面虽回落显示九术，
+  // 但发送仍带旧 id → 后端查不到静默回落九术。人格列表加载后校正一次：
+  // 失效 id → 改用当前启用的人格（若有效），否则明确回默认九术。
+  useEffect(() => {
+    if (personas.length === 0) return; // 列表未加载完不判定，避免误伤
+    // 本设备从未选过思路（无 localStorage）：跟随账号在「多模态学习」里启用的人格
+    let stored: string | null = null;
+    try { stored = localStorage.getItem(THOUGHT_STORAGE_KEY); } catch { /* 忽略 */ }
+    if (!stored) {
+      const active = personas.find(p => p.isActive)
+        ?? (activePersonaId ? personas.find(p => p.id === activePersonaId) : undefined);
+      if (active) {
+        setThoughtId(active.id);
+        return;
+      }
+    }
+    if (BUILTIN_THOUGHTS.some(t => t.id === thoughtId)) return;
+    if (personas.some(p => p.id === thoughtId)) return;
+    const fallback = activePersonaId && personas.some(p => p.id === activePersonaId) ? activePersonaId : 'jiushu';
+    console.warn(`[chat] 已保存的思路 id「${thoughtId}」不存在，回落到 ${fallback}`);
+    setThoughtId(fallback);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [personas, activePersonaId, thoughtId]);
 
   // P0-6：加载自我档案，用于判断是否展示建档引导
   useEffect(() => {
