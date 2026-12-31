@@ -845,6 +845,9 @@ router.post('/agent/chat/stream', llmQuota(), async (req: Request, res: Response
         role: 'assistant',
         content: summaryText,
         createdAt: new Date().toISOString(),
+        // 2026-12-31 修复：图片分析分支落库时漏写 personaName——
+        // 导致历史回看/切页重载后都显示成「九术流水线」
+        personaName: personaOpt?.name,
       });
       if (person) await personRepo.touch(userId, person.id, 2);
 
