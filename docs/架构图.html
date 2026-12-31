@@ -127,7 +127,7 @@
   <div class="kicker">观澜 · trae-project · 技术架构图谱</div>
   <h1>技术路线与架构全景</h1>
   <p class="sub">数据运行与存储 · 算法与决策链路 · 代码架构分层 · 扩展性与复用性设计</p>
-  <div class="meta">生成于 2026-12-25 · 卡片式示意图版 · 基于仓库源码逐文件核对</div>
+  <div class="meta">生成于 2026-12-25 · 更新于 2026-12-31（人格路由/个人口令/会话持久化/左栏布局）· 卡片式示意图版 · 基于仓库源码逐文件核对</div>
 </header>
 
 <div class="callout ok">
@@ -144,6 +144,7 @@
   <a href="#s6"><b>06</b>算法：确定性决策与检索</a>
   <a href="#s7"><b>07</b>Self 体系（中心设计）</a>
   <a href="#s8"><b>08</b>扩展性与复用性</a>
+  <a href="#s8b"><b>08.5</b>鉴权体系与人格共享</a>
   <a href="#s9"><b>09</b>技术债与演进路线</a>
 </div>
 
@@ -258,6 +259,19 @@
   <span><i style="background:var(--warn)"></i>外部依赖（可降级）</span>
 </div>
 
+<h3>发布与运维（2026-12-29~31 固化）<span class="badge">三入口 + 护栏 + 备份</span></h3>
+<table>
+  <thead><tr><th style="width:22%">环节</th><th style="width:34%">机制</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td><b>发布护栏</b></td><td><code>scripts/deploy-guard.mjs</code></td><td>读 <code>.workbuddy/applications.yaml</code>（应用名→appId 映射）校验落点；非生产目录/无绑定一律拦截（<code>--allow-any-app</code> 强过）。接入全部发布入口</td></tr>
+    <tr><td><b>发布配方</b></td><td><code>stash → deploy → restore</code></td><td>部署参数 <code>port: 3000</code> 必须等于 <code>start.mjs</code> 默认端口；startCmd=<code>npx vite build &amp;&amp; SKIP_WEB_BUILD=true npm start</code>（双份构建会超时）</td></tr>
+    <tr><td><b>版本管理</b></td><td><code>scripts/gen-version.mjs</code> + <code>changelog.json</code></td><td>版本号=发布日+提交 hash；<code>public/version.json</code> 由前端 VersionInfo 在个人中心展示；发布前在 changelog.json 顶部追加条目</td></tr>
+    <tr><td><b>一键备份</b></td><td><code>GET /api/admin/backup</code></td><td>tar.gz 流式打包 data/*.json + uploads/（排除 usage/secrets/db）；对冲线上沙箱单点风险</td></tr>
+    <tr><td><b>⚠️ 发布期 Git 纪律</b></td><td>—</td><td><code>deploy:stash</code> 移走 data/ 后 <code>git add -A</code> 会把「data 删除」当变更提交——**stash 期间只 add 代码文件**（2026-12-31 踩坑教训）</td></tr>
+    <tr><td><b>沙箱覆盖式同步</b></td><td>—</td><td>本地已删除的文件会残留在沙箱；<code>start.mjs</code> 类型检查已改非致命（真正的构建门是 vite）</td></tr>
+  </tbody>
+</table>
+
 <h3>请求链路中间件顺序<span class="badge">app.ts 实际装配</span></h3>
 <pre>cors → express.json(25mb, 捕获 rawBody) → urlencoded(10mb)
       → /api 强制 JSON charset
@@ -321,6 +335,7 @@
     <tr><td><b>services/self/</b></td><td>collect · styleExtract · chatFileParser · selfFileImport</td><td>语料采集、风格融合、人设导入</td></tr>
     <tr><td><b>services/rules/</b> ★</td><td>engine.ts + <code>data/rules.yaml</code></td><td>确定性规则引擎（求值/覆盖率/仿真）</td></tr>
     <tr><td><b>services/</b> 其他</td><td>auth · parsers · portrait · personRepo · chatRepo · selfRepo · vectorStore · vectorSearch · chunking · quiz · multimodal · chat · personaAgent</td><td>鉴权、解析、画像、仓储、检索、分块、测验、多模态、人格 Agent</td></tr>
+    <tr><td><b>services/</b> 新增（12-29~31）</td><td><code>pinAuth.ts</code> <code>keyPool.ts</code> <code>personaShare.ts</code> <code>runtimeConfig.ts</code> <code>ownerRole.ts</code> <code>usage.ts</code></td><td>个人口令 · 默认 Key 池轮换 · 人格共享复制与去重 · 运营参数后台可调 · owner 超管 · 试用/配额</td></tr>
     <tr><td><b>data/</b> ★</td><td><code>store.ts</code> <code>rules.yaml</code></td><td>全量 JSON 持久化 + 策略规则</td></tr>
     <tr><td><b>src/</b> 前端</td><td><code>pages/</code> · <code>stores/</code>(Zustand×9) · <code>components/</code> · <code>lib/</code></td><td>React SPA；客户端图片压缩、SSE 读取</td></tr>
   </tbody>
@@ -382,7 +397,9 @@
     <tr><td><code>data/reviews.json</code></td><td>ReviewResult[]</td><td>长记录复盘结果</td></tr>
     <tr><td><code>data/feedback.json</code></td><td>AnalysisFeedback[]</td><td>建议采纳反馈（回流规则调权）</td></tr>
     <tr><td><code>data/conversations.json</code></td><td>StoredConversation[]</td><td>会话（按 userId 归属，未登录=anonymous）</td></tr>
-    <tr><td><code>data/users.json</code></td><td>User[]</td><td>手机号账号 + preferences + llmConfig</td></tr>
+    <tr><td><code>data/users.json</code></td><td>User[]</td><td>手机号账号 + preferences + llmConfig + <code>pinHash</code>/<code>pinSetAt</code>（个人口令，2026-12-30）</td></tr>
+    <tr><td><code>data/settings.json</code></td><td>RuntimeSettings</td><td>运营参数后台可调（trialDays/dailyLimit/planningQuota；优先级 后台 > .env > 默认）</td></tr>
+    <tr><td><code>uploads/chatimg-*.png</code></td><td>截图文件</td><td>聊天截图持久化（2026-12-30）；消息存 URL 不存 base64</td></tr>
     <tr><td><code>data/persons-{uid}.json</code></td><td>Person[]</td><td><b>按用户分片</b>：避免写放大与串号</td></tr>
     <tr><td><code>data/self-{uid}.json</code></td><td>SelfProfile</td><td><b>按用户分片</b>：风格卡 + 价值体系 + 画像</td></tr>
     <tr><td><code>data/self-corpus-{uid}.json</code></td><td>SelfCorpusItem[]</td><td><b>高频追加独立文件</b>：语料池</td></tr>
@@ -449,6 +466,7 @@
     <tr><td>materials / personas</td><td>模块级数组，load 一次常驻</td><td>读时 <code>toDate()</code> 还原 Date</td><td>文件缺失/损坏 → 空数组 + 告警</td></tr>
     <tr><td>analyses/reviews/feedback/conversations/users</td><td>懒加载 <code>null</code>→首次读时载入</td><td>同左</td><td>解析失败 → 空 + 日志</td></tr>
     <tr><td>persons / self</td><td>每次操作读文件（无长驻缓存）</td><td>reviveDate 逐字段</td><td>损坏 → 视为空表/未建档</td></tr>
+    <tr><td>settings（运营参数）</td><td>模块级缓存 + 写盘即刷</td><td>—</td><td>缺省回落 .env → 代码默认</td></tr>
   </tbody>
 </table>
 
@@ -482,7 +500,7 @@
       <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
       <div class="node c-blue wide"><div class="n-icon">6·7</div><div class="n-title">九术匹配 + 话术生成</div><div class="n-body">generateReplies(LLM)，输入含 extraThought（用户补充思路）</div><div class="n-tags"><span class="n-tag">候选话术</span><span class="n-tag">九术依据</span></div></div>
       <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
-      <div class="node c-danger wide"><div class="n-icon">8</div><div class="n-title">内核校验（硬约束拦截）</div><div class="n-body">8.1 零 LLM 确定性检测 → mode；8.2 mode=boy 时改写话术</div><div class="n-tags"><span class="n-tag">改写失败 → 清空</span></div></div>
+      <div class="node c-danger wide"><div class="n-icon">8</div><div class="n-title">内核校验（硬约束拦截）</div><div class="n-body">8.1 状态觉察（LLM 主判·参照 L4 六关；事实计数兜底）→ mode；8.2 mode=boy 时改写话术</div><div class="n-tags"><span class="n-tag">改写失败 → 清空</span></div></div>
     </div>
   </div>
 </div>
@@ -495,16 +513,38 @@
 
 <h3>第 8 步详解：内核校验</h3>
 <div class="dgm">
-  <p class="dgm-title">8.1 状态觉察（零 LLM）→ 8.2 改写</p>
+  <p class="dgm-title">8.1 状态觉察（LLM 主判 + 事实计数兜底）→ 8.2 改写</p>
   <div class="fan">
     <div class="fan-row">
-      <div class="node c-slate sm"><div class="n-title">正则 + 阈值检测</div><div class="n-body">求批准 / 怕断联 / 过解释 三组症状</div></div>
+      <div class="node c-slate sm"><div class="n-title">LLM 主判（L4 六关）</div><div class="n-body">事实计数（连发/冷淡）仅作辅助；无 LLM 时退回事实驱动保守判断</div></div>
       <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
       <div class="node c-ok sm"><div class="n-title">0 症状 = man</div><div class="n-sub">话术直接通过</div></div>
       <div class="node c-warn sm"><div class="n-title">1 症状 = transition</div><div class="n-sub">话术通过</div></div>
       <div class="node c-danger sm"><div class="n-title">≥2 症状 = boy</div><div class="n-sub">触发改写</div></div>
       <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
       <div class="node c-violet sm"><div class="n-title">applySelfGate 改写</div><div class="n-body">成功→用改写版；失败→清空</div></div>
+    </div>
+  </div>
+</div>
+
+<h3>人格路由（2026-12-31）<span class="badge">选人格 → 感知/决策交给它</span></h3>
+<div class="callout">
+  <p class="t">选谁，走谁的路线</p>
+  <p>思路选择器选<strong>自定义人格</strong>（如魅聊顾问/知微）时，八步流水线的 <b>3/4/5/6/7 步改走人格知识视角</b>——九术检索替换为「人格知识匹配」（<code>tactics.id = persona-knowledge</code>）；<b>第 8 步内核校验不变</b>（安全网与人格无关）。选「默认（九术流水线）」则完全走原路线。</p>
+</div>
+<div class="dgm">
+  <p class="dgm-title">人格路由分支（analyzeScreenshots · options.persona）</p>
+  <div class="fan">
+    <div class="fan-row">
+      <div class="node c-slate sm"><div class="n-title">thoughtId 传入</div><div class="n-body">内置 id（jiushu）→ 走九术；人格 id → 走人格</div></div>
+      <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+      <div class="node c-blue sm"><div class="n-title">resolvePersonaForAnalysis</div><div class="n-body">权限：自己的/共享的/owner 可见；<code>buildPersonaContext</code> 检索知识树</div></div>
+      <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+      <div class="node c-teal sm"><div class="n-title">3/4 步注入人格透镜</div><div class="n-body">阶段判定 / 信号识别的 prompt 加「分析参照」块</div></div>
+      <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+      <div class="node c-violet sm"><div class="n-title">5 步规则 = 基线</div><div class="n-body">人格可在 6/7 步覆盖策略，须在 risk 说明差异</div></div>
+      <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+      <div class="node c-blue sm"><div class="n-title">6/7 人格知识匹配</div><div class="n-body">prompt = 人格身份声明 + 反讨好硬约束 + rules 立场锚点</div></div>
     </div>
   </div>
 </div>
@@ -706,6 +746,35 @@
 </div>
 
 <!-- ============================================================ -->
+<h2 id="s8b"><span class="n">08.5</span>鉴权体系与人格共享（2026-12-30/31）</h2>
+
+<p class="lead">鉴权按「三套物理分离」设计：用户端（手机号/口令 + JWT）· 运营端（管理员口令 → admin token）· owner 超管（角色字段，实时查表）。互不混用。</p>
+
+<div class="dgm">
+  <p class="dgm-title">登录三态（passcode 模式，2026-12-31 定稿）</p>
+  <div class="fan">
+    <div class="fan-row">
+      <div class="node c-slate sm"><div class="n-title">昵称失焦查询</div><div class="n-body">POST /api/auth/account-state → 状态枚举</div></div>
+      <div class="arrow-h"><svg width="34" height="14" viewBox="0 0 34 14"><line x1="2" y1="7" x2="24" y2="7" stroke="currentColor" stroke-width="1.5"/><path d="M24 2 L30 7 L24 12" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></div>
+      <div class="node c-blue sm"><div class="n-title">new（新昵称）</div><div class="n-body">群口令 + 个人口令三件套 → 建 pending 申请</div></div>
+      <div class="node c-warn sm"><div class="n-title">needsPin（老账号未设口令）</div><div class="n-body">三件套；群口令必验（防占坑），首填即设口令</div></div>
+      <div class="node c-ok sm"><div class="n-title">known（已设口令）</div><div class="n-body">昵称 + 个人口令两件套，<b>免群口令</b></div></div>
+    </div>
+  </div>
+</div>
+
+<table>
+  <thead><tr><th>机制</th><th>实现</th><th>要点</th></tr></thead>
+  <tbody>
+    <tr><td>个人口令 PIN</td><td><code>pinAuth.ts</code> + <code>User.pinHash/pinSetAt</code></td><td>HMAC-SHA256 单向哈希、常量时间校验、4-12 位；群口令仅为「群准入凭证」（创建账号时用一次）</td></tr>
+    <tr><td>owner 超管</td><td><code>ownerRole.ts</code>（<code>isOwnerUid</code> 实时查表）</td><td><code>role='owner'</code> 拥有绝对权限：看到/操作所有人的人格；后台可设/取消</td></tr>
+    <tr><td>人格共享</td><td><code>personaShare.ts</code></td><td>推送共享 = 复制共享副本（<code>shared-&lt;uuid&gt;</code>，<code>sourceUserId</code> 记来源，原件不动）；<code>dedupeSharedCopies</code> 展示层去重（副本能找到原件时隐藏副本、原件克隆标注 <code>sharedId</code>，不改缓存）</td></tr>
+    <tr><td>权限口径一致</td><td>三处统一</td><td><code>/thoughts</code> 列表 / 文字对话分支 / 图片分析分支 都用同一条件：<code>userId === 自己 || !userId（共享） || isOwnerUid</code></td></tr>
+    <tr><td>试用与配额</td><td><code>usage.ts</code> + <code>runtimeConfig.ts</code></td><td>trialDays 按建号时间（后台改即刻生效，优先级 后台 &gt; .env &gt; 默认）；用户自带 Key 不受试用限制</td></tr>
+    <tr><td>Key 池</td><td><code>keyPool.ts</code></td><td>默认 Key 多把轮换；429/401 类失败 → 标记冷却 30 分钟自动切下一把；用户自带 Key 不走池</td></tr>
+  </tbody>
+</table>
+
 <h2 id="s9"><span class="n">09</span>技术债与演进路线</h2>
 
 <table>
@@ -713,11 +782,13 @@
   <tbody>
     <tr><td class="num">T1</td><td>JSON 全量同步写、无锁无事务</td><td><span class="pill p-danger">高</span></td><td>并发写互相覆盖；多实例水平扩展前必须解决。建议：单写队列串行化，或迁 Repository 到 Postgres/SQLite(WAL)</td></tr>
     <tr><td class="num">T2</td><td><code>POST /persona</code> 重复定义</td><td><span class="pill p-warn">中</span></td><td>learn.ts 与 persona.ts 同路径同挂载；先注册者生效，后者永不被命中。<b>（本仓已通过路径调整规避，需持续核对）</b></td></tr>
-    <tr><td class="num">T3</td><td>会话与前端状态不同步</td><td><span class="pill p-warn">中</span></td><td>后端已落 <code>conversations.json</code>（重启不丢）；但前端仍有 localStorage 副本，需明确单一数据源</td></tr>
+    <tr><td class="num">T3</td><td>会话与前端状态不同步</td><td><span class="pill p-ok">已解决</span></td><td>会话持久化 + 三层恢复（切页/刷新/重开）已落地（12-30/31）；历史会话左栏按天分组；单一数据源=服务端</td></tr>
     <tr><td class="num">T4</td><td><code>persons/self</code> 无长驻缓存</td><td><span class="pill p-warn">中</span></td><td>每操作读全文件，随用户量增长放大 IO。建议加模块级缓存 + mtime 失效（与 rules.yaml 同法）</td></tr>
     <tr><td class="num">T5</td><td>日志仅 stdout，无持久化</td><td><span class="pill p-warn">中</span></td><td>180 处裸 <code>console.*</code>；容器重建即丢。运营端建设前应先落地日志层（本地文件 + Docker volume）</td></tr>
-    <tr><td class="num">T6</td><td>测试缺失</td><td><span class="pill p-warn">中</span></td><td>无单元测试；确定性算法（规则引擎/评分/分块/自检回流）本最易且最该单测。建议优先补规则引擎与 signals 评分</td></tr>
+    <tr><td class="num">T6</td><td>测试缺失</td><td><span class="pill p-ok">部分解决</span></td><td>12-30 起补了 32 个单测（personaShare/pinAuth/selfState/degradeReason 等）；规则引擎与 signals 评分仍待补</td></tr>
     <tr><td class="num">T7</td><td>前端类型与后端不完全一致</td><td><span class="pill p-accent">低</span></td><td>learnStore 的 type 不含 'pdf'，status 枚举与后端 Material 有差；建议共享类型包或由 tRPC/OpenAPI 生成</td></tr>
+    <tr><td class="num">T9</td><td>人格检索是 bigram 字面匹配</td><td><span class="pill p-warn">中</span></td><td>「她回得慢」未必命中「高冷」类知识（同义换词会漏）；改进方向：LLM 先选主题/分支 或 embedding。属 P1（2026-12-31 待办）</td></tr>
+    <tr><td class="num">T10</td><td>人格纠错闭环（反馈→反例库→影响生成）</td><td><span class="pill p-accent">规划</span></td><td>用户对建议点「不对」应能沉淀为该人格反例；属 P2 新产品能力（2026-12-31 待办）</td></tr>
     <tr><td class="num">T8</td><td>旧文档滞后</td><td><span class="pill p-accent">低</span></td><td><code>CODE_WIKI.md</code> 未覆盖 Self 体系、八步流水线、复盘、多租户。<b>本文即为替代版参考</b>，建议合并或下线旧文</td></tr>
   </tbody>
 </table>
@@ -748,7 +819,7 @@
 </div>
 
 <footer class="doc">
-  观澜 · trae-project · 技术架构图谱（卡片版）· 2026-12-25<br>
+  观澜 · trae-project · 技术架构图谱（卡片版）· 2026-12-25 / 12-31 更新<br>
   本文基于 api/ 与 src/ 逐文件核对生成；★ 者为算法/架构核心模块。<br>
   相关文档：docs/SELF-MODEL.md（中心设计）· docs/SELF-IMPROVEMENT.md（改造清单）· docs/L4/README.md（内核资料）
 </footer>
