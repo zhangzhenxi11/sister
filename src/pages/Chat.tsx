@@ -12,7 +12,7 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft, Send, Plus, Trash2, User, Image as ImageIcon, X,
   Loader2, AlertCircle, Users, Pencil, GraduationCap, Check, ChevronDown, ClipboardList, Brain,
-  RotateCcw, ArrowRight, Lightbulb, History, MessageSquare,
+  RotateCcw, ArrowRight, Lightbulb, History, MessageSquare, PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { useAgentStore, type AgentMessage, type StepProgress } from '@/stores/agentStore';
 import { useReviewStore } from '@/stores/reviewStore';
@@ -594,8 +594,10 @@ export default function Chat() {
   /** 当前人物最近一次复盘（用于输入框联动：九术走到哪一步） */
   const [lastReview, setLastReview] = useState<ReviewResult | null>(null);
   const [showPersonPicker, setShowPersonPicker] = useState(false);
-  /** 历史会话抽屉（2026-12-31：对齐豆包——按天分组的历史对话入口） */
-  const [showConvList, setShowConvList] = useState(false);
+  /** 桌面端侧栏默认展开（lg 屏以上常驻），移动端默认收起 */
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try { return window.matchMedia('(min-width: 1024px)').matches; } catch { return false; }
+  });
   const [newName, setNewName] = useState('');
   const [newNote, setNewNote] = useState('');
   /** P1-6 建档字段 */
@@ -875,42 +877,120 @@ export default function Chat() {
   const messages = current?.messages ?? [];
 
   return (
-    <div ref={rootRef} className="h-screen flex flex-col bg-gradient-to-br from-slate-100 to-slate-50">
+    <div ref={rootRef} className="h-screen flex bg-gradient-to-br from-slate-100 to-slate-50 overflow-hidden">
+      {/* ========== 左侧侧栏（2026-12-31 对齐豆包：可展开/收起；桌面 lg 以上常驻） ========== */}
+      {sidebarOpen && (
+        <aside className="w-72 max-w-[80vw] lg:w-80 bg-white border-r flex flex-col flex-shrink-0 shadow-lg lg:shadow-none z-30">
+          {/* 侧栏头：标题 + 收起按钮 */}
+          <div className="flex items-center justify-between px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] border-b flex-shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <Link to="/" className="p-1.5 hover:bg-gray-100 rounded-full flex-shrink-0">
+                <ArrowLeft className="w-4 h-4 text-gray-600" />
+              </Link>
+              <h2 className="font-semibold text-gray-800 text-sm truncate">
+                {activePerson ? `与${activePerson.name}的对话` : '历史会话'}
+              </h2>
+            </div>
+            <button
+              onClick={() => setSidebarOpen(false)}
+              className="p-1.5 hover:bg-gray-100 rounded-full text-gray-400 flex-shrink-0"
+              title="收起侧栏"
+              aria-label="收起侧栏"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* 新对话 */}
+          <div className="p-3 border-b flex-shrink-0">
+            <button
+              onClick={() => { startNew(); }}
+              className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              开启新对话
+            </button>
+          </div>
+
+          {/* 人物操作区：详情 / 画像（原顶部按钮，2026-12-31 移入左侧） */}
+          {activePerson && (
+            <div className="px-3 py-2 border-b flex-shrink-0 flex gap-1.5">
+              <Link
+                to={`/persons/${activePerson.id}`}
+                className="flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                title="人物工作台：画像 / 复盘 / 档案"
+              >
+                <ClipboardList className="w-3.5 h-3.5" />
+                详情
+              </Link>
+              <button
+                onClick={() => setShowProfile(v => !v)}
+                className={`flex-1 flex items-center justify-center gap-1 py-1.5 rounded-lg text-xs ${
+                  showProfile ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                }`}
+              >
+                <User className="w-3.5 h-3.5" />
+                画像
+              </button>
+            </div>
+          )}
+
+          {/* 历史会话列表（按天分组） */}
+          <div className="flex-1 overflow-y-auto p-2">
+            {list.length === 0 && (
+              <p className="text-center text-xs text-gray-400 py-10">还没有对话记录</p>
+            )}
+            {Object.entries(groupByDay(list)).map(([group, convs]) => (
+              <div key={group} className="mb-2">
+                <p className="text-[11px] font-medium text-gray-400 px-2 py-1.5 sticky top-0 bg-white z-10">
+                  {group}
+                </p>
+                {convs.map(c => (
+                  <button
+                    key={c.id}
+                    onClick={() => { void open(c.id); }}
+                    className={`w-full text-left px-3 py-2.5 rounded-xl mb-1 transition-colors ${
+                      current?.id === c.id
+                        ? 'bg-indigo-50 ring-1 ring-indigo-200'
+                        : 'hover:bg-gray-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <MessageSquare className={`w-3.5 h-3.5 flex-shrink-0 ${current?.id === c.id ? 'text-indigo-500' : 'text-gray-300'}`} />
+                      <p className="flex-1 text-[13px] text-gray-800 truncate">{c.title}</p>
+                      <span className="text-[10px] text-gray-400 flex-shrink-0">{convTimeLabel(c.updatedAt)}</span>
+                    </div>
+                    {(c.preview || c.messageCount) && (
+                      <p className="text-[11px] text-gray-400 truncate mt-1 pl-5">
+                        {c.preview || `${c.messageCount ?? 0} 条消息`}
+                      </p>
+                    )}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        </aside>
+      )}
+
+      {/* ========== 右侧主区 ========== */}
+      <div className="flex-1 flex flex-col min-w-0">
       {/* 顶栏 */}
       <header className="bg-white shadow-sm px-4 py-3 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] flex items-center gap-2 flex-shrink-0">
         <Link to="/" className="p-2 hover:bg-gray-100 rounded-full flex-shrink-0">
           <ArrowLeft className="w-5 h-5 text-gray-600" />
         </Link>
-        <h1 className="font-semibold text-gray-800 flex-1 truncate">情感顾问</h1>
-        {activePerson && (
-          <>
-            <button
-              onClick={() => { void loadList(activePerson.id); setShowConvList(true); }}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs bg-gray-100 text-gray-600 hover:bg-gray-200 flex-shrink-0"
-              title="历史会话：按时间查看该人物的全部对话"
-            >
-              <History className="w-3.5 h-3.5" />
-              历史
-            </button>
-            <Link
-              to={`/persons/${activePerson.id}`}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs bg-indigo-50 text-indigo-700 flex-shrink-0"
-              title="人物工作台：画像 / 复盘 / 档案"
-            >
-              <ClipboardList className="w-3.5 h-3.5" />
-              详情
-            </Link>
-            <button
-              onClick={() => setShowProfile(v => !v)}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs flex-shrink-0 ${
-                showProfile ? 'bg-indigo-600 text-white' : 'bg-gray-100 text-gray-600'
-              }`}
-            >
-              <User className="w-3.5 h-3.5" />
-              画像
-            </button>
-          </>
+        {!sidebarOpen && (
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="p-2 hover:bg-gray-100 rounded-full flex-shrink-0"
+            title="展开历史会话"
+            aria-label="展开历史会话"
+          >
+            <PanelLeftOpen className="w-5 h-5 text-gray-600" />
+          </button>
         )}
+        <h1 className="font-semibold text-gray-800 flex-1 truncate">情感顾问</h1>
         <button
           onClick={() => setShowNewPerson(true)}
           className="p-2 hover:bg-gray-100 rounded-full flex-shrink-0"
@@ -919,75 +999,6 @@ export default function Chat() {
           <Plus className="w-5 h-5 text-gray-600" />
         </button>
       </header>
-
-      {/* 历史会话抽屉：按天分组，点开即恢复（2026-12-31 对齐豆包） */}
-      {showConvList && (
-        <div className="fixed inset-0 z-40 flex bg-black/40" onClick={() => setShowConvList(false)}>
-          <div
-            className="w-80 max-w-[85vw] h-full bg-white shadow-2xl flex flex-col"
-            onClick={e => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b flex-shrink-0">
-              <h2 className="font-semibold text-gray-800 text-sm flex items-center gap-1.5">
-                <History className="w-4 h-4 text-indigo-500" />
-                {activePerson ? `与${activePerson.name}的对话` : '历史会话'}
-              </h2>
-              <button
-                onClick={() => setShowConvList(false)}
-                className="p-1.5 hover:bg-gray-100 rounded-full text-gray-400"
-                aria-label="关闭"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 border-b flex-shrink-0">
-              <button
-                onClick={() => { startNew(); setShowConvList(false); }}
-                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-medium"
-              >
-                <Plus className="w-4 h-4" />
-                开启新对话
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-2">
-              {list.length === 0 && (
-                <p className="text-center text-xs text-gray-400 py-10">还没有对话记录</p>
-              )}
-              {Object.entries(groupByDay(list)).map(([group, convs]) => (
-                <div key={group} className="mb-2">
-                  <p className="text-[11px] font-medium text-gray-400 px-2 py-1.5 sticky top-0 bg-white">
-                    {group}
-                  </p>
-                  {convs.map(c => (
-                    <button
-                      key={c.id}
-                      onClick={() => { void open(c.id); setShowConvList(false); }}
-                      className={`w-full text-left px-3 py-2.5 rounded-xl mb-1 transition-colors ${
-                        current?.id === c.id
-                          ? 'bg-indigo-50 ring-1 ring-indigo-200'
-                          : 'hover:bg-gray-50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <MessageSquare className={`w-3.5 h-3.5 flex-shrink-0 ${current?.id === c.id ? 'text-indigo-500' : 'text-gray-300'}`} />
-                        <p className="flex-1 text-[13px] text-gray-800 truncate">{c.title}</p>
-                        <span className="text-[10px] text-gray-400 flex-shrink-0">{convTimeLabel(c.updatedAt)}</span>
-                      </div>
-                      {(c.preview || c.messageCount) && (
-                        <p className="text-[11px] text-gray-400 truncate mt-1 pl-5">
-                          {c.preview || `${c.messageCount ?? 0} 条消息`}
-                        </p>
-                      )}
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* 人物 tab + 导师选择 */}
       <div className="bg-white border-b flex-shrink-0">
@@ -1419,6 +1430,7 @@ export default function Chat() {
             </aside>
           </>
         )}
+      </div>
       </div>
 
       {/* 新建人物弹窗 */}
