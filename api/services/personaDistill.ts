@@ -471,9 +471,10 @@ export async function mapChapters(
     .join('\n');
   const prompt = `下面是一批学习资料的目录（只有资料标题和它内部的主题分支，没有正文）。
 请站在「读者怎么学」的角度，把这些资料归纳成主题章（相当于一本书的目录）：
-- 章数 = 资料份数（当前共 ${materials.length} 份资料 → 输出 ${materials.length} 章），**每章对应且只对应一份资料**（materials 数组只放 1 个下标，不要一章多份、不要漏掉任何一份、不要造出没有资料的章）；
+- 章数不超过材料份数（当前 ${materials.length} 份资料 → 输出 4~10 章，最多 ${materials.length} 章）；
+- **每份资料都必须归属到某一章**：materials 列出该章包含的资料下标（可以是多个下标，例如一章 3~6 篇）；不要漏掉任何一份资料，不要造出没有资料的章；
 - 每章是一个简短的名词短语，2~8 个字，清晰即可（如「问题解析」「开场」「场景应对」「案例分析」），不要写完整句子；
-- 只输出 JSON：{"chapters":[{"name":"章名","desc":"一句话说明（<=30字）","materials":[单个下标]}]}
+- 只输出 JSON：{"chapters":[{"name":"章名","desc":"一句话说明（<=30字）","materials":[下标...]}]}
 
 资料清单（下标: 标题 — 分支）：
 ${overview}`;
@@ -519,6 +520,17 @@ ${overview}`;
       });
     }
     if (out.length === 0) return null;
+    // ★兜底（2026-12-31）：LLM 没把某份资料归进任何章 → 统一收进「综合」章，
+    //   保证总图 100% 覆盖（此前 49 篇只归了 12 章，37 篇 root 未挂章）。
+    const covered = new Set<number>();
+    for (const c of out) for (const mi of c.materials) covered.add(mi);
+    const orphans: number[] = [];
+    for (let i = 0; i < materials.length; i++) if (!covered.has(i)) orphans.push(i);
+    if (orphans.length > 0) {
+      const misc = out.find(c => c.name === '综合');
+      if (misc) misc.materials.push(...orphans);
+      else out.push({ name: '综合', desc: '未单独归章的其余资料', materials: orphans });
+    }
     if (out.length > 12) return out.slice(0, 12);
     return out;
   } catch (e) {
@@ -675,7 +687,7 @@ export async function distillPersonaMaterials(
 export async function rebuildChapterMap(
   nodes: KnowledgeNode[],
   materialsTitles: Array<{ id: string; title: string }>,
-): Promise<{ nodes: KnowledgeNode[]; chapters: number; mapOk: boolean }> {
+): Promise<{ nodes: KnowledgeNode[]; chapters: number; mapOk: boolean; uncovered: number }> {
   const isMap = (n: { type?: string }) => String(n.type) === 'map';
   const isChapter = (n: { type?: string }) => String(n.type) === 'chapter';
   // 1) 拆旧总图；资料 root 的 parentId 若指向旧 chapter，先清掉
@@ -685,7 +697,7 @@ export async function rebuildChapterMap(
       ? { ...n, parentId: undefined }
       : n));
   const roots = kept.filter(n => n.type === 'root');
-  if (roots.length < 2) return { nodes, chapters: 0, mapOk: false };
+  if (roots.length < 2) return { nodes, chapters: 0, mapOk: false, uncovered: 0 };
 
   // 2) 按 root 顺序对齐资料标题（root.content = 资料标题；缺失时用 material id）
   const rootTitle = new Map(roots.map(r => [String(r.sourceMaterialId || ''), r.content || '学习资料']));
@@ -702,10 +714,21 @@ export async function rebuildChapterMap(
     orderedRoots.map((r, i) => ({ title: r.content || rootTitle.get(String(r.sourceMaterialId || '')) || '学习资料', branches: branchList[i] || [] })),
     { totalMaterials: orderedRoots.length },
   );
-  if (!plans || plans.length === 0) return { nodes: kept, chapters: 0, mapOk: false };
+  if (!plans || plans.length === 0) return { nodes: kept, chapters: 0, mapOk: false, uncovered: 0 };
 
   const wrapped = attachChapterMap(kept, orderedRoots, plans);
-  return { nodes: wrapped.nodes, chapters: wrapped.chapters, mapOk: true };
+  const uncovered = countUncoveredRoots(wrapped.nodes);
+  return { nodes: wrapped.nodes, chapters: wrapped.chapters, mapOk: true, uncovered };
+}
+
+/**
+ * 总图覆盖检测（2026-12-31）：数一下「有总图但没挂到任何 chapter 上的资料 root」数量。
+ * 正常应为 0（mapChapters 已兜底把没归章的收进「综合」）；>0 说明需要 rebuildChapterMap。
+ */
+export function countUncoveredRoots(nodes: Array<{ type?: string; parentId?: string }>): number {
+  const chapters = new Set(nodes.filter(n => String(n.type) === 'chapter').map(n => String((n as { id?: string }).id || '')));
+  if (chapters.size === 0) return 0;
+  return nodes.filter(n => String(n.type) === 'root' && !(n.parentId && chapters.has(String(n.parentId)))).length;
 }
 
 

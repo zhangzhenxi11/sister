@@ -11,7 +11,7 @@ import { errorMessage } from '../services/errors.js';
 import { pushPersonaToShared, dedupeSharedCopies } from '../services/personaShare.js';
 import { isOwnerUid } from '../services/ownerRole.js';
 import { trialGuard, planningGuard } from '../services/usage.js';
-import { distillPersonaMaterials, rebuildChapterMap } from '../services/personaDistill.js';
+import { distillPersonaMaterials, rebuildChapterMap, countUncoveredRoots } from '../services/personaDistill.js';
 
 const router = express.Router();
 
@@ -294,6 +294,7 @@ router.post('/persona/stream', trialGuard(), planningGuard(), async (req: Reques
     // ★总图重建（全部批结束后，用全部资料重算一次章节）
     let chapters = 0;
     let mapOk = false;
+    let uncovered = 0;
     if (batches.length > 0 && selectedMaterials.length >= 2) {
       send('step', { step: 2 + batches.length * 1000, name: '重建总图（章节）', status: 'running' });
       try {
@@ -304,16 +305,18 @@ router.post('/persona/stream', trialGuard(), planningGuard(), async (req: Reques
         mergedNodes = rebuilt.nodes as never;
         chapters = rebuilt.chapters;
         mapOk = rebuilt.mapOk;
+        uncovered = rebuilt.uncovered;
       } catch (e) {
         console.warn('[persona/stream] 总图重建失败（保留各资料树）:', errorMessage(e, String(e)));
       }
-      send('step', { step: 2 + batches.length * 1000, name: `总图：${chapters} 章`, status: 'done' });
+      send('step', { step: 2 + batches.length * 1000, name: `总图：${chapters} 章${uncovered > 0 ? `（未挂章 ${uncovered} 篇）` : ''}`, status: 'done' });
     }
 
     const distillStats = {
       ...totalStats,
       chapters,
       mapOk,
+      ...(uncovered > 0 ? { uncovered } : {}),
       ...(failedBatches.length > 0 ? { failedBatches } : {}),
     };
 
@@ -474,6 +477,48 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
 
   savePersonas(personas);
   res.json({ success: true, data: personas[index] });
+});
+
+/**
+ * POST /persona/:id/remap —— ★总图修复（2026-12-31）：对旧人格重算一次总图，
+ * 把「有总图但没挂到任何章上的资料 root」兜底收进「综合」章（mapChapters 已内置兜底）。
+ * 仅用于修复历史数据（比如 49 篇只归了 12 章那次），正常新建不需要调。
+ */
+router.post('/persona/:id/remap', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { id } = req.params;
+    const uid = currentUid(req);
+    const personas = getPersonas();
+    const target = personas.find(p => p.id === id && isOwnorShared(p, uid));
+    if (!target) {
+      res.status(404).json({ success: false, error: '人格不存在' });
+      return;
+    }
+    const kg = (target.knowledgeGraph || []) as never[];
+    const before = countUncoveredRoots(kg as never);
+    const titles = (target.materialIds || []).map(mid => {
+      const m = getMaterials().find(x => x.id === mid);
+      return { id: mid, title: m?.title || mid };
+    });
+    const rebuilt = await rebuildChapterMap(kg as never, titles);
+    target.knowledgeGraph = rebuilt.nodes;
+    target.updatedAt = new Date();
+    savePersonas(personas);
+    res.json({
+      success: true,
+      data: {
+        personaId: id,
+        chapters: rebuilt.chapters,
+        mapOk: rebuilt.mapOk,
+        before,
+        after: rebuilt.uncovered,
+        totalNodes: target.knowledgeGraph.length,
+      },
+    });
+  } catch (error) {
+    console.error('Persona remap error:', error);
+    res.status(500).json({ success: false, error: errorMessage(error, '总图修复失败') });
+  }
 });
 
 router.delete('/persona/:id', (req: Request, res: Response): void => {
