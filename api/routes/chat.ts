@@ -284,6 +284,12 @@ function buildPersonaContext(
     const tree = retrievePersonaContext(graph, query || '', { maxLeaves: 8, maxBranches: 4 });
     if (tree) parts.push(`知识（按问题从树中检索）：\n${tree}`);
   }
+  // P0 兜底（2026-12-31）：知识检索未命中时，把人格的「规则」当立场锚点注入——
+  // 否则模型会滑回通用 AI 的讨好口吻（用户反馈"舔狗"的根因之一）。
+  // rules 本身就是该人格的行动原则（含"不跪舔/关系对等"类反讨好条款）。
+  if (rules.length > 0) {
+    parts.push(`【人格立场（优先于通用建议，判断与回复都必须据此）】\n${rules.map(r => `- ${r}`).join('\n')}`);
+  }
   return parts.join('\n');
 }
 
