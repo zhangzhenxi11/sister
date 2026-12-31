@@ -149,6 +149,11 @@ export interface AnalysisResult {
     mock: boolean;
     /** 降级为演示数据的环节名称列表（mock=true 时有值） */
     degradedSteps?: string[];
+    /**
+     * 降级根因（2026-12-31）：rate_limit=瞬时限流 / gateway=网关抖动 /
+     * timeout=超时 / auth=Key 失效 / config=配置问题 / unknown=未知
+     */
+    degradeReason?: 'rate_limit' | 'gateway' | 'timeout' | 'auth' | 'config' | 'unknown';
     durationMs: number;
   };
 }

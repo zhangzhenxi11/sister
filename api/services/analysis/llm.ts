@@ -135,6 +135,44 @@ export interface JSONCallOptions<T> {
   mock: T;
 }
 
+/**
+ * 降级原因分类（2026-12-31：给用户明确提示「为什么在用兜底」）。
+ * 由 chatJSON 失败路径写入 llm.ts 模块级收集器，分析流程结束时取走。
+ */
+export type DegradeReason = 'rate_limit' | 'gateway' | 'timeout' | 'auth' | 'config' | 'unknown';
+
+/** 本次进程/请求内的降级原因收集（chatJSON 失败时调用 recordDegradeReason） */
+let degradeReason: DegradeReason | null = null;
+
+/** 读取并清空当前降级原因 */
+export function takeDegradeReason(): DegradeReason | null {
+  const r = degradeReason;
+  degradeReason = null;
+  return r;
+}
+
+/** 分类一次 LLM 失败的根因（供 UI 提示与运维排查） */
+export function classifyDegradeReason(err: unknown): DegradeReason {
+  const msg = errorMessage(err, String(err)).toLowerCase();
+  const status = (err as { status?: number } | null)?.status;
+  if (status === 429 || msg.includes('rate limit') || msg.includes('too many requests') || msg.includes('quota') || msg.includes('exceeded') || msg.includes('限流')) {
+    return 'rate_limit';
+  }
+  if (status === 401 || status === 403 || msg.includes('api key') || msg.includes('unauthorized') || msg.includes('signature')) {
+    return 'auth';
+  }
+  if (status === 502 || status === 503 || status === 504 || msg.includes('bad gateway') || msg.includes('gateway') || msg.includes('service unavailable') || msg.includes('econnreset') || msg.includes('fetch failed') || msg.includes('socket hang up')) {
+    return 'gateway';
+  }
+  if (msg.includes('timeout') || msg.includes('timed out') || msg.includes('abort')) {
+    return 'timeout';
+  }
+  if (msg.includes('未配置 llm 模型') || msg.includes('model') && msg.includes('not found')) {
+    return 'config';
+  }
+  return 'unknown';
+}
+
 export interface JSONCallResult<T> {
   data: T;
   mock: boolean;
@@ -176,6 +214,8 @@ export async function chatJSON<T>(opts: JSONCallOptions<T>): Promise<JSONCallRes
   }
 
   console.error(`[${opts.label}] LLM 调用失败，降级为 mock 数据:`, errorMessage(lastError, String(lastError)));
+  // 2026-12-31：记录降级根因（取第一次失败的含义——后续步骤多为连带失败）
+  if (!degradeReason) degradeReason = classifyDegradeReason(lastError);
   return { data: opts.mock, mock: true };
 }
 

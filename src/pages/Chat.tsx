@@ -205,11 +205,17 @@ function AnalysisCard({ data }: { data: AnalysisResult }) {
         </div>
       )}
 
-      {/* 降级提示 */}
+      {/* 降级提示（2026-12-31 用户要求：明确告知原因 + 已用兜底 + 请稍后重试） */}
       {data.metadata.mock && (
-        <p className="text-[10px] text-amber-600">
-          部分环节调用模型失败{data.metadata.degradedSteps?.length ? `（${data.metadata.degradedSteps.join('、')}）` : ''}，其余为真实分析
-        </p>
+        <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-1">
+          <p className="text-xs text-amber-800 font-medium">
+            {degradeReasonLabel(data.metadata.degradeReason)}
+          </p>
+          <p className="text-[11px] text-amber-700 leading-relaxed">
+            模型服务暂时不可用，部分环节（{data.metadata.degradedSteps?.join('、') || '若干步骤'}）
+            已用兜底内容代替，本次结论仅供参考。<b>请稍后重试</b>，重试后通常可恢复真实分析。
+          </p>
+        </div>
       )}
 
       {/* P1-4 判断依据：让结论可解释，而非黑盒 */}
@@ -458,6 +464,24 @@ function ProfileCard({ person, onEdit }: { person: Person; onEdit: () => void })
       )}
     </div>
   );
+}
+
+/** 降级根因 → 用户可读文案（2026-12-31） */
+function degradeReasonLabel(reason?: string): string {
+  switch (reason) {
+    case 'rate_limit':
+      return '模型服务瞬时限流（当前使用人数较多）';
+    case 'gateway':
+      return '模型网关临时抖动';
+    case 'timeout':
+      return '上游模型响应超时';
+    case 'auth':
+      return '模型服务密钥异常';
+    case 'config':
+      return '模型配置异常';
+    default:
+      return '模型服务暂时不可用';
+  }
 }
 
 /* ---------------- 气泡 ---------------- */

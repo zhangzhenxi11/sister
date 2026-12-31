@@ -1,1 +1,19 @@
-[]
+[
+  {
+    "id": "a6b401a1-89e7-4eee-8be0-05a0c32e101c",
+    "userId": "42ecb980-c719-423e-aa4b-a2df21ec90c6",
+    "title": "降级测试",
+    "messages": [
+      {
+        "role": "user",
+        "content": "降级测试",
+        "createdAt": "2026-12-31T02:00:07.363Z",
+        "images": [
+          "/uploads/chatimg-d970e1e3-8ad1-493a-ae02-2338f3ae876e.png"
+        ]
+      }
+    ],
+    "createdAt": "2026-12-31T02:00:07.310Z",
+    "updatedAt": "2026-12-31T02:00:07.364Z"
+  }
+]

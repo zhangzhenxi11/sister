@@ -19,7 +19,7 @@ import { assessStage } from './stage.js';
 import { detectSignals } from './signals.js';
 import { decideStrategy } from './strategy.js';
 import { generateReplies } from './reply.js';
-import { getModel } from './llm.js';
+import { getModel, takeDegradeReason } from './llm.js';
 import { checkSelfState, applySelfGate } from './selfState.js';
 import { NEUTRAL_SELF_BASELINE, type SelfValue } from '../selfTypes.js';
 import type { AnalysisResult } from './types.js';
@@ -230,6 +230,8 @@ export async function analyzeScreenshots(
       model: getModel(),
       mock: usedMock,
       degradedSteps: degradedSteps.length > 0 ? degradedSteps : undefined,
+      // 降级根因（2026-12-31）：供前端弹窗提示「为什么在用兜底」
+      degradeReason: usedMock ? (takeDegradeReason() ?? 'unknown') : undefined,
       durationMs: Date.now() - start,
     },
   };
