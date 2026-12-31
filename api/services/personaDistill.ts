@@ -29,6 +29,11 @@ export interface ExtractedPoint {
   /** 可复述的观点（一句话，<= 60 字） */
   point: string;
   /**
+   * 跨批去重键（2026-12-31）：批处理时把前面批次已采纳观点的 pointKey 带进来，
+   * 命中则跳过——字段名故意与 pointKey 不冲突，避免和 normalizePoints 字段混。
+   */
+  dupKey?: string;
+  /**
    * 适用情境 / 触发条件（2026-12-31 吸收「情境化行动指引」）：
    * 这条观点在什么局面下用、看到什么信号、该怎么做——把知识从「孤立观点」变成
    * 「情境→行动」。<= 40 字，可空（非一切资料都有情境）。
@@ -215,6 +220,7 @@ function buildTree(
   materialId: string,
   materialTitle: string,
   points: ExtractedPoint[],
+  crossBatchSeen: string[] = [],
 ): { nodes: KnowledgeNode[]; branches: number; leaves: number } {
   const now = new Date();
   const nodes: KnowledgeNode[] = [];
@@ -263,7 +269,8 @@ function buildTree(
   };
 
   // 3) 叶子观点 → 去重 → 挂 branch
-  const seen: string[] = [];
+  //    跨批去重（2026-12-31）：批处理时把前面批次已采纳观点的 pointKey 带进来
+  const seen: string[] = [...crossBatchSeen];
   let li = 0;
   for (const p of points) {
     const key = pointKey(p.point);
@@ -298,7 +305,7 @@ export async function distillPersonaMaterial(input: {
   id: string;
   title: string;
   content: string;
-}, options?: DistillOptions): Promise<{ tree: { nodes: KnowledgeNode[]; branches: number; leaves: number }; stats: DistillResult['stats'] }> {
+}, options?: DistillOptions & { existingPoints?: string[] }): Promise<{ tree: { nodes: KnowledgeNode[]; branches: number; leaves: number }; stats: DistillResult['stats'] }> {
   const start = Date.now();
   // maxChunks 不传或 <=0 → 全量（不采样，跑完所有正文块）
   const maxChunksRaw = options?.maxChunks ?? 0;
@@ -389,7 +396,10 @@ export async function distillPersonaMaterial(input: {
 
   onProgress?.({ phase: 'merging', done: processed, total: plannedChunks });
 
-  const tree = buildTree(input.id, input.title, allPoints);
+  const crossBatchSeen = (options?.existingPoints || [])
+    .map(p => pointKey(p))
+    .filter(k => k.length >= 4);
+  const tree = buildTree(input.id, input.title, allPoints, crossBatchSeen);
 
   // 质量指标（2026-12-31）：evidence 覆盖率 + 案例保留数
   const leafNodes = tree.nodes.filter(n => n.type !== 'root' && n.type !== 'branch');
@@ -574,21 +584,37 @@ export function attachChapterMap(
  */
 export async function distillPersonaMaterials(
   materials: Array<{ id: string; title?: string; content: string }>,
-  options?: DistillOptions & { onMaterial?: (idx: number, total: number) => void },
+  options?: DistillOptions & {
+    onMaterial?: (idx: number, total: number) => void;
+    /** 跨批去重（2026-12-31）：前面批次已采纳观点的 pointKey；命中则跳过 */
+    existingPoints?: string[];
+  },
 ): Promise<DistillResult> {
   const start = Date.now();
   const nodes: KnowledgeNode[] = [];
   const roots: KnowledgeNode[] = [];
   const totals = { totalChunks: 0, processedChunks: 0, failedChunks: 0, points: 0, branches: 0, leaves: 0 };
   const allRawSamples: string[] = [];
+  /** 跨批去重集合：existingPoints + 本批已采纳的叶子 pointKey（点进入即记，跨资料去重） */
+  const seenKeys: string[] = (options?.existingPoints || [])
+    .map(p => pointKey(p))
+    .filter(k => k.length >= 4);
 
   for (let mi = 0; mi < materials.length; mi++) {
     const m = materials[mi];
     options?.onMaterial?.(mi, materials.length);
+    // 把当前 seenKeys 作为「已有观点」传入本份资料的蒸馏（每份资料都重新传入，避免批内重复）
     const { tree, stats } = await distillPersonaMaterial(
       { id: m.id, title: m.title || '学习资料', content: m.content },
-      options,
+      { ...options, existingPoints: seenKeys },
     );
+    // 本份资料新采纳的叶子加入跨批去重集合
+    for (const n of tree.nodes) {
+      if (['concept', 'strategy', 'example', 'rule'].includes(String(n.type))) {
+        const k = pointKey(n.content || '');
+        if (k.length >= 4) seenKeys.push(k);
+      }
+    }
     nodes.push(...tree.nodes);
     roots.push(tree.nodes.find(n => n.type === 'root')!);
     totals.totalChunks += stats.totalChunks;
@@ -631,6 +657,55 @@ export async function distillPersonaMaterials(
       ...(allRawSamples.length > 0 ? { rawSamples: allRawSamples.slice(0, 5) } : {}),
     },
   };
+}
+
+/**
+ * ★总图重建（2026-12-31 批处理收尾用）：对「已有多批合并的知识图谱」重新归纳一次主题章。
+ *
+ * 场景：内部按 8~10 篇一批蒸馏，每批末尾 `distillPersonaMaterials` 都会按该批资料
+ * 生成一次临时总图；全部批跑完后，需要拿**全部资料的 branch 列表**重算一次总图，
+ * 否则章节只覆盖最后一批。
+ *
+ * 做法（幂等）：
+ *   1) 拆掉旧的总图节点（type=map / chapter），保留其余节点；
+ *   2) 复原资料 root 的 parentId（指向旧 chapter 的改为无父）；
+ *   3) 重新 `mapChapters` → `attachChapterMap` 挂回。
+ * 资料 < 2 份 或 LLM 不可用时返回原数组（不做破坏）。
+ */
+export async function rebuildChapterMap(
+  nodes: KnowledgeNode[],
+  materialsTitles: Array<{ id: string; title: string }>,
+): Promise<{ nodes: KnowledgeNode[]; chapters: number; mapOk: boolean }> {
+  const isMap = (n: { type?: string }) => String(n.type) === 'map';
+  const isChapter = (n: { type?: string }) => String(n.type) === 'chapter';
+  // 1) 拆旧总图；资料 root 的 parentId 若指向旧 chapter，先清掉
+  const kept = nodes
+    .filter(n => !isMap(n) && !isChapter(n))
+    .map(n => (n.type === 'root' && n.parentId && String(n.parentId).startsWith('chapter-')
+      ? { ...n, parentId: undefined }
+      : n));
+  const roots = kept.filter(n => n.type === 'root');
+  if (roots.length < 2) return { nodes, chapters: 0, mapOk: false };
+
+  // 2) 按 root 顺序对齐资料标题（root.content = 资料标题；缺失时用 material id）
+  const rootTitle = new Map(roots.map(r => [String(r.sourceMaterialId || ''), r.content || '学习资料']));
+  const orderedRoots = [...roots].sort((a, b) => {
+    // 尽量按传入 materialsTitles 的顺序排（找不到的排后面）
+    const ai = materialsTitles.findIndex(m => m.id === a.sourceMaterialId);
+    const bi = materialsTitles.findIndex(m => m.id === b.sourceMaterialId);
+    return (ai === -1 ? 9999 : ai) - (bi === -1 ? 9999 : bi);
+  });
+  const branchList = orderedRoots.map(r =>
+    kept.filter(n => n.type === 'branch' && n.parentId === r.id).map(n => n.content || ''),
+  );
+  const plans = await mapChapters(
+    orderedRoots.map((r, i) => ({ title: r.content || rootTitle.get(String(r.sourceMaterialId || '')) || '学习资料', branches: branchList[i] || [] })),
+    { totalMaterials: orderedRoots.length },
+  );
+  if (!plans || plans.length === 0) return { nodes: kept, chapters: 0, mapOk: false };
+
+  const wrapped = attachChapterMap(kept, orderedRoots, plans);
+  return { nodes: wrapped.nodes, chapters: wrapped.chapters, mapOk: true };
 }
 
 

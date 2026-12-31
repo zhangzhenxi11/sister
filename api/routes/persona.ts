@@ -11,7 +11,7 @@ import { errorMessage } from '../services/errors.js';
 import { pushPersonaToShared, dedupeSharedCopies } from '../services/personaShare.js';
 import { isOwnerUid } from '../services/ownerRole.js';
 import { trialGuard, planningGuard } from '../services/usage.js';
-import { distillPersonaMaterials } from '../services/personaDistill.js';
+import { distillPersonaMaterials, rebuildChapterMap } from '../services/personaDistill.js';
 
 const router = express.Router();
 
@@ -202,28 +202,122 @@ router.post('/persona/stream', trialGuard(), planningGuard(), async (req: Reques
       return;
     }
 
-    send('step', { step: 1, name: '开始蒸馏资料', status: 'done', detail: `${selectedMaterials.length} 份资料` });
+    // ★内部批处理（2026-12-31）：资料多时按 8 篇/批循环蒸馏再合并成「一个人格」——
+    // 对用户零感知（仍是「选 N 篇 → 点创建」），但保证每批时长可控、失败可上报。
+    const DISTILL_BATCH_SIZE = 8;
+    const batches: Array<typeof selectedMaterials> = [];
+    for (let i = 0; i < selectedMaterials.length; i += DISTILL_BATCH_SIZE) {
+      batches.push(selectedMaterials.slice(i, i + DISTILL_BATCH_SIZE));
+    }
+    send('step', { step: 1, name: '开始蒸馏资料', status: 'done', detail: `${selectedMaterials.length} 份资料${batches.length > 1 ? ` · 分 ${batches.length} 批` : ''}` });
 
-    const distill = await distillPersonaMaterials(
-      selectedMaterials.map(m => ({ id: m.id, title: m.title, content: m.content || m.summary || '' })),
-      {
-        concurrency: 4,
-        onProgress: (info) => {
-          if (info.phase === 'extracting') {
-            send('step', {
-              step: info.done,
-              name: `抽取观点 ${info.done}/${info.total} 块`,
-              status: info.done >= info.total ? 'done' : 'running',
-              detail: `本块 +${info.points ?? 0} 条 · 累计 ${info.totalPoints ?? 0} 条`,
-            });
-          } else if (info.phase === 'merging') {
-            send('step', { step: info.total, name: '合并主题与观点树', status: 'done' });
-          }
+    /** 跨批去重集合：已采纳叶子的 pointKey（传给下一批） */
+    const seenPoints: string[] = [];
+    /** 汇总结果节点（批与批之间合并） */
+    let mergedNodes: Persona['knowledgeGraph'] = [];
+    /** 失败批记录：{ batch, failedChunks, totalChunks } */
+    const failedBatches: Array<{ batch: number; failedChunks: number; totalChunks: number }> = [];
+    /** 汇总统计 */
+    const totalStats = {
+      totalChunks: 0, processedChunks: 0, failedChunks: 0, points: 0, branches: 0, leaves: 0,
+      leavesWithEvidence: 0, caseLeaves: 0, durationMs: 0,
+    };
+
+    for (let bi = 0; bi < batches.length; bi++) {
+      const batch = batches[bi];
+      send('step', {
+        step: 2 + bi * 1000,
+        name: `蒸馏第 ${bi + 1}/${batches.length} 批（${batch.length} 份）`,
+        status: 'running',
+        detail: bi === 0 ? '' : `已累计 ${totalStats.leaves} 条观点`,
+      });
+      const distill = await distillPersonaMaterials(
+        batch.map(m => ({ id: m.id, title: m.title, content: m.content || m.summary || '' })),
+        {
+          concurrency: 4,
+          existingPoints: seenPoints,
+          onProgress: (info) => {
+            if (info.phase === 'extracting') {
+              send('step', {
+                step: 2 + bi * 1000 + 1,
+                name: `第 ${bi + 1}/${batches.length} 批 · 抽取观点 ${info.done}/${info.total} 块`,
+                status: info.done >= info.total ? 'done' : 'running',
+                detail: `本块 +${info.points ?? 0} 条 · 累计 ${totalStats.leaves + (info.totalPoints ?? 0)} 条`,
+              });
+            } else if (info.phase === 'merging') {
+              send('step', { step: 2 + bi * 1000 + 2, name: `第 ${bi + 1}/${batches.length} 批 · 合并主题与观点树`, status: 'done' });
+            }
+          },
         },
-      },
-    );
+      );
+      // 合并本批节点（去掉本批临时总图的 map/chapter 节点，统一在全部批结束后重建一次总图）
+      const batchNodes = distill.nodes.filter(n => String(n.type) !== 'map' && String(n.type) !== 'chapter');
+      // 记录本批新采纳的叶子去重键（供下一批跨批去重）
+      for (const n of batchNodes) {
+        if (['concept', 'strategy', 'example', 'rule'].includes(String(n.type))) {
+          const key = (n.content || '').replace(/[\s，。、；：？！,.!?;:]+/g, '').toLowerCase();
+          if (key.length >= 4) seenPoints.push(key);
+        }
+      }
+      // 复原资料 root 的 parentId（避免指向被丢弃的临时 chapter）
+      const cleaned = batchNodes.map(n => (n.type === 'root' && n.parentId && String(n.parentId).startsWith('chapter-')
+        ? { ...n, parentId: undefined }
+        : n));
+      mergedNodes = [...mergedNodes, ...cleaned];
 
-    const distilledPoints = distill.nodes.filter(n => n.type !== 'root' && n.type !== 'branch').map(n => n.content);
+      const s = distill.stats;
+      totalStats.totalChunks += s.totalChunks;
+      totalStats.processedChunks += s.processedChunks;
+      totalStats.failedChunks += s.failedChunks;
+      totalStats.points += s.points;
+      totalStats.branches += s.branches;
+      totalStats.leaves += s.leaves;
+      totalStats.leavesWithEvidence += s.leavesWithEvidence ?? 0;
+      totalStats.caseLeaves += s.caseLeaves ?? 0;
+      totalStats.durationMs += s.durationMs;
+      if (s.failedChunks > 0) {
+        failedBatches.push({ batch: bi + 1, failedChunks: s.failedChunks, totalChunks: s.totalChunks });
+        send('step', {
+          step: 2 + bi * 1000 + 2,
+          name: `第 ${bi + 1}/${batches.length} 批 · 有 ${s.failedChunks} 块失败（已跳过）`,
+          status: 'done',
+        });
+      }
+      send('step', {
+        step: 2 + bi * 1000 + 2,
+        name: `第 ${bi + 1}/${batches.length} 批完成`,
+        status: 'done',
+        detail: `本批 +${s.leaves} 条 · 累计 ${totalStats.leaves} 条`,
+      });
+    }
+
+    // ★总图重建（全部批结束后，用全部资料重算一次章节）
+    let chapters = 0;
+    let mapOk = false;
+    if (batches.length > 0 && selectedMaterials.length >= 2) {
+      send('step', { step: 2 + batches.length * 1000, name: '重建总图（章节）', status: 'running' });
+      try {
+        const rebuilt = await rebuildChapterMap(
+          mergedNodes as never,
+          selectedMaterials.map(m => ({ id: m.id, title: m.title || '学习资料' })),
+        );
+        mergedNodes = rebuilt.nodes as never;
+        chapters = rebuilt.chapters;
+        mapOk = rebuilt.mapOk;
+      } catch (e) {
+        console.warn('[persona/stream] 总图重建失败（保留各资料树）:', errorMessage(e, String(e)));
+      }
+      send('step', { step: 2 + batches.length * 1000, name: `总图：${chapters} 章`, status: 'done' });
+    }
+
+    const distillStats = {
+      ...totalStats,
+      chapters,
+      mapOk,
+      ...(failedBatches.length > 0 ? { failedBatches } : {}),
+    };
+
+    const distilledPoints = mergedNodes.filter(n => n.type !== 'root' && n.type !== 'branch').map(n => n.content);
     send('step', { step: 0, name: '生成人格画像', status: 'running' });
     const personaData = {
       ...(await generatePersonaFromMaterials(
@@ -231,7 +325,7 @@ router.post('/persona/stream', trialGuard(), planningGuard(), async (req: Reques
         name,
         distilledPoints,
       )),
-      knowledgeGraph: distill.nodes,
+      knowledgeGraph: mergedNodes,
       isActive: false,
     };
     send('step', { step: 0, name: '生成人格画像', status: 'done' });
@@ -247,17 +341,17 @@ router.post('/persona/stream', trialGuard(), planningGuard(), async (req: Reques
     };
     persona.stats = {
       ...(persona.stats || { totalConversations: 0, successfulInteractions: 0, failedInteractions: 0, feedbackScores: [], lastUpdated: new Date() }),
-      distill: distill.stats as Persona['stats']['distill'],
+      distill: distillStats as Persona['stats']['distill'],
     };
     addPersona(persona);
 
-    if (distill.stats.leaves === 0) {
+    if (distillStats.leaves === 0) {
       console.warn(
-        `[persona/stream] 蒸馏完成但抽到 0 条观点（blocks已处理 ${distill.stats.processedChunks}）——` +
+        `[persona/stream] 蒸馏完成但抽到 0 条观点（blocks已处理 ${distillStats.processedChunks}）——` +
         `知识树只有 root，人格未内化资料。请检查模型返回格式。`
       );
     }
-    send('done', { persona, distill: distill.stats });
+    send('done', { persona, distill: distillStats });
   } catch (error) {
     console.error('Persona stream error:', error);
     send('error', { message: errorMessage(error, '创建人格失败') });
