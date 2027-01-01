@@ -14,6 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { runReview } from '../services/review/index.js';
 import { addReview, deleteReview, getReviewById, getReviews, getPersonas, savePersonas } from '../data/store.js';
 import { mineVoiceSamples } from '../services/voiceSampleMine.js';
+import { extractLessonsFromProblems, mergeLessons } from '../services/personaLesson.js';
 import { errorMessage } from '../services/errors.js';
 import { llmQuota } from '../services/usage.js';
 import type { ReviewResult } from '../services/review/types.js';
@@ -190,7 +191,45 @@ router.post('/stream', llmQuota(), (req: Request, res: Response, next: NextFunct
         }
       }
 
-      send('done', { ...result, portrait, ...(voiceMined ? { voiceMined } : {}) });
+      /**
+       * ★P2（2027-01-02）：反馈回路第二段——复盘指出的「问题点」沉淀为人格 lessons[]。
+       *
+       * 来源 = result.decision.tacticGuide.problemPoints（point/basis/fix，来自真实聊天复盘）。
+       * 下次 Chat 会按场景命中注入（「你在这类局面上踩过坑：…该怎么回」）→ 复盘 → 教训 → 不再犯。
+       * 同一问题反复出现 → hitCount+1、weight 上升（mergeLessons 处理）。
+       * 失败不影响复盘：只记日志。
+       */
+      let lessonsMerged:
+        | { added: number; merged: number; total: number }
+        | undefined;
+      if (persona) {
+        try {
+          const pts = result.decision?.tacticGuide?.problemPoints || [];
+          const freshLessons = extractLessonsFromProblems(pts, { from: result.id });
+          if (freshLessons.length > 0) {
+            const fresh = getPersonaById(persona.id);
+            if (fresh) {
+              const before = Array.isArray(fresh.lessons) ? fresh.lessons.length : 0;
+              const merged = mergeLessons(fresh.lessons, freshLessons);
+              fresh.lessons = merged;
+              fresh.updatedAt = new Date();
+              const all = getPersonas();
+              const idx = all.findIndex(p => p.id === fresh.id);
+              if (idx >= 0) {
+                all[idx] = fresh;
+                savePersonas(all);
+              }
+              const added = Math.max(0, merged.length - before);
+              lessonsMerged = { added, merged: freshLessons.length - added, total: merged.length };
+              console.log(`[review] 教训回流：persona=${fresh.id} 新增=${added} 合并=${lessonsMerged.merged} 共=${merged.length}`);
+            }
+          }
+        } catch (e) {
+          console.warn('[review] 教训回流失败（不影响复盘）:', errorMessage(e));
+        }
+      }
+
+      send('done', { ...result, portrait, ...(voiceMined ? { voiceMined } : {}), ...(lessonsMerged ? { lessonsMerged } : {}) });
     } catch (error) {
       console.error('[review/stream] 复盘失败:', errorMessage(error, String(error)));
       send('error', { message: errorMessage(error, '复盘失败，请稍后重试') });

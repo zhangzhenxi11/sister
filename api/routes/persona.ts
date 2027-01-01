@@ -416,7 +416,7 @@ router.put('/persona/:id/activate', (req: Request, res: Response): void => {
 
 router.put('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const { name, description, style, systemPrompt, rules, knowledgeGraph, frames, voiceSamples } = req.body;
+  const { name, description, style, systemPrompt, rules, knowledgeGraph, frames, voiceSamples, lessons } = req.body;
 
   const uid = currentUid(req);
   const personas = getPersonas();
@@ -491,6 +491,30 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
   }
 
   /**
+   * lessons（复盘教训，2027-01-02 P2）：
+   * 复盘指出的「问题点 + 该怎么回」——来自真实复盘，不是凭空写的原则。
+   * 校验：数组；每项 point 必填（非空字符串）。
+   */
+  let nextLessons = personas[index].lessons;
+  if (lessons !== undefined) {
+    if (personas[index].userId !== uid && !isOwnerUid(uid)) {
+      res.status(403).json({ success: false, error: '只能更新自己的人格教训' });
+      return;
+    }
+    if (!Array.isArray(lessons)) {
+      res.status(400).json({ success: false, error: 'lessons 必须是数组' });
+      return;
+    }
+    for (const l of lessons as Array<Record<string, unknown>>) {
+      if (!l || typeof l.point !== 'string' || !l.point.trim()) {
+        res.status(400).json({ success: false, error: 'lessons 每项需含非空 point' });
+        return;
+      }
+    }
+    nextLessons = lessons;
+  }
+
+  /**
    * knowledgeGraph 更新（2026-12-29）：
    * 合并九术进人格（方案 B）需要把整棵知识树写回，原 PUT 只更新元数据字段。
    * 只允许「自己的」人格更新 knowledgeGraph（共享人格不改，防止串改）；
@@ -537,6 +561,7 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
     knowledgeGraph: nextGraph,
     ...(nextFrames !== undefined ? { frames: nextFrames } : {}),
     ...(nextVoiceSamples !== undefined ? { voiceSamples: nextVoiceSamples } : {}),
+    ...(nextLessons !== undefined ? { lessons: nextLessons } : {}),
     updatedAt: new Date(),
   };
 
@@ -828,6 +853,18 @@ router.post('/persona/:id/feedback', (req: Request, res: Response): void => {
       ? persona.knowledgeGraph.filter(n => n.lastUsedAt).map(n => n.id)
       : []);
     persona.knowledgeGraph = adjustKnowledgeWeights(persona.knowledgeGraph, targetIds, fb);
+  }
+
+  // P2（2027-01-02）：反馈也要动「表达样本」的权重——
+  //   正反馈：样本权重 ×1.1（封顶 2）；负反馈：×0.9（封底 0.5）；neutral 不动。
+  //   纯数据（weight 在 voiceSamples 上），不改结构。
+  if (Array.isArray(persona.voiceSamples) && persona.voiceSamples.length > 0 && fb !== 'neutral') {
+    const factor = fb === 'positive' ? 1.1 : 0.9;
+    persona.voiceSamples = persona.voiceSamples.map(s => {
+      const w = typeof s.weight === 'number' ? s.weight : 1;
+      const next = Math.max(0.5, Math.min(2, w * factor));
+      return { ...s, weight: Math.round(next * 100) / 100 };
+    });
   }
 
   savePersonas(personas);

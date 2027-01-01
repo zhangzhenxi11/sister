@@ -153,6 +153,12 @@ export interface Persona {
    * 只能靠 few-shot 样本让模型模仿。检索时按当前阶段/情境捞 2~3 段注入。
    */
   voiceSamples?: PersonaVoiceSample[];
+  /**
+   * 教训（2027-01-02 P2 · 反馈回路第二段）：复盘指出的「问题点 + 该怎么回」。
+   * 来源 = 复盘产出的 problemPoints（经用户真实聊天复盘得出），不是凭空写的原则。
+   * 检索时按场景命中注入（「你在这方面踩过坑」），未命中不注入。
+   */
+  lessons?: PersonaLesson[];
 }
 
 /**
@@ -170,6 +176,36 @@ export interface PersonaVoiceSample {
   reaction?: string;
   /** 备注：这段为什么值得学（节奏/字数/表情/框架） */
   note?: string;
+  /**
+   * 权重（P2）：正面复盘回流的样本 1.2；普通 1；无效（用户反馈 negative）0.8。
+   * 仅参与检索排序与展示，不删样本。
+   */
+  weight?: number;
+  /** 来源：review = 复盘回流，manual = 手动录入 */
+  source?: 'review' | 'manual';
+}
+
+/**
+ * 复盘教训（P2）：一次复盘里「哪里做错了 / 该怎么回」。
+ * from = 复盘 id（回溯用）；hitCount = 命中次数（同一问题反复出现权重上升）。
+ */
+export interface PersonaLesson {
+  /** 问题点（一句） */
+  point: string;
+  /** 依据（来自人格/资料的原话） */
+  basis?: string;
+  /** 该怎么回（复盘给的 fix） */
+  fix?: string;
+  /** 场景标签（用于检索命中） */
+  scene?: string;
+  /** 复盘 id */
+  from?: string;
+  /** 命中次数（同一 lesson 重复出现则累加） */
+  hitCount?: number;
+  /** 记录时间 */
+  at?: string;
+  /** 权重（hitCount 越高越优先注入） */
+  weight?: number;
 }
 
 /**

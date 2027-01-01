@@ -353,7 +353,7 @@ function renderFrames(
  *   只给原话样本，不写抽象规则——节奏、字数、表情从样本里看得见。
  */
 function renderVoiceSamples(
-  samples: Array<{ scene?: string; them: string; us: string; reaction?: string; note?: string }>,
+  samples: Array<{ scene?: string; them: string; us: string; reaction?: string; note?: string; weight?: number }>,
   query?: string,
 ): string {
   if (!samples || samples.length === 0) return '';
@@ -365,7 +365,7 @@ function renderVoiceSamples(
       for (let i = 0; i < run.length - 1; i++) terms.push(run.slice(i, i + 2));
     }
   }
-  const score = (s: { scene?: string; them: string; us: string; reaction?: string; note?: string }): number => {
+  const score = (s: { scene?: string; them: string; us: string; reaction?: string; note?: string; weight?: number }): number => {
     if (!terms.length) return 0;
     const text = `${s.scene || ''}${s.note || ''}${s.them}${s.us}${s.reaction || ''}`.toLowerCase().replace(/\s+/g, '');
     let n = 0;
@@ -374,6 +374,8 @@ function renderVoiceSamples(
     for (const ch of new Set(q)) {
       if (/[\u4e00-\u9fff]/.test(ch) && text.includes(ch)) n += 0.5;
     }
+    // 样本权重（P2）：复盘回流/被验证过的样本优先
+    n *= Math.min(2, s.weight ?? 1);
     return n;
   };
   const ranked = samples
@@ -387,6 +389,55 @@ function renderVoiceSamples(
     out.push(`  我：${s.us}`);
     if (s.reaction) out.push(`  对方反应：${s.reaction}`);
     if (s.note) out.push(`  要点：${s.note}`);
+  }
+  return out.join('\n');
+}
+
+/**
+ * 复盘教训渲染（2027-01-02 P2）：「你在这类局面上踩过坑」。
+ *
+ * 教训来自真实复盘（problemPoints），不是凭空写的原则。
+ * 按 query 词面命中 scene / point / fix 取 top3（hitCount 高者优先）；
+ * **只注入命中的**（没命中不硬塞——教训多了会变成叨叨）。
+ */
+function renderLessons(
+  lessons: Array<{ point: string; basis?: string; fix?: string; scene?: string; hitCount?: number; weight?: number }>,
+  query?: string,
+): string {
+  if (!lessons || lessons.length === 0) return '';
+  const q = (query || '').toLowerCase().replace(/\s+/g, '');
+  const terms: string[] = [];
+  if (q) {
+    for (const run of q.match(/[\u4e00-\u9fff]+/g) ?? []) {
+      if (run.length === 1) continue;
+      for (let i = 0; i < run.length - 1; i++) terms.push(run.slice(i, i + 2));
+    }
+  }
+  const score = (l: { point: string; scene?: string; fix?: string; hitCount?: number }): number => {
+    let n = 0;
+    if (terms.length) {
+      const text = `${l.scene || ''}${l.point}${l.fix || ''}`.toLowerCase().replace(/\s+/g, '');
+      for (const t of new Set(terms)) if (text.includes(t)) n += 1;
+      for (const ch of new Set(q)) {
+        if (/[\u4e00-\u9fff]/.test(ch) && text.includes(ch)) n += 0.5;
+      }
+    }
+    // 命中次数高（反复踩坑）优先
+    n += Math.min(2, (l.hitCount || 1) * 0.2);
+    return n;
+  };
+  const ranked = lessons
+    .map((l, i) => ({ l, i, sc: score(l) }))
+    .filter(x => x.sc > 0)
+    .sort((a, b) => b.sc - a.sc || a.i - b.i)
+    .slice(0, 3);
+  if (ranked.length === 0) return '';
+  const out: string[] = ['【复盘教训（你在这方面踩过坑——这次别再犯）】'];
+  for (const { l } of ranked) {
+    out.push(`- 场景：${l.scene || '通用'}`);
+    out.push(`  踩过的坑：${l.point}`);
+    if (l.fix) out.push(`  该怎么回：${l.fix}`);
+    if (l.basis) out.push(`  依据：${l.basis}`);
   }
   return out.join('\n');
 }
@@ -411,6 +462,19 @@ function buildPersonaContext(
       us: string;
       reaction?: string;
       note?: string;
+      weight?: number;
+      source?: 'review' | 'manual';
+    }>;
+    /** 复盘教训（2027-01-02 P2）：复盘指出的问题点 + 该怎么回（真实聊天里踩过的坑） */
+    lessons?: Array<{
+      point: string;
+      basis?: string;
+      fix?: string;
+      scene?: string;
+      from?: string;
+      hitCount?: number;
+      at?: string;
+      weight?: number;
     }>;
   },
   query?: string,
@@ -436,6 +500,13 @@ function buildPersonaContext(
   if (voiceSamples.length > 0) {
     const voice = renderVoiceSamples(voiceSamples, query);
     if (voice) parts.push(voice);
+  }
+
+  // ★复盘教训（2027-01-02 P2）：在这类局面上踩过的坑——只注入命中的，没命中不硬塞
+  const lessons = persona.lessons || [];
+  if (lessons.length > 0) {
+    const l = renderLessons(lessons, query);
+    if (l) parts.push(l);
   }
 
   const graph = persona.knowledgeGraph || [];
