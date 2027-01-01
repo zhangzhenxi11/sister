@@ -147,6 +147,29 @@ export interface Persona {
    * 与 knowledgeGraph（「点」= 叶子观点）互补：检索时按「当前战略 + 当前阶段」端出整条线。
    */
   frames?: PersonaFrame[];
+  /**
+   * 表达层（2027-01-02 P1 · 点线面之外的第四块：怎么说出口）。
+   * 只收「真实聊天往返」原话（不抽象）——节奏/字数/表情/语气词的学问抽象就失真，
+   * 只能靠 few-shot 样本让模型模仿。检索时按当前阶段/情境捞 2~3 段注入。
+   */
+  voiceSamples?: PersonaVoiceSample[];
+}
+
+/**
+ * 一段「真实往返」表达样本（表达层的原子单位）。
+ * 与 knowledgeGraph 叶子的区别：叶子是「观点」，这里是「话怎么说出口」的原话。
+ */
+export interface PersonaVoiceSample {
+  /** 场景/阶段标签（如「冷回消息」「邀约」「破废测」）——检索时按它匹配 */
+  scene?: string;
+  /** 对方说了什么（原话，可多句用 / 分隔） */
+  them: string;
+  /** 我们回了什么（原话，多句用 / 分隔） */
+  us: string;
+  /** 对方反应/后续（可选，用来标明这段是不是「好样本」） */
+  reaction?: string;
+  /** 备注：这段为什么值得学（节奏/字数/表情/框架） */
+  note?: string;
 }
 
 /**

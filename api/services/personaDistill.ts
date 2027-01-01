@@ -731,6 +731,23 @@ export function countUncoveredRoots(nodes: Array<{ type?: string; parentId?: str
   return nodes.filter(n => String(n.type) === 'root' && !(n.parentId && chapters.has(String(n.parentId)))).length;
 }
 
+/**
+ * 摘掉旧总图节点（map / chapter）——增量喂资料（/persona/:id/learn）后重建章之前用。
+ *
+ * 为什么必须摘：旧章节点会残留指向「已替换/已删资料」的 parentId 关系，
+ * 不摘掉重建时会把旧章与新章混在一起（出现重复章、孤儿章）。
+ * 仅摘掉总图节点，**不动** 各资料的 root/branch/leaf（它们的 parentId 指向旧 chapter
+ * 会在 rebuildChapterMap 里被重置）。
+ *
+ * 纯函数（不改入参）——方便单测。
+ */
+export function dropChapterMapNodes<T extends { type?: string }>(nodes: T[]): T[] {
+  return nodes.filter(n => {
+    const t = String(n.type || '');
+    return t !== 'map' && t !== 'chapter';
+  });
+}
+
 
 /* ==================== 对话时的树形检索 ==================== */
 

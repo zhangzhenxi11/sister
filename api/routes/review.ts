@@ -12,7 +12,8 @@ import path from 'path';
 import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { runReview } from '../services/review/index.js';
-import { addReview, deleteReview, getReviewById, getReviews } from '../data/store.js';
+import { addReview, deleteReview, getReviewById, getReviews, getPersonas, savePersonas } from '../data/store.js';
+import { mineVoiceSamples } from '../services/voiceSampleMine.js';
 import { errorMessage } from '../services/errors.js';
 import { llmQuota } from '../services/usage.js';
 import type { ReviewResult } from '../services/review/types.js';
@@ -147,7 +148,49 @@ router.post('/stream', llmQuota(), (req: Request, res: Response, next: NextFunct
         }
       }
 
-      send('done', { ...result, portrait });
+      /**
+       * ★P3（2027-01-02）：反馈回路——复盘 → 从真实往返里挖「表达样本」→ 补进人格 voiceSamples。
+       *
+       * 只在选了人格时做（没选 = 九术路线，没有可回写的人格）。
+       * 挖到的样本是「对方一句 → 我们一句 → 对方反应」的原话，教的是怎么说出口（节奏/字数/表情）。
+       * 失败不影响复盘：只记日志。
+       */
+      let voiceMined:
+        | { added: number; total: number }
+        | undefined;
+      if (persona) {
+        try {
+          const mined = mineVoiceSamples(turns as never, { maxSamples: 6 });
+          if (mined.length > 0) {
+            const fresh = getPersonaById(persona.id);
+            if (fresh) {
+              const existing = Array.isArray(fresh.voiceSamples) ? fresh.voiceSamples : [];
+              // 去重（them+us 相同视为同一段）
+              const seen = new Set(existing.map(s => `${s.them}|||${s.us}`));
+              const toAdd = mined.filter(m => !seen.has(`${m.them}|||${m.us}`));
+              if (toAdd.length > 0) {
+                fresh.voiceSamples = [...existing, ...toAdd];
+                fresh.updatedAt = new Date();
+                // 通过 store 的保存入口落盘（getPersonas 返回的是内存数组）
+                const all = getPersonas();
+                const idx = all.findIndex(p => p.id === fresh.id);
+                if (idx >= 0) {
+                  all[idx] = fresh;
+                  savePersonas(all);
+                }
+                voiceMined = { added: toAdd.length, total: fresh.voiceSamples.length };
+                console.log(`[review] 表达样本回流：persona=${fresh.id} 新增=${toAdd.length} 共=${fresh.voiceSamples.length}`);
+              } else {
+                voiceMined = { added: 0, total: existing.length };
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('[review] 表达样本回流失败（不影响复盘）:', errorMessage(e));
+        }
+      }
+
+      send('done', { ...result, portrait, ...(voiceMined ? { voiceMined } : {}) });
     } catch (error) {
       console.error('[review/stream] 复盘失败:', errorMessage(error, String(error)));
       send('error', { message: errorMessage(error, '复盘失败，请稍后重试') });

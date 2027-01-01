@@ -11,7 +11,7 @@ import { errorMessage } from '../services/errors.js';
 import { pushPersonaToShared, dedupeSharedCopies } from '../services/personaShare.js';
 import { isOwnerUid } from '../services/ownerRole.js';
 import { trialGuard, planningGuard } from '../services/usage.js';
-import { distillPersonaMaterials, rebuildChapterMap, countUncoveredRoots } from '../services/personaDistill.js';
+import { distillPersonaMaterials, rebuildChapterMap, countUncoveredRoots, dropChapterMapNodes } from '../services/personaDistill.js';
 
 const router = express.Router();
 
@@ -416,7 +416,7 @@ router.put('/persona/:id/activate', (req: Request, res: Response): void => {
 
 router.put('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const { name, description, style, systemPrompt, rules, knowledgeGraph, frames } = req.body;
+  const { name, description, style, systemPrompt, rules, knowledgeGraph, frames, voiceSamples } = req.body;
 
   const uid = currentUid(req);
   const personas = getPersonas();
@@ -467,6 +467,30 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
   }
 
   /**
+   * voiceSamples（表达层，2027-01-02 P1）：
+   * 「怎么说出口」的真实往返样本（对方原话 / 我们原话 / 反应 / 要点）。
+   * 校验：数组；每项 them 与 us 必填（非空字符串）。
+   */
+  let nextVoiceSamples = personas[index].voiceSamples;
+  if (voiceSamples !== undefined) {
+    if (personas[index].userId !== uid && !isOwnerUid(uid)) {
+      res.status(403).json({ success: false, error: '只能更新自己的人格表达样本' });
+      return;
+    }
+    if (!Array.isArray(voiceSamples)) {
+      res.status(400).json({ success: false, error: 'voiceSamples 必须是数组' });
+      return;
+    }
+    for (const s of voiceSamples as Array<Record<string, unknown>>) {
+      if (!s || typeof s.them !== 'string' || !s.them.trim() || typeof s.us !== 'string' || !s.us.trim()) {
+        res.status(400).json({ success: false, error: 'voiceSamples 每项需含非空 them 与 us' });
+        return;
+      }
+    }
+    nextVoiceSamples = voiceSamples;
+  }
+
+  /**
    * knowledgeGraph 更新（2026-12-29）：
    * 合并九术进人格（方案 B）需要把整棵知识树写回，原 PUT 只更新元数据字段。
    * 只允许「自己的」人格更新 knowledgeGraph（共享人格不改，防止串改）；
@@ -512,6 +536,7 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
     rules: rules || personas[index].rules,
     knowledgeGraph: nextGraph,
     ...(nextFrames !== undefined ? { frames: nextFrames } : {}),
+    ...(nextVoiceSamples !== undefined ? { voiceSamples: nextVoiceSamples } : {}),
     updatedAt: new Date(),
   };
 
@@ -693,10 +718,36 @@ router.post('/persona/:id/learn', trialGuard(), (req: Request, res: Response): v
       // 新资料的旧节点（若有）先移除：同 sourceMaterialId 的节点由新蒸馏结果替换
       const newIds = new Set(newMaterials.map(m => m.id).filter(Boolean));
       const kept = (persona.knowledgeGraph || []).filter(n => !n.sourceMaterialId || !newIds.has(n.sourceMaterialId));
-      const mergedGraph = [...kept, ...distill.nodes];
+      // 旧总图节点（map / chapter）由本轮重建统一重来，先摘掉避免残留指向已删资料
+      // 注：KnowledgeNode.type 联合里没有 'map'/'chapter'（运行时才有），dropChapterMapNodes 内部用 String 比
+      const keptWithoutMap = dropChapterMapNodes(kept);
+      let mergedGraph = [...keptWithoutMap, ...distill.nodes];
 
       const existingIds = new Set(persona.materialIds || []);
       for (const m of newMaterials) existingIds.add(m.id);
+
+      // ★P0（2027-01-02）：增量喂资料后必须重建总图（章节），否则新资料「没归章」、
+      //   检索时按章定位不到它。与创建人格的「批后重建总图」同一逻辑。
+      let chapters = 0;
+      let mapOk = false;
+      let uncovered = 0;
+      const allTitles = Array.from(existingIds)
+        .map(mid => {
+          const m = getMaterials().find(x => x.id === mid);
+          return { id: mid, title: m?.title || mid };
+        })
+        .filter(x => x.title);
+      if (mergedGraph.length > 0 && allTitles.length >= 2) {
+        try {
+          const rebuilt = await rebuildChapterMap(mergedGraph as never, allTitles);
+          mergedGraph = rebuilt.nodes as never;
+          chapters = rebuilt.chapters;
+          mapOk = rebuilt.mapOk;
+          uncovered = rebuilt.uncovered;
+        } catch (e) {
+          console.warn('[persona/learn] 总图重建失败（保留各资料树）:', errorMessage(e, String(e)));
+        }
+      }
 
       persona.materialIds = Array.from(existingIds);
       persona.knowledgeGraph = mergedGraph;
@@ -704,7 +755,10 @@ router.post('/persona/:id/learn', trialGuard(), (req: Request, res: Response): v
       if (!persona.stats) {
         persona.stats = { totalConversations: 0, successfulInteractions: 0, failedInteractions: 0, feedbackScores: [], lastUpdated: new Date() };
       }
-      persona.stats = { ...persona.stats, distill: distill.stats as Persona['stats']['distill'] };
+      persona.stats = {
+        ...persona.stats,
+        distill: { ...(distill.stats as Persona['stats']['distill']), chapters, mapOk, ...(uncovered > 0 ? { uncovered } : {}) },
+      };
       savePersonas(getPersonas());
 
       res.json({
@@ -715,6 +769,9 @@ router.post('/persona/:id/learn', trialGuard(), (req: Request, res: Response): v
           updated: 0,
           totalMaterials: persona.materialIds.length,
           totalKnowledgeNodes: persona.knowledgeGraph.length,
+          chapters,
+          mapOk,
+          uncovered,
           distill: distill.stats,
         },
       });

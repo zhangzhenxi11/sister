@@ -343,6 +343,54 @@ function renderFrames(
   return out.join('\n');
 }
 
+/**
+ * 表达层渲染（2027-01-02 P1）：「怎么说出口」——真实聊天往返样本。
+ *
+ * 策略（2027-01-02 改）：
+ *   - 样本是 few-shot，**量本来就少**（几条到十几条），词面匹配对短消息（"嗯/哦"）
+ *     几乎命中不了（bigram 失配）→ 所以「命中不足就全给」：
+ *     有命中 → 命中的 + 补足到 3 条；没命中 → 直接给前 3 条。
+ *   只给原话样本，不写抽象规则——节奏、字数、表情从样本里看得见。
+ */
+function renderVoiceSamples(
+  samples: Array<{ scene?: string; them: string; us: string; reaction?: string; note?: string }>,
+  query?: string,
+): string {
+  if (!samples || samples.length === 0) return '';
+  const q = (query || '').toLowerCase().replace(/\s+/g, '');
+  const terms: string[] = [];
+  if (q) {
+    for (const run of q.match(/[\u4e00-\u9fff]+/g) ?? []) {
+      if (run.length === 1) continue;
+      for (let i = 0; i < run.length - 1; i++) terms.push(run.slice(i, i + 2));
+    }
+  }
+  const score = (s: { scene?: string; them: string; us: string; reaction?: string; note?: string }): number => {
+    if (!terms.length) return 0;
+    const text = `${s.scene || ''}${s.note || ''}${s.them}${s.us}${s.reaction || ''}`.toLowerCase().replace(/\s+/g, '');
+    let n = 0;
+    for (const t of new Set(terms)) if (text.includes(t)) n++;
+    // 单字兜底：query 含「嗯」这类单字且有同字命中，给 0.5 分（避免 bigram 全失配时永远 0）
+    for (const ch of new Set(q)) {
+      if (/[\u4e00-\u9fff]/.test(ch) && text.includes(ch)) n += 0.5;
+    }
+    return n;
+  };
+  const ranked = samples
+    .map((s, i) => ({ s, i, sc: score(s) }))
+    .sort((a, b) => b.sc - a.sc || a.i - b.i)
+    .slice(0, 3);
+  const out: string[] = ['【表达样本（怎么把话说出口：学节奏与字数，不是抄内容）】'];
+  for (const { s } of ranked) {
+    out.push(`〔场景：${s.scene || '通用'}〕`);
+    out.push(`  对方：${s.them}`);
+    out.push(`  我：${s.us}`);
+    if (s.reaction) out.push(`  对方反应：${s.reaction}`);
+    if (s.note) out.push(`  要点：${s.note}`);
+  }
+  return out.join('\n');
+}
+
 function buildPersonaContext(
   persona: {
     name?: string;
@@ -355,6 +403,14 @@ function buildPersonaContext(
       name: string;
       nodes: Array<{ stage: string; order: number; whatToDo: string; why: string; keyPoints: string[]; evidence: string }>;
       principles: Array<{ name: string; why: string; evidence: string }>;
+    }>;
+    /** 表达层（2027-01-02 P1）：真实聊天往返样本——教「怎么说出口」（节奏/字数/表情/互动） */
+    voiceSamples?: Array<{
+      scene?: string;
+      them: string;
+      us: string;
+      reaction?: string;
+      note?: string;
     }>;
   },
   query?: string,
@@ -373,6 +429,13 @@ function buildPersonaContext(
   const frames = persona.frames || [];
   if (frames.length > 0) {
     parts.push(renderFrames(frames, query));
+  }
+
+  // ★表达层（2027-01-02 P1）：怎么把话说出口——真实往返样本（节奏/字数/表情/互动）
+  const voiceSamples = persona.voiceSamples || [];
+  if (voiceSamples.length > 0) {
+    const voice = renderVoiceSamples(voiceSamples, query);
+    if (voice) parts.push(voice);
   }
 
   const graph = persona.knowledgeGraph || [];
