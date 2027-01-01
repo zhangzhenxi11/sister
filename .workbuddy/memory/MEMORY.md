@@ -64,7 +64,7 @@
 - `selfRepo.ts` 默认 SQLite；`SELF_STORE=json` 回退；迁移 `npm run migrate:business`；
   迁移坑：残留"已删用户"分片（`[]`）外键失败 → 补占位用户+空数组跳过
 
-### ★数据库定位（最高原则）
+### ★数据库定位
 
 **存「数据」（名词），不存「逻辑」（动词）。** ❌ 正则/阈值/if-then 属代码或 AI 判断，不入库；✅ 九术条目/L4 章节/语料/成长记录才进库；存疑先问：**这是数据还是逻辑？**
 
@@ -106,7 +106,7 @@
 **九术不是流程，是一个导师人格**（①知识体系熟悉 ②设默认）
 - 「九术」=知识内容（`九术操作版.xmind` 一级分支）；「八步」=引擎骨架；❌「九术 vs 八步」旧说法已废弃；632 节点并入「魅聊顾问」
 
-### ★九术双形态（2026-12-29 定）
+### ★九术双形态（12-29）
 
 **按消费方定形态，不是二选一**：
 
@@ -118,7 +118,7 @@
 - **导师式帮回复 = Chat 主线**：腔调归导师 → 九术作依据 → 底线硬约束 → styleContext 仅染话术候选
 - 投影管线（待固化）：xmind→seed→knowledge.db→转换脚本→persona 树；632 树里 420 节点是临时产物
 
-### ★人格蒸馏链路（12-31 改造）
+### ★人格蒸馏链路（12-31）
 
 - `processPdf` 内嵌图视觉转录 → `distillPersonaMaterials` 每份资料一棵树（branch 相似度≥0.55 归并；600 字块/80 重叠）
 - 硬规则：案例必须**原话保留在 evidence（≤200 字）**、每条 point 必挂 evidence；验收 `scripts/verify-persona.mjs`
@@ -126,7 +126,7 @@
 - 总图：`mapChapters`→`attachChapterMap`→map-root→chapter→root→branch→leaf；章数=资料数
 - 情境化：`KnowledgeNode.when`；检索前置 `〔情境：…〕`
 
-### ★Chat 内核觉察（commit 680e0c4）
+### ★Chat 内核觉察（680e0c4）
 
 - Chat 文本轮前跑 `checkSelfStateFromSelfReport`（事实层只留自述条数，**不伪造连发/冷淡计数**）；mode≠man 注入「先照见再建议」
 - 门槛：自述 ≥8 字 或 历史 ≥2 条；截图轮走流水线第 8 步
@@ -249,7 +249,7 @@ git pull                          # 拿 rg6J 登记表 + 代码
 
 ---
 
-## ★★ 阶段流 / 点线面（2027-01-01 核心意图 · 优先读 · 已落地）
+## ★★ 阶段流/点线面（2027-01-01 核心意图 · 已落地）
 
 > 用户认为 AI「把资料当查表、不会内化」。主线：**点线面 ↑ 已落进 Persona.frames，并长出表达层**。
 
@@ -275,18 +275,21 @@ git pull                          # 拿 rg6J 登记表 + 代码
 - `Persona.frames` + `scripts/seed-frames.mjs`（`npm run seed:frames`）已灌入；`chat.ts renderFrames` 渲染阶段目录+命中阶段+原则
 - `services/chat.ts` 注入文案：`# 你是谁（人格：这就是你的内核，不是参考）` + 阶段/原则/对等回复 4 条
 
-### 2027-01-02 追加（提交 32ab992）
-- **P0**：`/persona/:id/learn` 合并后补 `rebuildChapterMap`（先 `dropChapterMapNodes` 摘旧 map/chapter）→ 增量喂资料不再「没归章」；+3 单测
+### 2027-01-02 追加（32ab992）
+- **P0**：`/persona/:id/learn` 补 `rebuildChapterMap`（先 `dropChapterMapNodes` 摘旧 map/chapter）→ 增量喂资料不再「没归章」；
   ⚠️ 真坑：旧 `/learn` 只合并树不重建章
-- **P1**：`Persona.voiceSamples`（scene/them/us/reaction/note）+ `renderVoiceSamples`（top3，**单字兜底**：嗯/哦 bigram 必失配）
-  + 注入文案「5. 表达方式（结果层）：短/接球/表情克制/字数对等/学样本节奏」+ PUT 校验（them/us 必填）
-- **P3**：`voiceSampleMine.ts` 的 `mineVoiceSamples(turns)` 挖「对方→我→对方反应」；`review.ts` 复盘 done 前（选了人格时）
-  挖 6 条 → 去重追加 persona.voiceSamples → `voiceMined:{added,total}`
-- 验证：tsc 0 错 / 38 测试 / 本地 3015 端到端（PUT 写读回 ✓、复盘 voiceMined:{added:1,total:3} ✓）
+- **P1**：`Persona.voiceSamples` + `renderVoiceSamples`（top3，**单字兜底**：嗯/哦 bigram 必失配）+ 注入文案「5. 表达方式」
+  （短/接球/表情克制/字数对等）+ PUT 校验
+- **P3**：`voiceSampleMine.ts` `mineVoiceSamples(turns)` 挖「对方→我→对方反应」；`review.ts` 复盘 done 前
+  挖 6 条 → 追加 voiceSamples → `voiceMined:{added,total}`
+- 验证：tsc 0 错 / 38 测试 / 3015 端到端 ✓
+- **P2（868b1b7）**：`Persona.lessons`（复盘问题点→教训，`personaLesson.ts`）+ `renderLessons`（只注入命中的）+ voiceSamples.weight 排序
+  + /feedback 权重×1.1/×0.9；⚠️ 合并判「关键词交集≥3」
+- **三档策略**（`docs/L4/体系/蒸馏三档策略.md`）：①体系型→frames ②主题型→自动蒸馏 ③混合→拆开；「线」是选配；魅男导师≠AI伴侣
 
 ### 待办（后续）
-- **P2 未做**：复盘结论写回 principles / 样本权重（外回路第二段）；**线上未发布**（代码已 push，线上仍旧码）
-- 其余：L4 补「能量平衡/心理博弈」、帝王人格基调、舔狗味残留（文字分支）、L5 蒸馏、树检索语义化、复盘术层、人格纠错闭环、日志层
+- **线上未发布**（代码已 push 到 e86eecf+868b1b7，线上仍旧码）
+- 其余：能量平衡/心理博弈、帝王基调、舔狗味、L5、检索语义化、复盘术层
 
 ---
 
