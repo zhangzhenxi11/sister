@@ -42,9 +42,9 @@
 |---|---|
 | `docs/自我模型设计.md` | 中心思想、Self 数据模型、采集、八步流水线 |
 | `docs/自我提升规划.md` | 改造清单 P0-P3 |
-| `docs/L4/README.md` | L4 内核资料索引 + 六道关卡表 + 落地边界 |
+| `docs/L4/README.md` | L4 资料索引 + 六关卡表 + 落地边界 |
 | `docs/L4/九术资料库/` | xmind + 魅男笔记等 PDF（九术人格蒸馏原料） |
-| `docs/L4/案例分析/` | 49 篇案例 PDF（含聊天截图；6 主题）——蒸馏要视觉转录+保留原话 |
+| `docs/L4/案例分析/` | 49 篇案例 PDF（含聊天截图；6 主题）——要视觉转录+保留原话 |
 | `docs/L5/` | 长期关系资料：3 docx+4 PDF+3 PNG——**用户想用时蒸馏** |
 | `CODE_WIKI.md` | 代码级架构说明（部分过时） |
 
@@ -76,7 +76,7 @@
 | 知识库 | `data/knowledge.db` | 知识数据 | system_knowledge / user_knowledge / tactic_alias / l4_chapter |
 | 业务库 | `data/business.db` | 业务数据 | users / persons / self_* / analyses / reviews / conversations / materials / personas |
 
-- 拆表：价值条目/语料/成长/实体主表；存 JSON：dialog/signals/decision/tactics/suggestions/messages/styleCard/portrait/preferences/llmConfig
+- 拆表：价值/语料/成长/实体主表；存 JSON：dialog/signals/decision/tactics/suggestions/messages/styleCard/portrait/preferences/llmConfig
 - `selfRepo.ts` 默认 SQLite；`SELF_STORE=json` 回退；迁移 `npm run migrate:business`
 - 迁移坑：残留"已删用户"分片（`[]`）外键失败 → 补占位用户+空数组跳过
 
@@ -93,7 +93,7 @@
   操作细节（rules.yaml：冷冻/冷读/升级术/卸防/反筛选/推拉/故事植入/框架控制/稀缺展示）= 附属
 - 第 6 步检索链：操作词→tactic_alias→真术→system_knowledge→user_knowledge；全未命中才提示"暂无"，禁止编造出处
 - 种子唯一编辑入口 `docs/L4/`（改后跑 `npm run seed:knowledge`，hash 幂等）
-- ⚠️ `tactic_alias` 9 条仅 `推拉` 精确命中 xmind，其余为语义推测
+- ⚠️ `tactic_alias` 9 条仅「推拉」精确命中，其余为语义推测
 
 ### L4 内化层
 
