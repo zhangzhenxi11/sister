@@ -1,9 +1,7 @@
 # 观澜 · 项目长期记忆
 
-> 注：第七节（线上发布）已前移至产品边界之后——注入截断时优先保住操作要诀；节号为历史编号，不代表阅读顺序。
-
-> 跨会话有效的项目约定、架构决策与技术基线。日常流水账见 `YYYY-MM-DD.md`。
-> **维护规则**：单条控制在 3 行内；同主题合并；超过 1 个月的流水账沉淀进本文件后删除。
+> 跨会话有效的项目约定、架构决策与技术基线；流水账见 `YYYY-MM-DD.md`。
+> 维护：单条 ≤3 行，同主题合并，旧流水账沉淀后删除。
 
 ---
 
@@ -17,8 +15,8 @@
 了解自己（采集）→ 模仿自己（生成）→ 成长自己（沉淀）
 ```
 
-- **核心判据**：`TA` 是变量，`我` 是常量。关系会结束，"我"要带到下一段。
-- `Person`（对方）数据可清空/可丢弃；`Self`（自己）数据必须累积、跨关系保留。
+- **核心判据**：`TA` 是变量，`我` 是常量。关系会结束，"我"要带到下一段
+- `Person` 数据可清空/可丢弃；`Self` 数据必须累积、跨关系保留
 - 数据挂哪存疑时问：**关系结束后它还有价值吗？**
 
 ### 主命题：道-术投射
@@ -42,20 +40,20 @@
 
 | 文档 | 用途 |
 |---|---|
-| `docs/自我模型设计.md` | 中心设计思想、Self 数据模型、采集机制、八步流水线 |
-| `docs/自我提升规划.md` | 改造清单 P0-P3（含勾选进度） |
+| `docs/自我模型设计.md` | 中心思想、Self 数据模型、采集、八步流水线 |
+| `docs/自我提升规划.md` | 改造清单 P0-P3 |
 | `docs/L4/README.md` | L4 内核资料索引 + 六道关卡表 + 落地边界 |
-| `docs/L4/九术资料库/` | xmind + 魅男笔记/底层逻辑/网聊速成班 PDF（九术人格蒸馏原料） |
-| `docs/L4/案例分析/` | 49 篇案例 PDF（15MB，含内嵌聊天截图；6 大主题目录 1-1~7-13）——蒸馏要视觉转录+保留原话 |
-| `docs/L5/` | 长期关系资料（情侣维护/升华）：三阶段·蜜月期危机·稳定期升维；3 讲义 docx+4 PDF+3 PNG——**用户想用时蒸馏成人格**（系统不预设层级） |
-| `CODE_WIKI.md` | 代码级架构说明（部分已过时，见 P3-6） |
+| `docs/L4/九术资料库/` | xmind + 魅男笔记等 PDF（九术人格蒸馏原料） |
+| `docs/L4/案例分析/` | 49 篇案例 PDF（含聊天截图；6 主题）——蒸馏要视觉转录+保留原话 |
+| `docs/L5/` | 长期关系资料：3 docx+4 PDF+3 PNG——**用户想用时蒸馏** |
+| `CODE_WIKI.md` | 代码级架构说明（部分过时） |
 
 **腾讯文档（云端，编辑即保存，不在 git）**
 
 | 文档 | 链接 · file_id | 用途 |
 |---|---|---|
-| 观澜·需求进度表（表格） | `docs.qq.com/sheet/DRkh2Y2F1SkRyU2xN` · FHvcauJDrSlM（sheet BB08J2） | 需求总表 46 条 |
-| 观澜·功能全景与优化路线 | `docs.qq.com/aio/DRkxzUkhFTnZpWHpp` · FLsRHENviXzi | 功能总览/待办/已知问题 |
+| 观澜·需求进度表（表格） | `docs.qq.com/sheet/DRkh2Y2F1SkRyU2xN` · FHvcauJDrSlM | 需求总表 |
+| 观澜·功能全景与优化路线 | `docs.qq.com/aio/DRkxzUkhFTnZpWHpp` · FLsRHENviXzi | 总览/待办/已知问题 |
 
 - 维护走 `tencent-docs` skill；⚠️ 建 smartcanvas 用 `markdown` 偶发带模板内容
 
@@ -107,11 +105,10 @@
 ### 第 8 步状态觉察（LLM 主判）
 
 **「我此刻是不是小男孩模式」是判断问题，不是匹配问题。**
-- 确定性层：只产出**可计数客观事实**（我方连发条数/长度对比/对方冷淡轮数）
-- LLM 层：参照 `docs/L4` 六关内核判断 mode/theme/observation/reminder
-- 反例：曾用句式正则识别症状 → 错位，已删除全部症状正则 + `symptom_pattern` 表
-- 边界：宁可放过不可错判；不贴负面标签；LLM 不可用时退回事实驱动保守判断
-- 入口：`selfState.ts` 的 `checkSelfState`（async，`index.ts` 第 8 步 await）
+- 确定性层：只产**可计数客观事实**（连发条数/长度对比/冷淡轮数）；LLM 层：参照 L4 六关判断 mode/theme/observation/reminder
+- 反例：曾用句式正则识别症状 → 错位，已删全部症状正则 + `symptom_pattern` 表
+- 边界：宁可放过不可错判；不贴标签；LLM 不可用时保守判断
+- 入口 `selfState.ts` 的 `checkSelfState`（`index.ts` 第 8 步 await）
 - ⚠️ **核心分界不是「LLM vs 正则」，而是「事实 vs 判断」**
 
 ### 分析流水线（八步，勿擅自增删）
@@ -130,10 +127,9 @@
 
 ### 九术 = 导师人格之一（2026-12-29 定）
 
-**九术不是流程，是一个导师人格**——与温柔倾听同一等级，只是①知识体系是用户熟悉的 ②设为默认。
-- 「九术」= 知识内容（`docs/L4/九术资料库/九术操作版.xmind` 一级分支）
-- 「八步流水线」= 分析引擎固定骨架，与导师选择无关；❌ 旧说法「九术 vs 八步」已废弃
-- 九术条目 `jiu-1..9` 由 `scripts/seed-knowledge.mjs` 导入；632 节点已并入「魅聊顾问」
+**九术不是流程，是一个导师人格**（与温柔倾听同等级，①知识体系熟悉 ②设默认）
+- 「九术」= 知识内容（`九术操作版.xmind` 一级分支）；「八步」= 引擎骨架，与选导师无关
+- ❌ 旧说法「九术 vs 八步」已废弃；九术条目 `jiu-1..9` 由 seed 导入；632 节点并入「魅聊顾问」
 
 ### ★九术双形态（2026-12-29 定）
 
@@ -144,18 +140,17 @@
 | 条目（`jiu-1..9`） | 流水线第 6 步 `matchTactics` | 操作词→alias→真术→user_knowledge | 窄入口、强制 citation、可回归 |
 | 树（persona `knowledgeGraph`） | Chat `retrievePersonaContext` | 问题 bigram→branch→叶子打分 | 宽入口；最多 4 分支+8 叶子 |
 
-- **导师式帮回复 = Chat 主线**：腔调归导师 → 九术作知识依据 → 底线硬约束（selfContext）→ `styleContext` 仅染「可直接发的话术候选」
-- 投影管线（待固化）：xmind → seed → knowledge.db → 转换脚本 → persona 树；632 树里 420 九术节点是临时脚本产物
+- **导师式帮回复 = Chat 主线**：腔调归导师 → 九术作知识依据 → 底线硬约束 → `styleContext` 仅染话术候选
+- 投影管线（待固化）：xmind→seed→knowledge.db→转换脚本→persona 树；632 树里 420 节点是临时产物
 - 待办：树检索语义化（先实测 bigram 召回）
 
 ### ★人格蒸馏链路（2026-12-31 案例资料吸收改造）
 
-- 现状：`processPdf` 内嵌图视觉转录拼入 content → `distillPersonaMaterials` 每份资料**各自一棵树**（root→branch(LLM theme 相似度≥0.55 归并)→leaf，600 字块/80 重叠，并发 4，每块 1~3 点）
-- 质量硬规则（`buildExtractPrompt`）：对话/案例必须原话保留在 evidence(≤200 字，含心理活动标注)；每条 point 必挂 evidence
-- 验收：`scripts/verify-persona.mjs`（evidence 覆盖率/案例数/空洞节点/抽样回查）；旧魅聊顾问 26% ❌，新链路 100% ✅
-- ⚠️ 已知层次弱点：evidence 在 prompt 注入时被 `slice(0, 80)` 截断（已提到 160）；49 篇=49 棵小森林、不合并；theme 自由填写，「四字」「双线」等专名会被归到「综合」；`generatePersonaFromMaterials` 只看前 60 条观点×1 次 LLM（人格定位上限）；单文件 600 字块是扁平抽取、无「章节」概念
-- ★总图（2026-12-31 B 方案）：`mapChapters`（1 次 LLM）→ `attachChapterMap` → map-root → chapter → root(branch) → leaf；章数=资料数、每章 1 份资料；检索先章命中（`【章名】` 输出），evidence 注入 160 字；无总图旧人格退回原路径
-- ★情境化（2026-12-31 吸收 DeepSeek ⑤）：`ExtractedPoint.when` / `KnowledgeNode.when`（「什么局面下用」），prompt 第 6 条要求尽量填、没情境可省不许编；检索注入前置 `〔情境：…〕`；7-2+5-1 实测 6/6 叶带 when
+- `processPdf` 内嵌图视觉转录 → `distillPersonaMaterials` 每份资料各自一棵树（branch 相似度≥0.55 归并；600 字块/80 重叠）
+- 质量硬规则：案例必须**原话保留在 evidence（≤200 字）**、每条 point 必挂 evidence；验收 `scripts/verify-persona.mjs`（旧 26% ❌ → 新 100% ✅）
+- ⚠️ 弱点：evidence 注入被截断（已 160 字）；49 篇不合并；theme 专名会被归「综合」；人格定位只看前 60 条观点×1 次 LLM
+- ★总图（B 方案）：`mapChapters` → `attachChapterMap` → map-root → chapter → root(branch) → leaf；章数=资料数
+- ★情境化：`KnowledgeNode.when`（什么局面下用）；检索前置 `〔情境：…〕`；实测 6/6 叶带 when
 
 ### ★Chat 内核觉察（commit 680e0c4）
 
@@ -172,10 +167,10 @@
 - **核心**：共享人格 = `userId` 为空（`/chat/thoughts` 过滤 `!p.userId` → 所有人可见，零改动）
 - **推送/上架 = 复制共享副本**（`shared-<uuid>`，`sourceUserId` 记来源）——不置空原记录 userId（原人格是用户私有资产）；私有与共享各自独立
 - `api/services/personaShare.ts`：`makeSharedCopy`（纯函数）/ `pushPersonaToShared`（幂等）/ `unpublishPersona` / `findSharedPersona` / `sharedCopyOf`
-- 用户端（`routes/persona.ts`）：`POST /persona/:id/publish`、`DELETE /persona/:id/unpublish`（仅 `sourceUserId===uid`）；`Learn.tsx` 卡片按钮 + 共享徽章
-- 后台（`routes/admin.ts`）：`POST /personas/:id/publish`、`DELETE /personas/:id/unpublish`、`GET /personas/:id`（拉取）、`DELETE /personas/:id?force=1`；`Admin.tsx` 每行 ⬆上架/👁下架/⬇拉取/🗑删除 + 归属人徽章
+- 用户端：`POST /persona/:id/publish`、`DELETE /persona/:id/unpublish`（仅本人）；`Learn.tsx` 卡片按钮+共享徽章
+- 后台：`POST /personas/:id/publish`、`DELETE /personas/:id/unpublish`、`GET /personas/:id`（拉取）、`DELETE ?force=1`；`Admin.tsx` 每行 ⬆上架/👁下架/⬇拉取/🗑删除
 - `store.ts`：`Persona` 增 `sourceUserId?` / `publishedAt?`；`personaSummary` 同步
-- ⚠️ **教训**：涉及 store 写盘的函数单测只测纯函数（曾因测试走 store 把 `shared-*` 写进真实 `data/personas.json` → 从 `data/backups/personas.YYYY-MM-DD.json` 恢复）
+- ⚠️ 教训：涉及 store 写盘的函数单测只测纯函数（曾把 `shared-*` 写进真实 data → 从 backups 快照恢复）
 
 ### ★本尊 = owner 绝对权限
 
@@ -188,11 +183,11 @@
 
 ### 情感顾问 · 单轮对话注入顺序
 
-- 选择器（`Chat.tsx`）：`jiushu` 默认 + 学习资料人格；4 个风格预设（gentle/rational/humorous/direct）**前后端彻底删除**，旧 id 请求回落默认，`HIDDEN_STYLE_PRESETS` 兜 localStorage 残留
-- **边界口径**：默认九术 = 基础引擎（规则 + 九术知识库，无预设腔调）；人格 = 蒸馏数据（知识树 + 规则）
-- `aiStyle` 死配置已删；**偏好设置页已删**（/settings→/profile，兴趣话题迁入 Self 页，数据仍走 `preferences.interests`）
-- 人格 → `personaContext`；后端 `resolveThought(personaId, tutorId)` 兼容旧字段；存 localStorage `guanlan-chat-thought`
-- 注入顺序（`services/chat.ts`）：`systemPrompt` → `personaContext` → `selfContext` → `styleContext`（仅候选）→ `personContext`
+- 选择器（`Chat.tsx`）：`jiushu` 默认 + 学习资料人格；4 风格预设（gentle/rational/humorous/direct）**已删**，旧 id 回落默认
+- **边界口径**：默认九术=基础引擎（规则+九术知识库）；人格=蒸馏数据（知识树+规则）
+- `aiStyle` 死配置已删；**偏好设置页已删**（/settings→/profile，兴趣话题迁入 Self 页）
+- 人格 → `personaContext`；`resolveThought(personaId,tutorId)` 兼容旧字段；localStorage `guanlan-chat-thought`
+- 注入序：`systemPrompt`→`personaContext`→`selfContext`→`styleContext`→`personContext`
 
 ---
 
@@ -221,7 +216,8 @@
 
 - **目录绑定**：公司 `D://MyCode//sisterPrj` → guanlan-app；家里 `E://MyCodeprj//sister` → 护栏拦截
 - **更新 guanlan-app 必须从 `D://MyCode//sisterPrj` 发起**
-- **★发布映射是客户端寄存器**：「directory → app」映射存在**发起发布的客户端本地**，不随仓库同步。家里机器发布会**新建应用**（曾命中空应用 guanlan-16340 `wbapp_vVe05OEo3oJFDbHtshVkz7`）。**生产发布只能在公司机器发起**；家里 = 开发 + git 同步
+- **★发布映射是客户端寄存器**：「directory → app」映射在**发起发布的客户端本地**，不随仓库同步。
+  家里发布会**新建应用**（曾命中空应用 guanlan-16340）。**生产发布只能在公司机器发起**；家里=开发+git 同步
 - **unpublish 只能由发布它的机器客户端执行**
 
 ### 成功配方（勿改回）
@@ -231,8 +227,8 @@ deploy:stash → deploy（port: 3000 +
 startCmd = `npx vite build && SKIP_WEB_BUILD=true npm start`）→ deploy:restore
 ```
 
-- **★port 对齐是铁律（三次失败换来）**：探测端口 = deploy 的 `port` 参数；服务端口 = start.mjs 默认值（沙箱 linux 无 PORT env = 3000）。**两边必须相等**，否则 60s 超时
-- **沙箱 60s 超时真根因**（commit 2a616cb）：沙箱不设 PORT → start.mjs 旧默认 3001 → 平台探测 3000 → 超时。修复：PORT 默认按平台分流（win32→3001 / 沙箱 linux→3000）并注入子进程
+- **★port 对齐是铁律（三次失败换来）**：探测端口=deploy 的 `port` 参数；服务端口=start.mjs 默认值（沙箱 linux 无 PORT env=3000）。**两边必须相等**否则 60s 超时
+- **沙箱 60s 超时真根因**（commit 2a616cb）：沙箱不设 PORT → start.mjs 旧默认 3001 → 平台探测 3000 → 超时。修复：PORT 按平台分流（win32→3001 / linux→3000）并注入子进程
 - shell env 前缀只对紧跟的一条命令生效（前缀绑 `npm start` 才有效）
 - 沙箱覆盖式同步：本地已删文件会残留 → `start.mjs` 类型检查改非致命（vite 构建仍致命门）
 - 发布护栏 `scripts/deploy-guard.mjs`（全入口）：绑定=生产才放行；`--allow-any-app` 强过
@@ -270,17 +266,17 @@ git pull                          # 拿 rg6J 登记表 + 代码
 | 云库选型 | **MySQL**（腾讯云/阿里云），不是 Turso（境外慢） |
 | 固定 IP | 短期不需要；接微信支付时需要 |
 
-- **为什么暂不上云库**：18 个后台接口已实现且只用本地 JSON；云库只解决"数据在哪"不解决"有没有功能"
-- 痛点解法：看群友数据→后台导出 CSV；双机同步→Git；发布丢数据→`deploy:go`
-- 云库代码勿删：`mysqlStore.ts`/`cloudBootstrap.ts`/`jsonFile.ts`/`server.ts`；填 `MYSQL_*` 5 变量即切
+- 暂不上云库：18 个后台接口已实现且只用本地 JSON；云库只解决"数据在哪"不解决"有没有功能"
+- 痛点解法：看群友数据→导出 CSV；双机同步→Git；发布丢数据→`deploy:go`
+- 云库代码勿删：`mysqlStore.ts`/`cloudBootstrap.ts`/`jsonFile.ts`/`server.ts`；填 `MYSQL_*` 即切
 
 | 数据 | 形式 | 进 Git |
 |---|---|---|
 | 用户/会话/画像/人格/分析/复盘 | `data/*.json` | ✅ |
 | 运营参数 | `data/settings.json` | ✅ |
 | 自我档案/成长/语料 | `data/self-*.json` | ✅ |
-| 用量计数/首次访问 | `usage.json` 等 | ❌（机器状态） |
-| 知识库（九术/L4） | `knowledge.db` | ❌（由 `docs/L4` 重建） |
+| 用量计数/首次访问 | `usage.json` 等 | ❌ 机器状态 |
+| 知识库（九术/L4） | `knowledge.db` | ❌ 由 docs/L4 重建 |
 | 上传文件 | `uploads/` | ❌ |
 
 - 铁律：`*.db` 二进制，Git 合并必坏 → 永不进 Git
@@ -307,7 +303,7 @@ git pull                          # 拿 rg6J 登记表 + 代码
 - **当前脱单级人格（魅聊顾问）尚未到位（用户 12-31 指出）**：① 不是「帝王人格」（掌控感基调没立起来）；
   ② 舔狗味残留（P0 反讨好目前只覆盖图片分析回复，文字分支待查）；③ **能量平衡 + 心理博弈**最缺
   （投入对等、推拉节奏、框架博弈）。
-- 待办：① 脱单级人格补「能量平衡 / 心理博弈」章节与话术训练；② L5 资料可蒸馏成新人格（用户需要时）——**不是"接 L5 到流水线"**。
+- 待办：① 脱单级人格补「能量平衡/心理博弈」；② L5 资料可蒸馏成新人格（需要时）——**不是"接 L5 到流水线"**。
 
 ## 八、工作空间 / 分组（两套存储）
 
@@ -332,9 +328,9 @@ git pull                          # 拿 rg6J 登记表 + 代码
 
 已上线 `/admin`（审核/会员/禁用/人格管理/导出 CSV）
 
-- 决策：注册后待审核（pending）；**单超管**；前端独立
-- 三原则：① 后端共用 ② 前端独立 ③ 鉴权独立（后台口令 vs 用户手机号，不同 token）
-- 理由：后台做高权限写操作，攻击面必须与用户端物理隔离
+- 注册后待审核（pending）；**单超管**；前端独立
+- 三原则：后端共用 / 前端独立 / 鉴权独立（后台口令 vs 用户手机号）
+- 理由：后台做高权限写操作，攻击面须与用户端物理隔离
 
 ---
 
