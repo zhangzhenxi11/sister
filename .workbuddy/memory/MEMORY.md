@@ -180,29 +180,18 @@
 ### 环境
 
 **guanlan-app** = `guanlan-app.app.workbuddy.host/?sharecode=PC6JWP7PZM`（`wbapp_rg6JAIT4WgjlNWU0EbbTTX`）✅ 唯一活跃；57818 已删
-- **目录绑定**：公司 `D://MyCode//sisterPrj` → guanlan-app；家里 `E://MyCodeprj//sister` → 护栏拦截
-- **★发布映射是客户端寄存器**（本机 local，不随仓库同步）：家里发会**新建应用**（曾命中 guanlan-16340）。
-  **生产发布只能在公司机器发起**；家里 = 开发 + `npm run sync:d` 同步 D 盘；unpublish 只能由发布它的机器执行
+- **★发布映射 = `.workbuddy/applications.yaml` 的 `appName→locator`**（已在 git；appName 固定「观澜」），**不是按机器**
+- ⚠️ 撞 `SITES_APP_NOT_FOUND`：查 `cloudstudio-deploy-history` 该目录(absolutePath)是否被已删应用旧记录占着
+  → 备份→删记录→重发（2027-01-02 实测）
+- 配方：`deploy:stash` → 发布（port 3000 + `npx vite build && SKIP_WEB_BUILD=true npm start`）→ `deploy:restore`
+- 家里：E 盘开发 → `npm run sync:d` → 在 `D://MyCode//sisterPrj` 发起
 
-### 成功配方（勿改回）
-
-```
-deploy:stash → deploy（port: 3000 +
-startCmd = `npx vite build && SKIP_WEB_BUILD=true npm start`）→ deploy:restore
-```
-
-- **★port 对齐是铁律**：探测端口=deploy `port`；服务端口=start.mjs 默认（沙箱 linux 无 PORT env=3000）；**必须相等**否则 60s 超时
-- **60s 超时真根因**（2a616cb）：沙箱不设 PORT → 旧默认 3001 → 平台探测 3000 → 超时；修复：PORT 按平台分流（win32→3001 / linux→3000）
+### 成功配方要点（勿改回）
+- **★port 对齐是铁律**：探测端口=deploy `port`；服务端口=start.mjs 默认（linux 无 PORT env=3000）；**必须相等**否则 60s 超时
+- **60s 超时真根因**（2a616cb）：沙箱不设 PORT → 旧默认 3001 → 平台探测 3000；修复：按平台分流（win32→3001/linux→3000）
 - 沙箱覆盖式同步：本地已删文件残留 → `start.mjs` 类型检查非致命；护栏 `deploy-guard.mjs`（全入口，绑定=生产才放行）
 - 验证：发布返回链接必须 = `...PC6JWP7PZM`
-
-### 家里机器发布（回家先做这三步，顺序别乱）
-
-```bash
-rm .workbuddy/applications.yaml   # 删本地旧登记表（否则 pull 报 untracked 冲突）
-git pull                          # 拿 rg6J 登记表 + 代码
-# 在 D:\MyCode\sisterPrj 发起发布（stash → 发布 → restore）
-```
+- 回家三步：`rm .workbuddy/applications.yaml` → `git pull` → 在 D 盘发起（stash→发布→restore）
 
 ### 线上账号
 
