@@ -139,6 +139,50 @@ export interface Persona {
    * 不落盘——不落数据、只用于前端渲染「共享」徽章与「已共享」按钮状态。
    */
   sharedId?: string;
+  /**
+   * 阶段流体系（2027-01-01 方案 A · 点线面里的「线」和「面」）。
+   * 由 `docs/L4/体系/*.md` 导入（npm run seed:frames）：
+   *   - nodes[]      = 阶段（按 order 顺序，不可跳级）
+   *   - principles[] = 贯穿原则（「面」）
+   * 与 knowledgeGraph（「点」= 叶子观点）互补：检索时按「当前战略 + 当前阶段」端出整条线。
+   */
+  frames?: PersonaFrame[];
+}
+
+/**
+ * 阶段流的一条线（长期线 / 短期线）。
+ * 结构来自 docs/L4/体系/*.md：每个阶段 做什么/为什么/关键点/原文依据。
+ */
+export interface PersonaFrame {
+  /** 战略：长期线 / 短期线 */
+  kind: 'long' | 'short';
+  /** 线名，如「魅男导师·长期线（魅惑九术）」 */
+  name: string;
+  /** 阶段（按 order 升序，不可跳级） */
+  nodes: PersonaFrameNode[];
+  /** 贯穿原则（跨阶段的底层逻辑 = 「面」） */
+  principles: PersonaFramePrinciple[];
+}
+
+export interface PersonaFrameNode {
+  /** 阶段名，如「女性解码：三个冲突」 */
+  stage: string;
+  /** 顺序（1 起） */
+  order: number;
+  /** 做什么 */
+  whatToDo: string;
+  /** 为什么（这个阶段存在的理由） */
+  why: string;
+  /** 关键点 */
+  keyPoints: string[];
+  /** 原文依据（逐字可查） */
+  evidence: string;
+}
+
+export interface PersonaFramePrinciple {
+  name: string;
+  why: string;
+  evidence: string;
 }
 
 let personasCache: Persona[] = [];

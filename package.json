@@ -29,6 +29,7 @@
     "migrate:business:force": "node scripts/migrate-business.mjs --force",
     "preview": "vite preview",
     "seed:knowledge": "node scripts/seed-knowledge.mjs",
+    "seed:frames": "node scripts/seed-frames.mjs",
     "sync:d": "node scripts/sync-to-d.mjs",
     "seed:knowledge:force": "node scripts/seed-knowledge.mjs --force",
     "server:dev": "nodemon",

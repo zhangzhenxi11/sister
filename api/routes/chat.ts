@@ -262,12 +262,100 @@ function resolveThought(
  * 检索方式：retrievePersonaContext（树形：分支→叶子，按 query 词面匹配）。
  * 旧版是「取前 6 个固定节点」，改成按问题选之后，一本书的观点才真正可被问到。
  */
+/**
+ * 阶段流渲染（点线面：「线」+「面」）—— 2027-01-01 方案 A。
+ *
+ * 输出结构：
+ *   - 两条线（长期/短期）的**阶段目录**（有顺序 → 不可跳级）
+ *   - 按 query 词面命中定位「当前可能所在阶段」，给该阶段完整卡片（做什么/为什么/关键点/原文）
+ *   - 贯穿原则（「面」）全量（长期线含「通用原则 7 条」，用户定的九术内核一部分）
+ *
+ * 为什么不再只喂 8 条散点：模型会当「查表」；给了阶段顺序才知道「现在在哪一步、下一步做什么」。
+ */
+function renderFrames(
+  frames: Array<{
+    kind: 'long' | 'short';
+    name: string;
+    nodes: Array<{ stage: string; order: number; whatToDo: string; why: string; keyPoints: string[]; evidence: string }>;
+    principles: Array<{ name: string; why: string; evidence: string }>;
+  }>,
+  query?: string,
+): string {
+  const q = (query || '').toLowerCase();
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '');
+  /** query 命中某阶段名的程度（0 = 没命中） */
+  const scoreStage = (stage: string, why: string, kp: string[]): number => {
+    if (!q) return 0;
+    const text = norm(`${stage} ${why} ${kp.join(' ')}`);
+    let sc = 0;
+    // 阶段名整词命中权重高
+    if (q.length >= 2 && text.includes(norm(stage))) sc += 10;
+    // 二元组命中
+    const run = q.match(/[\u4e00-\u9fff]+/g) ?? [];
+    for (const r of run) {
+      for (let i = 0; i < r.length - 1; i++) {
+        const bg = r.slice(i, i + 2);
+        if (text.includes(bg)) sc += 1;
+      }
+    }
+    return sc;
+  };
+
+  const out: string[] = [];
+  out.push('【阶段流体系（点线面：先看「线」与「面」，再结合具体观点）】');
+
+  for (const f of frames) {
+    const kindLabel = f.kind === 'long' ? '长期线' : '短期线';
+    out.push(`\n■ ${kindLabel}：${f.name}`);
+
+    // 阶段目录（有顺序 → 不可跳级）
+    out.push('阶段（按顺序，不可跳级；后一阶段可用前一阶段方法，前一阶段不能用后一阶段方法）：');
+    for (const n of f.nodes) out.push(`  ${n.order}. ${n.stage}`);
+
+    // 命中：当前可能所在阶段（取分最高前 2）
+    if (q) {
+      const ranked = f.nodes
+        .map(n => ({ n, sc: scoreStage(n.stage, n.why, n.keyPoints) }))
+        .filter(x => x.sc > 0)
+        .sort((a, b) => b.sc - a.sc)
+        .slice(0, 2);
+      if (ranked.length > 0) {
+        out.push('\n当前可能所在阶段（按你的问题词面命中）：');
+        for (const { n } of ranked) {
+          out.push(`〔阶段 ${n.order} · ${n.stage}〕`);
+          out.push(`  - 做什么：${n.whatToDo}`);
+          out.push(`  - 为什么：${n.why}`);
+          if (n.keyPoints.length) out.push(`  - 关键点：${n.keyPoints.join('；')}`);
+          if (n.evidence) out.push(`  - 原文依据：${n.evidence}`);
+        }
+      }
+    }
+
+    // 贯穿原则（面）
+    if (f.principles.length > 0) {
+      out.push(`\n贯穿原则（${f.principles.length} 条，跨阶段都成立）：`);
+      for (const p of f.principles) {
+        out.push(`  - ${p.name}${p.why ? `：${p.why}` : ''}${p.evidence ? `（原文：${p.evidence}）` : ''}`);
+      }
+    }
+  }
+
+  return out.join('\n');
+}
+
 function buildPersonaContext(
   persona: {
     name?: string;
     description?: string;
     rules?: Array<{ name?: string; action?: string }>;
     knowledgeGraph?: Array<{ id: string; type?: string; content?: string; parentId?: string; evidence?: string; when?: string; weight?: number }>;
+    /** 阶段流（2027-01-01 方案 A）：点线面里的「线」+「面」 */
+    frames?: Array<{
+      kind: 'long' | 'short';
+      name: string;
+      nodes: Array<{ stage: string; order: number; whatToDo: string; why: string; keyPoints: string[]; evidence: string }>;
+      principles: Array<{ name: string; why: string; evidence: string }>;
+    }>;
   },
   query?: string,
 ): string {
@@ -278,6 +366,14 @@ function buildPersonaContext(
     .map(r => [r.name, r.action].filter(Boolean).join('：'))
     .filter(Boolean);
   if (rules.length > 0) parts.push(`人格规则：${rules.join('；')}`);
+
+  // ★阶段流（2027-01-01 方案 A）：先端「线」与「面」，再端点
+  //   「点」= 现有 knowledgeGraph 叶子（散点）；「线」= 阶段流；「面」= 贯穿原则。
+  //   只喂点 → 模型只会查表；喂了线 → 才知道「现在在哪一步、下一步做什么」。
+  const frames = persona.frames || [];
+  if (frames.length > 0) {
+    parts.push(renderFrames(frames, query));
+  }
 
   const graph = persona.knowledgeGraph || [];
   if (graph.length > 0) {

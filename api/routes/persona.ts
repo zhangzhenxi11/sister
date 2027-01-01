@@ -416,7 +416,7 @@ router.put('/persona/:id/activate', (req: Request, res: Response): void => {
 
 router.put('/persona/:id', (req: Request, res: Response): void => {
   const { id } = req.params;
-  const { name, description, style, systemPrompt, rules, knowledgeGraph } = req.body;
+  const { name, description, style, systemPrompt, rules, knowledgeGraph, frames } = req.body;
 
   const uid = currentUid(req);
   const personas = getPersonas();
@@ -425,6 +425,45 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
   if (index === -1) {
     res.status(404).json({ success: false, error: 'Persona not found' });
     return;
+  }
+
+  /**
+   * frames（阶段流，2027-01-01 方案 A）：
+   * 「线」= nodes（按 order 的阶段），「面」= principles（贯穿原则）。
+   * 校验：数组；每项 kind=long|short + nodes 数组（每节点 stage/order 必填）；principles 数组。
+   * 只允许 owner 更新（与 knowledgeGraph 同权限口径）。
+   */
+  let nextFrames = personas[index].frames;
+  if (frames !== undefined) {
+    if (personas[index].userId !== uid && !isOwnerUid(uid)) {
+      res.status(403).json({ success: false, error: '只能更新自己的人格阶段流' });
+      return;
+    }
+    if (!Array.isArray(frames)) {
+      res.status(400).json({ success: false, error: 'frames 必须是数组' });
+      return;
+    }
+    for (const f of frames as Array<Record<string, unknown>>) {
+      if (!f || (f.kind !== 'long' && f.kind !== 'short')) {
+        res.status(400).json({ success: false, error: 'frames 每项 kind 必须是 long 或 short' });
+        return;
+      }
+      if (!Array.isArray(f.nodes) || f.nodes.length === 0) {
+        res.status(400).json({ success: false, error: 'frames 每项必须含非空 nodes 数组' });
+        return;
+      }
+      for (const n of f.nodes as Array<Record<string, unknown>>) {
+        if (!n || typeof n.stage !== 'string' || !n.stage.trim() || typeof n.order !== 'number') {
+          res.status(400).json({ success: false, error: 'frames.nodes 每项需 stage(number) 且 order(number)' });
+          return;
+        }
+      }
+      if (f.principles !== undefined && !Array.isArray(f.principles)) {
+        res.status(400).json({ success: false, error: 'frames.principles 必须是数组' });
+        return;
+      }
+    }
+    nextFrames = frames;
   }
 
   /**
@@ -472,6 +511,7 @@ router.put('/persona/:id', (req: Request, res: Response): void => {
     systemPrompt: systemPrompt || personas[index].systemPrompt,
     rules: rules || personas[index].rules,
     knowledgeGraph: nextGraph,
+    ...(nextFrames !== undefined ? { frames: nextFrames } : {}),
     updatedAt: new Date(),
   };
 
